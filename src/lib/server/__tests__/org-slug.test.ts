@@ -93,4 +93,19 @@ describe('Canonical organization slugs and immutable public_id', () => {
 		expect(getOrganizationBySlug(oldSlugA)?.id).toBe(orgA.id);
 		expect(getOrganizationBySlug(orgA.public_id)?.id).toBe(orgA.id);
 	});
+
+	it('persists desiredChannelSlots when creating a workspace with multi-select onboarding', async () => {
+		const orgMulti = await createWorkspace({
+			userId: 'usr_arturo',
+			name: 'Clínica Multi',
+			platform: 'instagram',
+			desiredChannelSlots: 3,
+			industry: 'Salud',
+			language: 'es',
+			autoReplyEnabled: true,
+			initialKnowledge: ''
+		});
+
+		expect(orgMulti.channel_slots).toBe(3);
+	});
 });

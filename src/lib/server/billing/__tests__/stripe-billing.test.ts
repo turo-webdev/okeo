@@ -205,6 +205,52 @@ describe('Channel reconciliation, webhook handling & lifecycle Zernio cleanup', 
 		expect(h.channels.find((c) => c.id === 'ch_4_killed')?.status).toBe('paused_billing');
 	});
 
+	it('respects preferredPauseChannelIds on downgrade so admins can choose which channel to pause', async () => {
+		const orgId = '11111111-1111-4111-8111-111111111111';
+		const h = createDepsHarness([
+			{
+				id: 'ch_oldest',
+				organization_id: orgId,
+				external_account_id: 'ext_1',
+				status: 'active',
+				metadata: {},
+				created_at: '2026-11-01T00:00:00Z'
+			},
+			{
+				id: 'ch_middle',
+				organization_id: orgId,
+				external_account_id: 'ext_2',
+				status: 'active',
+				metadata: {},
+				created_at: '2026-11-02T00:00:00Z'
+			},
+			{
+				id: 'ch_newest',
+				organization_id: orgId,
+				external_account_id: 'ext_3',
+				status: 'active',
+				metadata: {},
+				created_at: '2026-11-03T00:00:00Z'
+			}
+		]);
+
+		const down = await reconcileChannelsForSubscription(
+			{
+				organizationId: orgId,
+				allowedSlots: 2,
+				subscriptionStatus: 'active',
+				preferredPauseChannelIds: ['ch_oldest'],
+				nowIso: '2026-11-25T00:00:00Z'
+			},
+			h.deps
+		);
+
+		expect(down.pausedChannelIds).toEqual(['ch_oldest']);
+		expect(h.channels.find((c) => c.id === 'ch_oldest')?.status).toBe('paused_billing');
+		expect(h.channels.find((c) => c.id === 'ch_middle')?.status).toBe('active');
+		expect(h.channels.find((c) => c.id === 'ch_newest')?.status).toBe('active');
+	});
+
 	it('handles checkout.session.completed, invoice.payment_failed, and customer.subscription.deleted', async () => {
 		const orgId = '11111111-1111-4111-8111-111111111111';
 		const h = createDepsHarness([

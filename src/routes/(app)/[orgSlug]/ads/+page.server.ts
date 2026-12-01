@@ -1,6 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { isLiveMetaChannel, syncOrgAdCampaigns } from '$lib/server/ads/sync';
+import { isLiveAdsChannel, syncOrgAdCampaigns } from '$lib/server/ads/sync';
 import type { ExternalAdAccount } from '$lib/server/channels/provider';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
 import { requireMemberForAction } from '$lib/server/crm/actions';
@@ -32,20 +32,20 @@ export const load: PageServerLoad = async ({ parent, url, locals }) => {
 
 	const snapshot = await getWorkspaceSnapshot(parentData.org.id, locals, parentData.org);
 	const channels = snapshot?.channels ?? [];
-	const liveMetaChannels = channels.filter(isLiveMetaChannel);
+	const liveAdsChannels = channels.filter(isLiveAdsChannel);
 	const zernioLive =
 		isZernioConfigured() && locals.authMode === 'supabase' && isUuid(parentData.org.id);
 
 	let adAccounts: ExternalAdAccount[] = [];
 	let adAccountsError: string | null = null;
 
-	if (zernioLive && liveMetaChannels.length > 0) {
+	if (zernioLive && liveAdsChannels.length > 0) {
 		const provider = getChannelProvider();
 		const settled = await Promise.allSettled(
-			liveMetaChannels.map((ch) =>
+			liveAdsChannels.map((ch) =>
 				provider.listAdAccounts({
 					externalAccountId: ch.external_account_id,
-					platform: ch.platform === 'facebook' ? 'facebook' : 'instagram'
+					platform: ch.platform as 'instagram' | 'facebook' | 'metaads' | 'googleads' | 'tiktokads'
 				})
 			)
 		);
@@ -137,14 +137,26 @@ export const actions: Actions = {
 			}
 
 			const channels = await listWorkspaceChannels(org.id, locals);
-			const liveChannels = channels.filter(isLiveMetaChannel);
+			const liveChannels = channels.filter(isLiveAdsChannel);
 			const preferredChannel =
-				liveChannels.find((c) => c.platform === parsed.data.platform) ?? liveChannels[0] ?? null;
+				liveChannels.find((c) => c.platform === parsed.data.platform) ??
+				((parsed.data.platform === 'instagram' ||
+					parsed.data.platform === 'facebook' ||
+					parsed.data.platform === 'metaads')
+					? liveChannels.find(
+							(c) =>
+								c.platform === 'metaads' ||
+								c.platform === 'instagram' ||
+								c.platform === 'facebook'
+						)
+					: undefined) ??
+				liveChannels[0] ??
+				null;
 
 			if (!preferredChannel) {
 				return fail(422, {
 					error:
-						'Conecta tu cuenta de Instagram o Facebook en Ajustes → Canales antes de lanzar anuncios.'
+						'Conecta una cuenta publicitaria (Meta Ads, Google Ads, TikTok Ads, Instagram o Facebook) en Ajustes → Canales antes de lanzar anuncios.'
 				});
 			}
 
@@ -154,14 +166,19 @@ export const actions: Actions = {
 
 			const provider = getChannelProvider();
 			const idempotencyKey = crypto.randomUUID();
+			const canBoostPost =
+				Boolean(sourcePost?.external_post_id) &&
+				(parsed.data.platform === 'instagram' ||
+					parsed.data.platform === 'facebook' ||
+					parsed.data.platform === 'metaads');
 			try {
-				if (sourcePost?.external_post_id) {
+				if (canBoostPost && sourcePost?.external_post_id) {
 					const launched = await provider.boostPost({
 						externalPostId: sourcePost.external_post_id,
 						externalAccountId: preferredChannel.external_account_id,
 						adAccountId: parsed.data.adAccountId,
 						name: parsed.data.name,
-						platform: parsed.data.platform,
+						platform: parsed.data.platform === 'facebook' ? 'facebook' : 'instagram',
 						objective: parsed.data.objective,
 						dailyBudgetAmount: parsed.data.dailyBudgetAmount,
 						currency: parsed.data.currency,
@@ -178,10 +195,10 @@ export const actions: Actions = {
 					finalStatus = launched.status;
 				} else {
 					const httpsImage = sourcePost?.media_urls.find((u) => /^https:\/\/[^\s]+$/i.test(u));
-					if (!httpsImage) {
+					if (!httpsImage && parsed.data.platform !== 'googleads') {
 						return fail(422, {
 							error:
-								'Para lanzar un anuncio real, selecciona una publicación ya publicada vía Zernio o con imagen https://.'
+								'Para lanzar un anuncio real en Meta o TikTok Ads, selecciona una publicación ya publicada vía Zernio o con imagen https://.'
 						});
 					}
 					const launched = await provider.createStandaloneAd({
@@ -190,7 +207,7 @@ export const actions: Actions = {
 						name: parsed.data.name,
 						headline: sourcePost?.title || parsed.data.name,
 						body: sourcePost?.caption || parsed.data.name,
-						imageUrl: httpsImage,
+						imageUrl: httpsImage ?? '',
 						platform: parsed.data.platform,
 						objective: parsed.data.objective,
 						dailyBudgetAmount: parsed.data.dailyBudgetAmount,
@@ -318,10 +335,11 @@ export const actions: Actions = {
 		}
 
 		const channels = await listWorkspaceChannels(org.id, locals);
-		const liveChannels = channels.filter(isLiveMetaChannel);
+		const liveChannels = channels.filter(isLiveAdsChannel);
 		if (liveChannels.length === 0) {
 			return fail(422, {
-				error: 'Conecta primero tu cuenta de Instagram o Facebook en Ajustes → Canales.'
+				error:
+					'Conecta primero una cuenta publicitaria (Meta Ads, Google Ads, TikTok Ads, Instagram o Facebook) en Ajustes → Canales.'
 			});
 		}
 

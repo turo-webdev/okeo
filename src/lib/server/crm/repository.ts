@@ -6,11 +6,14 @@ import type { Database } from '$lib/types/database.types';
 import {
 	DEMO_SIM_CONTACT_EMAIL,
 	type AdCampaign,
+	type AdCampaignPlatform,
 	type AiMode,
 	type AiSettings,
+	type CommentPlatform,
 	type ConnectedChannel,
 	type Contact,
 	type ContactNote,
+	type ContentPlatform,
 	type ContentPost,
 	type Conversation,
 	type Deal,
@@ -31,7 +34,7 @@ import {
 	type RoleChangeRequest,
 	type TimelineEvent
 } from '$lib/types/domain';
-import * as mem from './memory';
+import type * as MemModule from './memory';
 import { extractOrgPublicId } from './org-slug';
 import * as pg from './postgres';
 
@@ -39,12 +42,12 @@ export { hashTokenSha256, isUuid } from './postgres';
 
 export interface RepoContext {
 	supabase?: SupabaseClient<Database> | null;
-	authMode?: 'supabase' | 'none' | 'demo';
+	authMode?: 'supabase' | 'none';
 	requestCache?: Map<string, Promise<unknown>>;
 	safeGetAuth?: () => Promise<{
 		userId: string;
 		email: string;
-		authMode: 'supabase' | 'none' | 'demo';
+		authMode: 'supabase' | 'none';
 	}>;
 }
 
@@ -88,19 +91,18 @@ function isMockExternalAccountId(externalAccountId: string): boolean {
 	);
 }
 
-function isDemoInviteToken(token: string): boolean {
-	return (
-		token === 'valid' ||
-		token === 'expired' ||
-		token === 'mismatch' ||
-		token === 'revoked' ||
-		token.startsWith('inv_')
-	);
+let testMemoryBackend: typeof MemModule | null = null;
+
+export function registerTestMemoryBackend(backend: typeof MemModule | null): void {
+	testMemoryBackend = backend;
 }
 
-export const getDemoUser = mem.getDemoUser;
-export const hasProcessedWebhookEvent = mem.hasProcessedWebhookEvent;
-export const markWebhookEventProcessed = mem.markWebhookEventProcessed;
+function requireMem(): typeof MemModule {
+	if (!testMemoryBackend) {
+		throw new Error('Base de datos Supabase requerida en este entorno.');
+	}
+	return testMemoryBackend;
+}
 
 export async function getOrganizationBySlug(
 	slug: string,
@@ -109,7 +111,7 @@ export async function getOrganizationBySlug(
 	if (usePgContext(ctx)) {
 		return pg.pgGetOrganizationBySlug(ctx.supabase, slug);
 	}
-	return mem.getOrganizationBySlug(slug);
+	return requireMem().getOrganizationBySlug(slug);
 }
 
 export async function getOrganizationById(
@@ -120,7 +122,7 @@ export async function getOrganizationById(
 	if (db) {
 		return pg.pgGetOrganizationById(db, organizationId);
 	}
-	return mem.getOrganizationById(organizationId);
+	return requireMem().getOrganizationById(organizationId);
 }
 
 export async function listUserOrganizations(
@@ -131,7 +133,7 @@ export async function listUserOrganizations(
 		if (usePgContext(ctx)) {
 			return pg.pgListUserOrganizations(ctx.supabase, userId);
 		}
-		return mem.listUserOrganizations(userId);
+		return requireMem().listUserOrganizations(userId);
 	});
 }
 
@@ -212,8 +214,8 @@ export async function resolveWorkspaceAccess(
 			};
 		}
 
-		const org = mem.getOrganizationBySlug(slug);
-		const membership = org ? mem.getMembership(org.id, auth.userId) : null;
+		const org = requireMem().getOrganizationBySlug(slug);
+		const membership = org ? requireMem().getMembership(org.id, auth.userId) : null;
 		if (!org || !membership) {
 			return {
 				authorized: false as const,
@@ -244,7 +246,7 @@ export async function getLayoutWorkspaceData(org: Organization, ctx?: RepoContex
 		return { members, channels, usageSummary, unreadBadge };
 	}
 
-	const snapshot = mem.getWorkspaceSnapshot(org.id);
+	const snapshot = requireMem().getWorkspaceSnapshot(org.id);
 	if (!snapshot) {
 		return { members: [], channels: [], usageSummary: null, unreadBadge: 0 };
 	}
@@ -266,7 +268,7 @@ export async function getInboxPageData(organizationId: string, ctx?: RepoContext
 			getWorkspaceChannelsCached(db, organizationId, ctx)
 		);
 	}
-	const snapshot = mem.getWorkspaceSnapshot(organizationId);
+	const snapshot = requireMem().getWorkspaceSnapshot(organizationId);
 	if (!snapshot) return null;
 	return {
 		members: snapshot.members,
@@ -296,7 +298,7 @@ export async function getPipelinePageData(organizationId: string, ctx?: RepoCont
 			getWorkspaceMembersCached(db, organizationId, ctx)
 		);
 	}
-	const snapshot = mem.getWorkspaceSnapshot(organizationId);
+	const snapshot = requireMem().getWorkspaceSnapshot(organizationId);
 	if (!snapshot) return null;
 	return {
 		members: snapshot.members,
@@ -320,7 +322,7 @@ export async function getContactsPageData(organizationId: string, ctx?: RepoCont
 			getWorkspaceMembersCached(db, organizationId, ctx)
 		);
 	}
-	const snapshot = mem.getWorkspaceSnapshot(organizationId);
+	const snapshot = requireMem().getWorkspaceSnapshot(organizationId);
 	if (!snapshot) return null;
 	return {
 		members: snapshot.members,
@@ -343,7 +345,7 @@ export async function getContactDetailPageData(
 			getWorkspaceMembersCached(db, organizationId, ctx)
 		);
 	}
-	const snapshot = mem.getWorkspaceSnapshot(organizationId);
+	const snapshot = requireMem().getWorkspaceSnapshot(organizationId);
 	if (!snapshot) return null;
 	const contact = snapshot.contacts.find((c) => c.id === contactId);
 	if (!contact) return null;
@@ -364,7 +366,7 @@ export async function getAiPageData(organizationId: string, ctx?: RepoContext) {
 	if (db) {
 		return pg.pgGetAiPageData(db, organizationId, DEMO_SIM_CONTACT_EMAIL);
 	}
-	const snapshot = mem.getWorkspaceSnapshot(organizationId);
+	const snapshot = requireMem().getWorkspaceSnapshot(organizationId);
 	if (!snapshot) return null;
 	const openStages = snapshot.stages.filter((s) => !s.is_terminal);
 	const demoContact = snapshot.contacts.find((c) => c.email === DEMO_SIM_CONTACT_EMAIL);
@@ -401,7 +403,7 @@ export async function getSettingsPageData(org: Organization, ctx?: RepoContext) 
 			getLatestUsagePeriodCached(db, org.id, ctx)
 		);
 	}
-	const snapshot = mem.getWorkspaceSnapshot(org.id);
+	const snapshot = requireMem().getWorkspaceSnapshot(org.id);
 	if (!snapshot) {
 		return {
 			members: [],
@@ -429,7 +431,7 @@ export async function getMembership(
 	if (db) {
 		return pg.pgGetMembership(db, organizationId, userId);
 	}
-	return mem.getMembership(organizationId, userId);
+	return requireMem().getMembership(organizationId, userId);
 }
 
 export async function requireOrgMembership(
@@ -444,7 +446,7 @@ export async function requireOrgMembership(
 		// En sesiones reales nunca se aplica demoRole override (AGENTS.md §2).
 		return pg.pgRequireOrgMembership(db, organizationId, userId, minRole);
 	}
-	return mem.requireOrgMembership(organizationId, userId, minRole, overrideRole);
+	return requireMem().requireOrgMembership(organizationId, userId, minRole, overrideRole);
 }
 
 export async function getWorkspaceSnapshot(
@@ -456,7 +458,7 @@ export async function getWorkspaceSnapshot(
 	if (db) {
 		return pg.pgGetWorkspaceSnapshot(db, organizationId, knownOrg);
 	}
-	return mem.getWorkspaceSnapshot(organizationId);
+	return requireMem().getWorkspaceSnapshot(organizationId);
 }
 
 export async function getConversationAndChannel(
@@ -468,7 +470,7 @@ export async function getConversationAndChannel(
 	if (db) {
 		return pg.pgGetConversationAndChannel(db, organizationId, conversationId);
 	}
-	return mem.getConversationAndChannel(organizationId, conversationId);
+	return requireMem().getConversationAndChannel(organizationId, conversationId);
 }
 
 export async function getContactById(
@@ -480,7 +482,7 @@ export async function getContactById(
 	if (db) {
 		return pg.pgGetContactById(db, organizationId, contactId);
 	}
-	return mem.getContactById(organizationId, contactId);
+	return requireMem().getContactById(organizationId, contactId);
 }
 
 export async function listWorkspaceChannels(
@@ -491,7 +493,7 @@ export async function listWorkspaceChannels(
 	if (db) {
 		return getWorkspaceChannelsCached(db, organizationId, ctx);
 	}
-	return mem.getWorkspaceSnapshot(organizationId)?.channels ?? [];
+	return requireMem().getWorkspaceSnapshot(organizationId)?.channels ?? [];
 }
 
 export async function getChannelById(
@@ -503,7 +505,7 @@ export async function getChannelById(
 	if (db) {
 		return pg.pgGetChannelById(db, organizationId, channelId);
 	}
-	return mem.getChannelById(organizationId, channelId);
+	return requireMem().getChannelById(organizationId, channelId);
 }
 
 export async function getConversationMessagesPage(
@@ -516,7 +518,7 @@ export async function getConversationMessagesPage(
 	if (db) {
 		return pg.pgGetConversationMessagesPage(db, organizationId, conversationId, opts);
 	}
-	return mem.getConversationMessagesPage(organizationId, conversationId, opts);
+	return requireMem().getConversationMessagesPage(organizationId, conversationId, opts);
 }
 
 export async function getAiDraftContext(
@@ -528,7 +530,7 @@ export async function getAiDraftContext(
 	if (db) {
 		return pg.pgGetAiDraftContext(db, org, conversationId);
 	}
-	return mem.getAiDraftContext(org, conversationId);
+	return requireMem().getAiDraftContext(org, conversationId);
 }
 
 export async function createWorkspace(
@@ -538,6 +540,7 @@ export async function createWorkspace(
 		userName?: string;
 		name: string;
 		platform: Platform;
+		desiredChannelSlots?: number;
 		industry: string;
 		language: 'es' | 'en';
 		autoReplyEnabled: boolean;
@@ -548,7 +551,7 @@ export async function createWorkspace(
 	if (usePgContext(ctx) && isSupabaseAdminConfigured()) {
 		return pg.pgCreateWorkspace(params);
 	}
-	return mem.createWorkspace(params);
+	return requireMem().createWorkspace(params);
 }
 
 export async function sendManualMessage(
@@ -570,7 +573,7 @@ export async function sendManualMessage(
 	if (db) {
 		return pg.pgSendManualMessage(db, params);
 	}
-	return mem.sendManualMessage(params);
+	return requireMem().sendManualMessage(params);
 }
 
 export async function addInternalNote(
@@ -587,7 +590,7 @@ export async function addInternalNote(
 	if (db) {
 		return pg.pgAddInternalNote(db, params);
 	}
-	return mem.addInternalNote(params);
+	return requireMem().addInternalNote(params);
 }
 
 export async function updateConversationState(
@@ -604,7 +607,7 @@ export async function updateConversationState(
 	if (db) {
 		return pg.pgUpdateConversationState(db, params);
 	}
-	return mem.updateConversationState(params);
+	return requireMem().updateConversationState(params);
 }
 
 export async function createDeal(
@@ -627,7 +630,7 @@ export async function createDeal(
 	if (db) {
 		return pg.pgCreateDeal(db, params);
 	}
-	return mem.createDeal(params);
+	return requireMem().createDeal(params);
 }
 
 export async function updateDeal(
@@ -647,7 +650,7 @@ export async function updateDeal(
 	if (db) {
 		return pg.pgUpdateDeal(db, params);
 	}
-	return mem.updateDeal(params);
+	return requireMem().updateDeal(params);
 }
 
 export async function createContact(
@@ -667,7 +670,7 @@ export async function createContact(
 	if (db) {
 		return pg.pgCreateContact(db, params);
 	}
-	return mem.createContact(params);
+	return requireMem().createContact(params);
 }
 
 export async function updateContact(
@@ -689,7 +692,7 @@ export async function updateContact(
 	if (db) {
 		return pg.pgUpdateContact(db, params);
 	}
-	return mem.updateContact(params);
+	return requireMem().updateContact(params);
 }
 
 export async function updateAiMode(
@@ -701,7 +704,7 @@ export async function updateAiMode(
 	if (db) {
 		return pg.pgUpdateAiMode(db, organizationId, modeOrAutoReply);
 	}
-	return mem.updateAiMode(organizationId, modeOrAutoReply);
+	return requireMem().updateAiMode(organizationId, modeOrAutoReply);
 }
 
 export async function updateAiPreferences(
@@ -719,7 +722,7 @@ export async function updateAiPreferences(
 	if (db) {
 		return pg.pgUpdateAiPreferences(db, params);
 	}
-	return mem.updateAiPreferences(params);
+	return requireMem().updateAiPreferences(params);
 }
 
 export async function updatePipelineQualificationRules(
@@ -731,7 +734,7 @@ export async function updatePipelineQualificationRules(
 	if (db) {
 		return pg.pgUpdatePipelineQualificationRules(db, organizationId, rules);
 	}
-	return mem.updatePipelineQualificationRules(organizationId, rules);
+	return requireMem().updatePipelineQualificationRules(organizationId, rules);
 }
 
 export async function addKnowledgeDocument(
@@ -751,7 +754,7 @@ export async function addKnowledgeDocument(
 	if (db) {
 		return pg.pgAddKnowledgeDocument(db, params);
 	}
-	return mem.addKnowledgeDocument(params);
+	return requireMem().addKnowledgeDocument(params);
 }
 
 export async function updateKnowledgeDocument(
@@ -768,7 +771,7 @@ export async function updateKnowledgeDocument(
 	if (db) {
 		return pg.pgUpdateKnowledgeDocument(db, params);
 	}
-	return mem.updateKnowledgeDocument(params);
+	return requireMem().updateKnowledgeDocument(params);
 }
 
 export async function deleteKnowledgeDocument(
@@ -780,7 +783,7 @@ export async function deleteKnowledgeDocument(
 	if (db) {
 		return pg.pgDeleteKnowledgeDocument(db, organizationId, documentId);
 	}
-	return mem.deleteKnowledgeDocument(organizationId, documentId);
+	return requireMem().deleteKnowledgeDocument(organizationId, documentId);
 }
 
 export async function retryKnowledgeDocument(
@@ -792,7 +795,7 @@ export async function retryKnowledgeDocument(
 	if (db) {
 		return pg.pgRetryKnowledgeDocument(db, organizationId, documentId);
 	}
-	return mem.retryKnowledgeDocument(organizationId, documentId);
+	return requireMem().retryKnowledgeDocument(organizationId, documentId);
 }
 
 export async function createInvitation(
@@ -815,7 +818,7 @@ export async function createInvitation(
 			invitedByName: params.invitedByName
 		});
 	}
-	return mem.createInvitation(params);
+	return requireMem().createInvitation(params);
 }
 
 export async function revokeInvitation(
@@ -827,7 +830,7 @@ export async function revokeInvitation(
 	if (db) {
 		return pg.pgRevokeInvitation(db, organizationId, invitationId);
 	}
-	return mem.revokeInvitation(organizationId, invitationId);
+	return requireMem().revokeInvitation(organizationId, invitationId);
 }
 
 export async function refreshInvitationToken(
@@ -842,28 +845,28 @@ export async function refreshInvitationToken(
 	if (db) {
 		return pg.pgRefreshInvitationToken(db, params);
 	}
-	return mem.refreshInvitationToken(params);
+	return requireMem().refreshInvitationToken(params);
 }
 
 export async function getInvitationByToken(
 	token: string
 ): Promise<OrganizationInvitation | null> {
-	if (!isDemoInviteToken(token) && isSupabaseAdminConfigured()) {
+	if (isSupabaseAdminConfigured()) {
 		return pg.pgGetInvitationByToken(token);
 	}
-	return mem.getInvitationByToken(token);
+	return requireMem().getInvitationByToken(token);
 }
 
 export async function acceptInvitation(
 	token: string,
 	acceptingUser?: Pick<Profile, 'id' | 'email' | 'full_name'> | null
 ): Promise<OrganizationInvitation | null> {
-	if (!isDemoInviteToken(token) && isSupabaseAdminConfigured()) {
+	if (isSupabaseAdminConfigured()) {
 		if (!acceptingUser) return null;
 		const res = await pg.pgAcceptInvitation(token, acceptingUser);
 		return res.ok ? res.invitation : null;
 	}
-	return mem.acceptInvitation(token);
+	return requireMem().acceptInvitation(token);
 }
 
 export async function updateMemberRole(
@@ -876,7 +879,7 @@ export async function updateMemberRole(
 	if (db) {
 		return pg.pgUpdateMemberRole(db, organizationId, userId, role);
 	}
-	return mem.updateMemberRole(organizationId, userId, role);
+	return requireMem().updateMemberRole(organizationId, userId, role);
 }
 
 export async function createRoleChangeRequest(
@@ -900,7 +903,7 @@ export async function createRoleChangeRequest(
 			created_at: new Date().toISOString()
 		};
 	}
-	return mem.createRoleChangeRequest(params);
+	return requireMem().createRoleChangeRequest(params);
 }
 
 export async function resolveRoleChangeRequest(
@@ -910,19 +913,7 @@ export async function resolveRoleChangeRequest(
 	ctx?: RepoContext
 ): Promise<void> {
 	if (usePgContext(ctx)) return;
-	return mem.resolveRoleChangeRequest(organizationId, requestId, approve);
-}
-
-export async function reconnectChannel(
-	organizationId: string,
-	channelId: string,
-	ctx?: RepoContext
-): Promise<ConnectedChannel> {
-	const db = resolveDbForOrg(organizationId, ctx);
-	if (db) {
-		return pg.pgReconnectChannel(db, organizationId, channelId);
-	}
-	return mem.reconnectChannel(organizationId, channelId);
+	return requireMem().resolveRoleChangeRequest(organizationId, requestId, approve);
 }
 
 export async function disconnectChannel(
@@ -934,7 +925,7 @@ export async function disconnectChannel(
 	if (db) {
 		return pg.pgDisconnectChannel(db, organizationId, channelId);
 	}
-	return mem.disconnectChannel(organizationId, channelId);
+	return requireMem().disconnectChannel(organizationId, channelId);
 }
 
 export async function updateWorkspaceInfo(
@@ -952,7 +943,7 @@ export async function updateWorkspaceInfo(
 	if (db) {
 		return pg.pgUpdateWorkspaceInfo(db, params);
 	}
-	return mem.updateWorkspaceInfo(params);
+	return requireMem().updateWorkspaceInfo(params);
 }
 
 export async function updateOrganizationChannelSlots(
@@ -964,7 +955,7 @@ export async function updateOrganizationChannelSlots(
 	if (db) {
 		return pg.pgUpdateOrganizationChannelSlots(organizationId, channelSlots);
 	}
-	return mem.updateOrganizationChannelSlots(organizationId, channelSlots);
+	return requireMem().updateOrganizationChannelSlots(organizationId, channelSlots);
 }
 
 export async function updateOrganizationZernioProfileId(
@@ -976,7 +967,7 @@ export async function updateOrganizationZernioProfileId(
 	if (db) {
 		return pg.pgUpdateOrganizationZernioProfileId(organizationId, profileId);
 	}
-	return mem.updateOrganizationZernioProfileId(organizationId, profileId);
+	return requireMem().updateOrganizationZernioProfileId(organizationId, profileId);
 }
 
 export async function findChannelByExternalAccountId(
@@ -985,7 +976,7 @@ export async function findChannelByExternalAccountId(
 	if (!isMockExternalAccountId(externalAccountId) && isSupabaseAdminConfigured()) {
 		return pg.pgFindChannelByExternalAccountId(externalAccountId);
 	}
-	return mem.findChannelByExternalAccountId(externalAccountId);
+	return requireMem().findChannelByExternalAccountId(externalAccountId);
 }
 
 export async function upsertConnectedChannel(
@@ -1006,7 +997,7 @@ export async function upsertConnectedChannel(
 	if (db) {
 		return pg.pgUpsertConnectedChannel(params);
 	}
-	return mem.upsertConnectedChannel(params);
+	return requireMem().upsertConnectedChannel(params);
 }
 
 export async function tryClaimZernioWebhookEvent(
@@ -1018,8 +1009,8 @@ export async function tryClaimZernioWebhookEvent(
 	if (!isMockExternalAccountId(externalAccountId) && isSupabaseAdminConfigured()) {
 		return pg.pgTryClaimZernioWebhookEvent(eventId, eventType);
 	}
-	if (mem.hasProcessedWebhookEvent(eventId)) return false;
-	mem.markWebhookEventProcessed(eventId);
+	if (requireMem().hasProcessedWebhookEvent(eventId)) return false;
+	requireMem().markWebhookEventProcessed(eventId);
 	return true;
 }
 
@@ -1032,7 +1023,7 @@ export async function releaseZernioWebhookEvent(
 		await pg.pgReleaseZernioWebhookEvent(eventId);
 		return;
 	}
-	mem.unmarkWebhookEventProcessed(eventId);
+	requireMem().unmarkWebhookEventProcessed(eventId);
 }
 
 export async function ingestInboundWebhookMessage(params: {
@@ -1052,7 +1043,7 @@ export async function ingestInboundWebhookMessage(params: {
 	if (!isMockExternalAccountId(params.externalAccountId) && isSupabaseAdminConfigured()) {
 		return pg.pgIngestInboundWebhookMessage(params);
 	}
-	return mem.ingestInboundWebhookMessage(params);
+	return requireMem().ingestInboundWebhookMessage(params);
 }
 
 export async function ingestExternalEchoMessage(params: {
@@ -1067,7 +1058,7 @@ export async function ingestExternalEchoMessage(params: {
 	if (!isMockExternalAccountId(params.externalAccountId) && isSupabaseAdminConfigured()) {
 		return pg.pgIngestExternalEchoMessage(params);
 	}
-	return mem.ingestExternalEchoMessage(params);
+	return requireMem().ingestExternalEchoMessage(params);
 }
 
 export async function updateMessageDeliveryStatus(params: {
@@ -1080,7 +1071,7 @@ export async function updateMessageDeliveryStatus(params: {
 	if (!isMockExternalAccountId(params.externalAccountId) && isSupabaseAdminConfigured()) {
 		return pg.pgUpdateMessageDeliveryStatus(params);
 	}
-	return mem.updateMessageDeliveryStatus(params);
+	return requireMem().updateMessageDeliveryStatus(params);
 }
 
 export {
@@ -1099,7 +1090,7 @@ export async function markChannelDisconnectedByExternalId(params: {
 	if (!isMockExternalAccountId(params.externalAccountId) && isSupabaseAdminConfigured()) {
 		return pg.pgMarkChannelDisconnectedByExternalId(params);
 	}
-	return mem.markChannelDisconnectedByExternalId(params);
+	return requireMem().markChannelDisconnectedByExternalId(params);
 }
 
 export async function ensureAndResetDemoLead(
@@ -1111,7 +1102,7 @@ export async function ensureAndResetDemoLead(
 	if (db) {
 		return pg.pgEnsureAndResetDemoLead(db, organizationId, ownerUserId);
 	}
-	return mem.ensureAndResetDemoLead(organizationId, ownerUserId);
+	return requireMem().ensureAndResetDemoLead(organizationId, ownerUserId);
 }
 
 export async function syncDemoLeadStageFromAi(
@@ -1129,7 +1120,7 @@ export async function syncDemoLeadStageFromAi(
 	if (db) {
 		return pg.pgSyncDemoLeadStageFromAi(db, params);
 	}
-	return mem.syncDemoLeadStageFromAi(params);
+	return requireMem().syncDemoLeadStageFromAi(params);
 }
 
 export async function replyToPublicComment(
@@ -1145,7 +1136,7 @@ export async function replyToPublicComment(
 	if (db) {
 		return pg.pgReplyToPublicComment(db, params);
 	}
-	return mem.replyToPublicComment(params);
+	return requireMem().replyToPublicComment(params);
 }
 
 export async function resolvePublicComment(
@@ -1160,7 +1151,7 @@ export async function resolvePublicComment(
 	if (db) {
 		return pg.pgResolvePublicComment(db, params);
 	}
-	return mem.resolvePublicComment(params);
+	return requireMem().resolvePublicComment(params);
 }
 
 export async function sendDmFromComment(
@@ -1184,7 +1175,7 @@ export async function sendDmFromComment(
 	if (db) {
 		return pg.pgSendDmFromComment(db, params);
 	}
-	return mem.sendDmFromComment(params);
+	return requireMem().sendDmFromComment(params);
 }
 
 export async function replyToReview(
@@ -1201,7 +1192,7 @@ export async function replyToReview(
 	if (db) {
 		return pg.pgReplyToReview(db, params);
 	}
-	return mem.replyToReview(params);
+	return requireMem().replyToReview(params);
 }
 
 function isMockExternalEntityId(externalId: string): boolean {
@@ -1224,7 +1215,7 @@ export async function getContentPostById(
 	if (db) {
 		return pg.pgGetContentPostById(db, organizationId, postId);
 	}
-	return mem.getContentPostById(organizationId, postId);
+	return requireMem().getContentPostById(organizationId, postId);
 }
 
 export async function getAdCampaignById(
@@ -1236,7 +1227,7 @@ export async function getAdCampaignById(
 	if (db) {
 		return pg.pgGetAdCampaignById(db, organizationId, campaignId);
 	}
-	return mem.getAdCampaignById(organizationId, campaignId);
+	return requireMem().getAdCampaignById(organizationId, campaignId);
 }
 
 export async function createContentPost(
@@ -1260,7 +1251,7 @@ export async function createContentPost(
 	if (db) {
 		return pg.pgCreateContentPost(db, params);
 	}
-	return mem.createContentPost(params);
+	return requireMem().createContentPost(params);
 }
 
 export async function updateContentPost(
@@ -1284,7 +1275,7 @@ export async function updateContentPost(
 	if (db) {
 		return pg.pgUpdateContentPost(db, params);
 	}
-	return mem.updateContentPost(params);
+	return requireMem().updateContentPost(params);
 }
 
 export async function deleteContentPost(
@@ -1295,7 +1286,7 @@ export async function deleteContentPost(
 	if (db) {
 		return pg.pgDeleteContentPost(db, params);
 	}
-	return mem.deleteContentPost(params);
+	return requireMem().deleteContentPost(params);
 }
 
 export async function createAdCampaign(
@@ -1323,7 +1314,7 @@ export async function createAdCampaign(
 	if (db) {
 		return pg.pgCreateAdCampaign(db, params);
 	}
-	return mem.createAdCampaign(params);
+	return requireMem().createAdCampaign(params);
 }
 
 export async function updateAdCampaignStatus(
@@ -1339,7 +1330,7 @@ export async function updateAdCampaignStatus(
 	if (db) {
 		return pg.pgUpdateAdCampaignStatus(db, params);
 	}
-	return mem.updateAdCampaignStatus(params);
+	return requireMem().updateAdCampaignStatus(params);
 }
 
 export async function upsertSyncedContentPosts(
@@ -1349,7 +1340,7 @@ export async function upsertSyncedContentPosts(
 		externalPostId: string;
 		title: string;
 		content: string;
-		platform: 'instagram' | 'facebook';
+		platform: ContentPlatform;
 		externalAccountId: string | null;
 		mediaUrls: string[];
 		status: ContentPost['status'];
@@ -1363,7 +1354,7 @@ export async function upsertSyncedContentPosts(
 	if (db) {
 		return pg.pgUpsertSyncedContentPosts(db, organizationId, userId, posts);
 	}
-	return mem.upsertSyncedContentPosts(organizationId, userId, posts);
+	return requireMem().upsertSyncedContentPosts(organizationId, userId, posts);
 }
 
 export async function upsertSyncedAdCampaigns(
@@ -1374,7 +1365,7 @@ export async function upsertSyncedAdCampaigns(
 		externalAccountId: string;
 		adAccountId: string | null;
 		name: string;
-		platform: 'instagram' | 'facebook';
+		platform: AdCampaignPlatform;
 		status: AdCampaign['status'];
 		currency: string;
 		dailyBudgetCents: number;
@@ -1386,7 +1377,7 @@ export async function upsertSyncedAdCampaigns(
 	if (db) {
 		return pg.pgUpsertSyncedAdCampaigns(db, organizationId, userId, campaigns);
 	}
-	return mem.upsertSyncedAdCampaigns(organizationId, userId, campaigns);
+	return requireMem().upsertSyncedAdCampaigns(organizationId, userId, campaigns);
 }
 
 export async function updateContentPostByExternalId(params: {
@@ -1403,7 +1394,7 @@ export async function updateContentPostByExternalId(params: {
 	) {
 		return pg.pgUpdateContentPostByExternalId(params);
 	}
-	return mem.updateContentPostByExternalId(params);
+	return requireMem().updateContentPostByExternalId(params);
 }
 
 export async function updateAdCampaignStatusByExternalId(params: {
@@ -1418,7 +1409,7 @@ export async function updateAdCampaignStatusByExternalId(params: {
 	) {
 		return pg.pgUpdateAdCampaignStatusByExternalId(params);
 	}
-	return mem.updateAdCampaignStatusByExternalId(params);
+	return requireMem().updateAdCampaignStatusByExternalId(params);
 }
 
 export async function attributeConversationFromReferral(params: {
@@ -1431,7 +1422,7 @@ export async function attributeConversationFromReferral(params: {
 	if (!isMockExternalAccountId(params.externalAccountId) && isSupabaseAdminConfigured()) {
 		return pg.pgAttributeConversationFromReferral(params);
 	}
-	return mem.attributeConversationFromReferral(params);
+	return requireMem().attributeConversationFromReferral(params);
 }
 
 export async function getPublicCommentById(
@@ -1443,7 +1434,7 @@ export async function getPublicCommentById(
 	if (db) {
 		return pg.pgGetPublicCommentById(db, organizationId, commentId);
 	}
-	return mem.getPublicCommentById(organizationId, commentId);
+	return requireMem().getPublicCommentById(organizationId, commentId);
 }
 
 export async function getReviewById(
@@ -1455,7 +1446,7 @@ export async function getReviewById(
 	if (db) {
 		return pg.pgGetReviewById(db, organizationId, reviewId);
 	}
-	return mem.getReviewById(organizationId, reviewId);
+	return requireMem().getReviewById(organizationId, reviewId);
 }
 
 export async function deleteAdCampaign(
@@ -1466,14 +1457,14 @@ export async function deleteAdCampaign(
 	if (db) {
 		return pg.pgDeleteAdCampaign(db, params);
 	}
-	return mem.deleteAdCampaign(params);
+	return requireMem().deleteAdCampaign(params);
 }
 
 export async function ingestInboundComment(params: {
 	externalAccountId: string;
 	externalCommentId: string;
 	externalPostId?: string;
-	platform: 'instagram' | 'facebook';
+	platform: CommentPlatform;
 	authorName: string;
 	authorHandle: string;
 	body: string;
@@ -1481,7 +1472,7 @@ export async function ingestInboundComment(params: {
 	if (!isMockExternalAccountId(params.externalAccountId) && isSupabaseAdminConfigured()) {
 		return pg.pgIngestInboundComment(params);
 	}
-	return mem.ingestInboundComment(params);
+	return requireMem().ingestInboundComment(params);
 }
 
 export async function ingestInboundReview(params: {
@@ -1495,7 +1486,7 @@ export async function ingestInboundReview(params: {
 	if (!isMockExternalAccountId(params.externalAccountId) && isSupabaseAdminConfigured()) {
 		return pg.pgIngestInboundReview(params);
 	}
-	return mem.ingestInboundReview(params);
+	return requireMem().ingestInboundReview(params);
 }
 
 export async function upsertSyncedComments(
@@ -1504,7 +1495,7 @@ export async function upsertSyncedComments(
 		externalCommentId: string;
 		externalPostId: string;
 		externalAccountId: string;
-		platform: 'instagram' | 'facebook';
+		platform: CommentPlatform;
 		authorName: string;
 		authorHandle: string;
 		body: string;
@@ -1516,7 +1507,7 @@ export async function upsertSyncedComments(
 	if (db) {
 		return pg.pgUpsertSyncedComments(db, organizationId, comments);
 	}
-	return mem.upsertSyncedComments(organizationId, comments);
+	return requireMem().upsertSyncedComments(organizationId, comments);
 }
 
 export async function upsertSyncedReviews(
@@ -1538,5 +1529,5 @@ export async function upsertSyncedReviews(
 	if (db) {
 		return pg.pgUpsertSyncedReviews(db, organizationId, reviews);
 	}
-	return mem.upsertSyncedReviews(organizationId, reviews);
+	return requireMem().upsertSyncedReviews(organizationId, reviews);
 }

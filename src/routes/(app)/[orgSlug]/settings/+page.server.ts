@@ -6,7 +6,6 @@ import {
 	createInvitation,
 	disconnectChannel,
 	getChannelById,
-	reconnectChannel,
 	refreshInvitationToken,
 	resolveRoleChangeRequest,
 	revokeInvitation,
@@ -40,15 +39,6 @@ export const actions: Actions = {
 			throw redirect(303, `/${updated.slug}/settings?panel=workspace`);
 		}
 		return { ok: true, action: 'updateWorkspace' };
-	},
-
-	reconnectChannel: async ({ request, params, locals }) => {
-		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
-		const fd = await request.formData();
-		const channelId = String(fd.get('channelId') ?? '');
-		if (!channelId) return fail(400, { error: 'Canal inválido' });
-		await reconnectChannel(org.id, channelId, locals);
-		return { ok: true, action: 'reconnectChannel' };
 	},
 
 	disconnectChannel: async ({ request, params, locals }) => {

@@ -12,17 +12,28 @@ import {
 	updateContentPost,
 	upsertSyncedContentPosts
 } from '$lib/server/crm/repository';
-import type { ConnectedChannel, ContentPost } from '$lib/types/domain';
+import type { ConnectedChannel, ContentPlatform, ContentPost } from '$lib/types/domain';
+import { formatPlatformLabel } from '$lib/utils/format';
 import {
 	createContentPostSchema,
 	deleteContentPostSchema,
 	updateContentPostSchema
 } from '$lib/validation/schemas';
 
+const LIVE_CONTENT_PLATFORMS = new Set<ContentPlatform>([
+	'instagram',
+	'facebook',
+	'tiktok',
+	'youtube',
+	'linkedin',
+	'googlebusiness'
+]);
+
 function isLiveSocialChannel(channel: ConnectedChannel): boolean {
 	return (
 		channel.status === 'active' &&
-		(channel.platform === 'instagram' || channel.platform === 'facebook') &&
+		LIVE_CONTENT_PLATFORMS.has(channel.platform as ContentPlatform) &&
+		channel.platform !== 'whatsapp' &&
 		Boolean(channel.external_account_id) &&
 		!channel.external_account_id.startsWith('acc_mock_') &&
 		!channel.external_account_id.startsWith('acc_ws_') &&
@@ -32,7 +43,7 @@ function isLiveSocialChannel(channel: ConnectedChannel): boolean {
 
 function resolveSocialChannelForPost(
 	channels: ConnectedChannel[],
-	platform: 'instagram' | 'facebook',
+	platform: Exclude<ContentPlatform, 'whatsapp'>,
 	preferredChannelId?: string
 ): ConnectedChannel | null {
 	const live = channels.filter(isLiveSocialChannel);
@@ -97,21 +108,23 @@ function parseMediaUrlsFromForm(fd: FormData): string[] {
 }
 
 function validateLivePostRequirements(
-	platform: 'instagram' | 'facebook' | 'whatsapp',
+	platform: ContentPlatform,
 	mediaUrls: string[],
 	channels: ConnectedChannel[],
 	preferredChannelId?: string
-): { ok: true; channel: ConnectedChannel; platform: 'instagram' | 'facebook' } | { ok: false; error: string } {
+):
+	| { ok: true; channel: ConnectedChannel; platform: Exclude<ContentPlatform, 'whatsapp'> }
+	| { ok: false; error: string } {
 	if (platform === 'whatsapp') {
 		return {
 			ok: false,
 			error:
-				'WhatsApp es un canal de mensajería; para publicar o programar en el calendario selecciona Instagram o Facebook.'
+				'WhatsApp es un canal de mensajería; para publicar o programar en el calendario selecciona Instagram, Facebook, TikTok, YouTube, LinkedIn o Google Business.'
 		};
 	}
 	const channel = resolveSocialChannelForPost(channels, platform, preferredChannelId);
 	if (!channel) {
-		const label = platform === 'instagram' ? 'Instagram' : 'Facebook';
+		const label = formatPlatformLabel(platform);
 		return {
 			ok: false,
 			error: `Conecta tu cuenta de ${label} en Ajustes → Canales antes de programar o publicar.`
@@ -129,6 +142,12 @@ function validateLivePostRequirements(
 			ok: false,
 			error:
 				'Instagram requiere al menos una imagen o video (sube un archivo o usa una URL https://).'
+		};
+	}
+	if ((platform === 'tiktok' || platform === 'youtube') && mediaUrls.length === 0) {
+		return {
+			ok: false,
+			error: `${formatPlatformLabel(platform)} requiere al menos un video o medio https:// válido.`
 		};
 	}
 	return { ok: true, channel, platform };
@@ -303,10 +322,7 @@ export const actions: Actions = {
 					});
 				}
 			} else if (existing.external_post_id && existing.status !== 'published') {
-				const socialPlatform =
-					nextPlatform === 'instagram' || nextPlatform === 'facebook'
-						? nextPlatform
-						: undefined;
+				const socialPlatform = nextPlatform !== 'whatsapp' ? nextPlatform : undefined;
 				const matchedChannel = socialPlatform
 					? resolveSocialChannelForPost(
 							channels,

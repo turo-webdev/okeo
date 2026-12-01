@@ -1,7 +1,24 @@
 export type OrgRole = 'owner' | 'admin' | 'agent' | 'viewer';
-export type Platform = 'whatsapp' | 'instagram' | 'facebook' | 'googlebusiness';
-export type ContentPlatform = 'instagram' | 'facebook' | 'whatsapp';
-export type CommentPlatform = 'instagram' | 'facebook';
+export type OrganicPlatform =
+	| 'whatsapp'
+	| 'instagram'
+	| 'facebook'
+	| 'googlebusiness'
+	| 'tiktok'
+	| 'youtube'
+	| 'linkedin';
+export type AdsPlatform = 'metaads' | 'googleads' | 'tiktokads';
+export type Platform = OrganicPlatform | AdsPlatform;
+export type ContentPlatform =
+	| 'instagram'
+	| 'facebook'
+	| 'whatsapp'
+	| 'tiktok'
+	| 'youtube'
+	| 'linkedin'
+	| 'googlebusiness';
+export type CommentPlatform = 'instagram' | 'facebook' | 'tiktok' | 'youtube' | 'linkedin';
+export type AdCampaignPlatform = 'instagram' | 'facebook' | 'metaads' | 'googleads' | 'tiktokads';
 export type ReviewPlatform = 'google' | 'facebook';
 export type SubscriptionStatus = 'trialing' | 'active' | 'past_due' | 'canceled' | 'expired';
 export type BillingMode = 'trial' | 'per_channel';
@@ -206,7 +223,7 @@ export interface AdCampaign {
 	organization_id: string;
 	source_post_id: string | null;
 	name: string;
-	platform: CommentPlatform;
+	platform: AdCampaignPlatform;
 	objective: AdCampaignObjective;
 	currency: string;
 	daily_budget_cents: number;

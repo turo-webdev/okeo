@@ -409,12 +409,7 @@
 													</span>
 													{#if contact?.email === DEMO_SIM_CONTACT_EMAIL}
 														<span class="rounded-full bg-surface px-2 py-0.5 text-[10px] font-medium text-ink-secondary">
-															Demo IA
-														</span>
-													{/if}
-													{#if deal.qualification_data?.is_demo}
-														<span class="rounded-full bg-warm-soft px-2 py-0.5 text-[10px] font-medium text-note-ink">
-															Ejemplo
+															Simulador IA
 														</span>
 													{/if}
 													{#if deal.last_moved_by === 'ai'}

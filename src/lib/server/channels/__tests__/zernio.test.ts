@@ -5,6 +5,7 @@ import { MockChannelProvider } from '../mock';
 import { signOAuthState, verifyOAuthState } from '../state';
 import {
 	normalizeZernioWebhookPayload,
+	toSupportedPlatform,
 	verifyZernioHmacSignature
 } from '../webhook';
 import { ZernioChannelProvider } from '../zernio';
@@ -859,6 +860,181 @@ describe('Multi-tenant Zernio repository behaviors', () => {
 
 		await expect(provider401.listPosts({ profileId: 'prof_1' })).rejects.toThrow(
 			/Credenciales de Zernio inválidas/
+		);
+	});
+
+	it('recognizes all 7 organic + 3 Ads platforms and routes OAuth and standalone Ads calls properly', async () => {
+		for (const p of [
+			'whatsapp',
+			'instagram',
+			'facebook',
+			'googlebusiness',
+			'tiktok',
+			'youtube',
+			'linkedin',
+			'metaads',
+			'googleads',
+			'tiktokads'
+		] as const) {
+			expect(toSupportedPlatform(p)).toBe(p);
+		}
+		expect(toSupportedPlatform('pinterest')).toBeUndefined();
+
+		const getConnectUrlSpy = vi
+			.fn()
+			.mockResolvedValue({ data: { authUrl: 'https://zernio.test/oauth/organic' } });
+		const connectAdsSpy = vi
+			.fn()
+			.mockResolvedValue({ data: { authUrl: 'https://zernio.test/oauth/ads' } });
+		const createAdSpy = vi.fn().mockResolvedValue({
+			data: {
+				ad: {
+					_id: 'ad_ext_g_1',
+					platformCampaignId: 'camp_ext_g_1',
+					platformAdId: 'ad_ext_g_1',
+					platformAdAccountId: 'gads_123',
+					status: 'active',
+					reviewStatus: null
+				}
+			}
+		});
+		const updateCampaignStatusSpy = vi.fn().mockResolvedValue({ data: {} });
+
+		const provider = new ZernioChannelProvider('zrn_test_key', {
+			connect: {
+				getConnectUrl: getConnectUrlSpy,
+				connectAds: connectAdsSpy
+			},
+			adcampaigns: {
+				createStandaloneAd: createAdSpy,
+				updateAdCampaignStatus: updateCampaignStatusSpy
+			}
+		} as unknown as Zernio);
+
+		await provider.getConnectUrl({
+			platform: 'tiktok',
+			profileId: 'prof_1',
+			redirectUri: 'https://okeo.test/cb',
+			state: 'st_1'
+		});
+		await provider.getConnectUrl({
+			platform: 'youtube',
+			profileId: 'prof_1',
+			redirectUri: 'https://okeo.test/cb',
+			state: 'st_2'
+		});
+		await provider.getConnectUrl({
+			platform: 'linkedin',
+			profileId: 'prof_1',
+			redirectUri: 'https://okeo.test/cb',
+			state: 'st_3'
+		});
+		expect(getConnectUrlSpy).toHaveBeenCalledTimes(3);
+
+		await provider.getConnectUrl({
+			platform: 'metaads',
+			profileId: 'prof_1',
+			redirectUri: 'https://okeo.test/cb',
+			state: 'st_meta'
+		});
+		expect(connectAdsSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				path: { platform: 'facebook' },
+				query: expect.objectContaining({ loginMode: 'business', profileId: 'prof_1' })
+			})
+		);
+
+		await provider.getConnectUrl({
+			platform: 'googleads',
+			profileId: 'prof_1',
+			redirectUri: 'https://okeo.test/cb',
+			state: 'st_gads'
+		});
+		expect(connectAdsSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				path: { platform: 'googleads' },
+				query: expect.objectContaining({ profileId: 'prof_1' })
+			})
+		);
+
+		await provider.getConnectUrl({
+			platform: 'tiktokads',
+			profileId: 'prof_1',
+			redirectUri: 'https://okeo.test/cb',
+			state: 'st_ttads'
+		});
+		expect(connectAdsSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				path: { platform: 'tiktok' },
+				query: expect.objectContaining({ profileId: 'prof_1' })
+			})
+		);
+
+		const createdGoogleAd = await provider.createStandaloneAd({
+			externalAccountId: 'acc_gads_1',
+			adAccountId: 'gads_123',
+			name: 'Search Clínica',
+			headline: 'Agenda tu cita hoy',
+			body: 'Atención inmediata en CDMX',
+			imageUrl: '',
+			platform: 'googleads',
+			objective: 'traffic',
+			dailyBudgetAmount: 200,
+			currency: 'MXN',
+			durationDays: 7,
+			countryCode: 'MX',
+			linkUrl: 'https://okeo.test/cita',
+			status: 'active',
+			idempotencyKey: 'idem_gads_1'
+		});
+		expect(createdGoogleAd).toEqual({
+			externalCampaignId: 'camp_ext_g_1',
+			externalAdId: 'ad_ext_g_1',
+			externalAdAccountId: 'gads_123',
+			status: 'active',
+			reviewStatus: null
+		});
+		expect(createAdSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				body: expect.objectContaining({
+					accountId: 'acc_gads_1',
+					adAccountId: 'gads_123',
+					googleHeadline: 'Agenda tu cita hoy',
+					googleDescription: 'Atención inmediata en CDMX',
+					linkUrl: 'https://okeo.test/cita'
+				})
+			})
+		);
+
+		await provider.updateAdCampaignStatus({
+			externalCampaignId: 'camp_1',
+			platform: 'metaads',
+			status: 'paused',
+			idempotencyKey: 'idem_1'
+		});
+		await provider.updateAdCampaignStatus({
+			externalCampaignId: 'camp_2',
+			platform: 'googleads',
+			status: 'active',
+			idempotencyKey: 'idem_2'
+		});
+		await provider.updateAdCampaignStatus({
+			externalCampaignId: 'camp_3',
+			platform: 'tiktokads',
+			status: 'paused',
+			idempotencyKey: 'idem_3'
+		});
+		expect(updateCampaignStatusSpy).toHaveBeenNthCalledWith(
+			1,
+			expect.objectContaining({ body: expect.objectContaining({ platform: 'facebook', status: 'paused' }) })
+		);
+		expect(updateCampaignStatusSpy).toHaveBeenNthCalledWith(
+			2,
+			expect.objectContaining({ body: expect.objectContaining({ platform: 'google', status: 'active' }) })
+		);
+		expect(updateCampaignStatusSpy).toHaveBeenNthCalledWith(
+			3,
+			expect.objectContaining({ body: expect.objectContaining({ platform: 'tiktok', status: 'paused' }) })
 		);
 	});
 });

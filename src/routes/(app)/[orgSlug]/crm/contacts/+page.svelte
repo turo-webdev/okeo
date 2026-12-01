@@ -163,11 +163,6 @@
 										<a href="/{data.org.slug}/crm/contacts/{contact.id}" class="hover:underline">
 											{contact.name}
 										</a>
-										{#if contact.tags.includes('Datos de ejemplo')}
-											<span class="ml-2 inline-flex rounded-full bg-warm-soft px-2 py-0.5 text-[10px] font-medium text-note-ink">
-												Datos de ejemplo
-											</span>
-										{/if}
 									</th>
 									<td data-label="Empresa" class="py-4 pr-4 text-ink-secondary">
 										{contact.company || '—'}

@@ -1,4 +1,9 @@
-import type { Platform } from '$lib/types/domain';
+import type {
+	AdCampaignPlatform,
+	CommentPlatform,
+	ContentPlatform,
+	Platform
+} from '$lib/types/domain';
 
 export interface ExternalChannelAccount {
 	externalAccountId: string;
@@ -116,7 +121,7 @@ export interface MediaPresignResult {
 export interface CreateExternalPostInput {
 	title?: string;
 	content: string;
-	platform: 'instagram' | 'facebook';
+	platform: ContentPlatform;
 	externalAccountId: string;
 	mediaUrls?: string[];
 	status: 'draft' | 'scheduled' | 'published';
@@ -129,7 +134,7 @@ export interface UpdateExternalPostInput {
 	externalPostId: string;
 	title?: string;
 	content?: string;
-	platform?: 'instagram' | 'facebook';
+	platform?: ContentPlatform;
 	externalAccountId?: string;
 	mediaUrls?: string[];
 	status?: 'draft' | 'scheduled' | 'published';
@@ -149,7 +154,7 @@ export interface ExternalPostSummary {
 	externalPostId: string;
 	title: string;
 	content: string;
-	platform: 'instagram' | 'facebook';
+	platform: ContentPlatform;
 	externalAccountId: string | null;
 	mediaUrls: string[];
 	status: 'draft' | 'scheduled' | 'published' | 'failed';
@@ -165,7 +170,7 @@ export interface ExternalAdAccount {
 	businessName?: string;
 	status?: string;
 	externalAccountId: string;
-	platform: 'instagram' | 'facebook';
+	platform: AdCampaignPlatform;
 }
 
 export interface BoostPostInput {
@@ -173,7 +178,7 @@ export interface BoostPostInput {
 	externalAccountId: string;
 	adAccountId: string;
 	name: string;
-	platform: 'instagram' | 'facebook';
+	platform: AdCampaignPlatform;
 	objective: 'messages' | 'traffic' | 'engagement';
 	dailyBudgetAmount: number;
 	currency: 'MXN' | 'USD';
@@ -191,7 +196,7 @@ export interface CreateStandaloneAdInput {
 	headline: string;
 	body: string;
 	imageUrl?: string;
-	platform: 'instagram' | 'facebook';
+	platform: AdCampaignPlatform;
 	objective: 'messages' | 'traffic' | 'engagement';
 	dailyBudgetAmount: number;
 	currency: 'MXN' | 'USD';
@@ -216,7 +221,7 @@ export interface ExternalAdCampaignSummary {
 	externalAccountId: string;
 	adAccountId: string | null;
 	name: string;
-	platform: 'instagram' | 'facebook';
+	platform: AdCampaignPlatform;
 	status: 'draft' | 'active' | 'paused' | 'completed' | 'error';
 	currency: string;
 	dailyBudgetCents: number;
@@ -236,7 +241,7 @@ export interface ExternalCommentSummary {
 	externalCommentId: string;
 	externalPostId: string;
 	externalAccountId: string;
-	platform: 'instagram' | 'facebook';
+	platform: CommentPlatform;
 	authorName: string;
 	authorHandle: string;
 	body: string;
@@ -300,13 +305,13 @@ export interface ChannelProvider {
 	}): Promise<ExternalPostSummary[]>;
 	listAdAccounts(params: {
 		externalAccountId: string;
-		platform: 'instagram' | 'facebook';
+		platform: AdCampaignPlatform;
 	}): Promise<ExternalAdAccount[]>;
 	boostPost(params: BoostPostInput): Promise<ExternalAdCampaignResult>;
 	createStandaloneAd(params: CreateStandaloneAdInput): Promise<ExternalAdCampaignResult>;
 	updateAdCampaignStatus(params: {
 		externalCampaignId: string;
-		platform: 'instagram' | 'facebook';
+		platform: AdCampaignPlatform;
 		status: 'active' | 'paused';
 		idempotencyKey?: string;
 	}): Promise<{ status: 'active' | 'paused' }>;

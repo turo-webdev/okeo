@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { CONTENT_PLATFORM_OPTIONS } from '$lib/constants/channels';
 	import type { ConnectedChannel, ContentPost } from '$lib/types/domain';
+	import { formatPlatformLabel } from '$lib/utils/format';
 	import { Image as ImageIcon, Check, X, Trash2, Upload } from 'lucide-svelte';
 
 	interface Props {
@@ -189,14 +191,10 @@
 			<div>
 				<span class="block text-xs font-medium text-ink-secondary">Canal</span>
 				<div class="mt-2 flex flex-wrap gap-2">
-					{#each [
-						{ id: 'instagram', label: 'Instagram' },
-						{ id: 'facebook', label: 'Facebook' },
-						{ id: 'whatsapp', label: 'WhatsApp' }
-					] as ch (ch.id)}
+					{#each CONTENT_PLATFORM_OPTIONS as ch (ch.id)}
 						<button
 							type="button"
-							onclick={() => (platform = ch.id as ContentPost['platform'])}
+							onclick={() => (platform = ch.id)}
 							class="inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors {platform === ch.id
 								? 'bg-mint-soft text-sage-ink'
 								: 'border border-border bg-canvas text-ink-secondary hover:text-ink'}"
@@ -212,16 +210,16 @@
 					<div class="mt-2 text-[11px]">
 						{#if platform === 'whatsapp'}
 							<p class="text-ink-secondary">
-								WhatsApp es mensajería directa; elige Instagram o Facebook para publicar desde aquí.
+								WhatsApp es mensajería directa; elige Instagram, Facebook, TikTok, YouTube, LinkedIn o Google Business para publicar desde aquí.
 							</p>
 						{:else if matchedLiveChannel}
 							<span class="inline-flex items-center gap-1.5 rounded-full bg-mint-soft/70 px-2.5 py-0.5 font-medium text-sage-ink">
 								<Check class="size-3" aria-hidden="true" />
-								<span>{platform === 'instagram' ? 'Instagram' : 'Facebook'} conectado · {matchedLiveChannel.display_name}</span>
+								<span>{formatPlatformLabel(platform)} conectado · {matchedLiveChannel.display_name}</span>
 							</span>
 						{:else}
 							<p class="text-amber-ink">
-								Sin cuenta de {platform === 'instagram' ? 'Instagram' : 'Facebook'} conectada.
+								Sin cuenta de {formatPlatformLabel(platform)} conectada.
 								<a href="/{orgSlug}/settings/channels" class="font-semibold underline">
 									Conectar canal →
 								</a>

@@ -7,11 +7,14 @@ import { createInitialSeedState, type SeedState } from './seed';
 import {
 	hasMinRole,
 	type AdCampaign,
+	type AdCampaignPlatform,
 	type AiMode,
 	type AiSettings,
+	type CommentPlatform,
 	type ConnectedChannel,
 	type Contact,
 	type ContactNote,
+	type ContentPlatform,
 	type ContentPost,
 	type Conversation,
 	type Deal,
@@ -172,8 +175,11 @@ export function getWorkspaceSnapshot(organizationId: string) {
 
 export async function createWorkspace(params: {
 	userId: string;
+	userEmail?: string;
+	userName?: string;
 	name: string;
 	platform: Platform;
+	desiredChannelSlots?: number;
 	industry: string;
 	language: 'es' | 'en';
 	autoReplyEnabled: boolean;
@@ -191,6 +197,7 @@ export async function createWorkspace(params: {
 	const nowIso = new Date().toISOString();
 	const trialEnd = new Date(Date.now() + TRIAL_DAYS * 86400_000).toISOString();
 	const orgId = `org_${slug}_${Date.now()}`;
+	const initialSlots = Math.max(1, Math.min(50, Math.round(params.desiredChannelSlots ?? 1)));
 
 	const org: Organization = {
 		id: orgId,
@@ -208,7 +215,7 @@ export async function createWorkspace(params: {
 		stripe_subscription_id: null,
 		stripe_channel_item_id: null,
 		stripe_ai_overage_item_id: null,
-		channel_slots: 1,
+		channel_slots: initialSlots,
 		included_ai_replies_per_channel: 1000,
 		ai_overage_enabled: false,
 		kb_document_limit: TRIAL_KB_DOCUMENT_LIMIT,
@@ -231,7 +238,13 @@ export async function createWorkspace(params: {
 		whatsapp: { name: 'WhatsApp', handle: '+52 55 0101 0202' },
 		instagram: { name: 'Instagram', handle: `@${slug}` },
 		facebook: { name: 'Messenger', handle: params.name },
-		googlebusiness: { name: 'Google Business', handle: params.name }
+		googlebusiness: { name: 'Google Business', handle: params.name },
+		tiktok: { name: 'TikTok', handle: `@${slug}` },
+		youtube: { name: 'YouTube', handle: params.name },
+		linkedin: { name: 'LinkedIn', handle: params.name },
+		metaads: { name: 'Meta Ads', handle: params.name },
+		googleads: { name: 'Google Ads', handle: params.name },
+		tiktokads: { name: 'TikTok Ads', handle: params.name }
 	};
 
 	s.channels.push({
@@ -978,15 +991,6 @@ export function resolveRoleChangeRequest(
 	if (approve) {
 		updateMemberRole(organizationId, req.user_id, req.requested_role);
 	}
-}
-
-export function reconnectChannel(organizationId: string, channelId: string): ConnectedChannel {
-	const s = getState();
-	const ch = s.channels.find((c) => c.id === channelId && c.organization_id === organizationId);
-	if (!ch) throw new Error('Canal no encontrado');
-	ch.status = 'active';
-	ch.updated_at = new Date().toISOString();
-	return ch;
 }
 
 export function disconnectChannel(organizationId: string, channelId: string): ConnectedChannel {
@@ -2229,7 +2233,7 @@ export function upsertSyncedContentPosts(
 		externalPostId: string;
 		title: string;
 		content: string;
-		platform: 'instagram' | 'facebook';
+		platform: ContentPlatform;
 		externalAccountId: string | null;
 		mediaUrls: string[];
 		status: ContentPost['status'];
@@ -2299,7 +2303,7 @@ export function upsertSyncedAdCampaigns(
 		externalAccountId: string;
 		adAccountId: string | null;
 		name: string;
-		platform: 'instagram' | 'facebook';
+		platform: AdCampaignPlatform;
 		status: AdCampaign['status'];
 		currency: string;
 		dailyBudgetCents: number;
@@ -2462,7 +2466,7 @@ export function ingestInboundComment(params: {
 	externalAccountId: string;
 	externalCommentId: string;
 	externalPostId?: string;
-	platform: 'instagram' | 'facebook';
+	platform: CommentPlatform;
 	authorName: string;
 	authorHandle: string;
 	body: string;
@@ -2564,7 +2568,7 @@ export function upsertSyncedComments(
 		externalCommentId: string;
 		externalPostId: string;
 		externalAccountId: string;
-		platform: 'instagram' | 'facebook';
+		platform: CommentPlatform;
 		authorName: string;
 		authorHandle: string;
 		body: string;

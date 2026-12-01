@@ -43,10 +43,14 @@ export interface AdsMetricsSyncDeps {
 const DEFAULT_MAX_ORGS = 25;
 const DEFAULT_CONCURRENCY = 3;
 
-export function isLiveMetaChannel(channel: LiveMetaChannelRef): boolean {
+export function isLiveAdsChannel(channel: LiveMetaChannelRef): boolean {
 	return (
 		channel.status === 'active' &&
-		(channel.platform === 'instagram' || channel.platform === 'facebook') &&
+		(channel.platform === 'instagram' ||
+			channel.platform === 'facebook' ||
+			channel.platform === 'metaads' ||
+			channel.platform === 'googleads' ||
+			channel.platform === 'tiktokads') &&
 		Boolean(channel.external_account_id) &&
 		!channel.external_account_id.startsWith('acc_mock_') &&
 		!channel.external_account_id.startsWith('acc_ws_') &&
@@ -55,7 +59,7 @@ export function isLiveMetaChannel(channel: LiveMetaChannelRef): boolean {
 }
 
 /**
- * Sincroniza campañas y métricas de Ads desde Zernio para los canales Meta activos de un workspace.
+ * Sincroniza campañas y métricas de Ads desde Zernio para los canales de Ads activos de un workspace.
  */
 export async function syncOrgAdCampaigns(params: {
 	channels: LiveMetaChannelRef[];
@@ -63,7 +67,7 @@ export async function syncOrgAdCampaigns(params: {
 	upsertCampaigns: (campaigns: ExternalAdCampaignSummary[]) => Promise<number>;
 	nowIso?: string;
 }): Promise<SyncOrgAdCampaignsResult> {
-	const liveChannels = params.channels.filter(isLiveMetaChannel);
+	const liveChannels = params.channels.filter(isLiveAdsChannel);
 	if (liveChannels.length === 0) {
 		return { syncedCount: 0, channelsScanned: 0, errors: [] };
 	}
@@ -170,7 +174,7 @@ function createDefaultAdsSyncDeps(): AdsMetricsSyncDeps {
 				.select('organization_id, status, platform, external_account_id')
 				.in('organization_id', targetIds)
 				.eq('status', 'active')
-				.in('platform', ['instagram', 'facebook']);
+				.in('platform', ['instagram', 'facebook', 'metaads', 'googleads', 'tiktokads']);
 
 			if (chError || !channelRows || channelRows.length === 0) {
 				return [];
@@ -183,7 +187,7 @@ function createDefaultAdsSyncDeps(): AdsMetricsSyncDeps {
 					platform: ch.platform as ConnectedChannel['platform'],
 					external_account_id: ch.external_account_id
 				};
-				if (!isLiveMetaChannel(ref)) continue;
+				if (!isLiveAdsChannel(ref)) continue;
 				const bucket = byOrg.get(ch.organization_id) ?? [];
 				bucket.push(ref);
 				byOrg.set(ch.organization_id, bucket);

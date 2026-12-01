@@ -277,11 +277,6 @@
 								<span class="text-xs capitalize text-ink-secondary">
 									{formatTimeInTz(postDateIso(post))} · {post.platform}
 								</span>
-								{#if post.is_demo}
-									<span class="rounded-full bg-warm-soft px-2 py-0.5 text-[10px] font-medium text-note-ink">
-										Datos de ejemplo
-									</span>
-								{/if}
 							</div>
 							<h3 class="mt-2 text-base font-semibold text-ink">{post.title}</h3>
 							<p class="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-secondary">

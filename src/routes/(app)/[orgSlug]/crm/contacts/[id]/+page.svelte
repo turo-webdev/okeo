@@ -35,11 +35,6 @@
 				<div>
 					<div class="flex flex-wrap items-center gap-2">
 						<h1 class="text-[26px] font-semibold tracking-tight text-ink">{contact.name}</h1>
-						{#if contact.tags.includes('Datos de ejemplo')}
-							<span class="rounded-full bg-warm-soft px-2.5 py-0.5 text-[11px] font-medium text-note-ink">
-								Datos de ejemplo
-							</span>
-						{/if}
 					</div>
 					<p class="mt-1 text-sm text-ink-secondary">
 						{[contact.role_title, contact.company].filter(Boolean).join(' · ') || 'Contacto'}

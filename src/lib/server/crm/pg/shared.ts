@@ -1,0 +1,589 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
+import type { Database } from '$lib/types/database.types';
+import { formatPlatformLabel } from '$lib/utils/format';
+import type {
+	AdCampaign,
+	AdCampaignPlatform,
+	AiSettings,
+	CommentPlatform,
+	ConnectedChannel,
+	Contact,
+	ContactIdentity,
+	ContactNote,
+	ContentPlatform,
+	ContentPost,
+	Conversation,
+	Deal,
+	KnowledgeDocument,
+	Message,
+	MessageAttachment,
+	Organization,
+	OrganizationInvitation,
+	OrganizationMember,
+	OrgRole,
+	OrgUsagePeriod,
+	PipelineStage,
+	Platform,
+	Profile,
+	PublicComment,
+	Review,
+	TimelineEvent
+} from '$lib/types/domain';
+
+export type DbClient = SupabaseClient<Database>;
+
+export type Tables = Database['public']['Tables'];
+
+export function unwrapSingle<T>(val: T | T[] | null | undefined): T | null {
+	if (Array.isArray(val)) return val[0] ?? null;
+	return val ?? null;
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const encoder = new TextEncoder();
+
+export function isUuid(value: string | null | undefined): boolean {
+	return Boolean(value && UUID_REGEX.test(value.trim()));
+}
+
+export async function hashTokenSha256(token: string): Promise<string> {
+	const digest = await crypto.subtle.digest('SHA-256', encoder.encode(token));
+	return Array.from(new Uint8Array(digest))
+		.map((b) => b.toString(16).padStart(2, '0'))
+		.join('');
+}
+
+export function computeInitials(name: string): string {
+	const parts = name.trim().split(/\s+/).filter(Boolean);
+	if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+	return (parts[0]?.slice(0, 2) ?? 'OK').toUpperCase();
+}
+
+export function formatDisplayTime(iso: string): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return 'Ahora';
+	return d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+export function formatDayGroup(iso: string): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return 'Hoy';
+	const now = new Date();
+	const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+	const startTarget = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+	const diffDays = Math.round((startToday - startTarget) / 86400_000);
+	if (diffDays <= 0) return 'Hoy';
+	if (diffDays === 1) return 'Ayer';
+	return d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
+}
+
+export function formatNextStepLabel(iso: string | null): { label: string | null; overdue: boolean } {
+	if (!iso) return { label: null, overdue: false };
+	const ts = Date.parse(iso);
+	if (Number.isNaN(ts)) return { label: null, overdue: false };
+	const overdue = ts < Date.now();
+	const d = new Date(ts);
+	const now = new Date();
+	const sameDay =
+		d.getFullYear() === now.getFullYear() &&
+		d.getMonth() === now.getMonth() &&
+		d.getDate() === now.getDate();
+	if (sameDay) {
+		return {
+			label: `Hoy, ${d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false })}`,
+			overdue
+		};
+	}
+	return {
+		label: d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }),
+		overdue
+	};
+}
+
+export function parseNextStepAt(label: string | undefined): string | null {
+	const trimmed = label?.trim() ?? '';
+	if (!trimmed) return null;
+	const lower = trimmed.toLowerCase();
+	const now = new Date();
+
+	if (lower.startsWith('hoy')) {
+		const timeMatch = lower.match(/(\d{1,2}):(\d{2})/);
+		const target = new Date(now);
+		if (timeMatch) {
+			target.setHours(Number(timeMatch[1]), Number(timeMatch[2]), 0, 0);
+		} else {
+			target.setHours(18, 0, 0, 0);
+		}
+		return target.toISOString();
+	}
+
+	if (lower.startsWith('mañana') || lower.startsWith('manana')) {
+		return new Date(now.getTime() + 86400_000).toISOString();
+	}
+
+	const parsed = Date.parse(trimmed);
+	if (!Number.isNaN(parsed)) {
+		return new Date(parsed).toISOString();
+	}
+
+	return new Date(now.getTime() + 86400_000).toISOString();
+}
+
+export function formatAgeLabel(iso: string, prefix: string): string {
+	const diffHrs = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 3600_000));
+	if (diffHrs < 1) return `${prefix} hoy`;
+	if (diffHrs < 24) return `${diffHrs}h`;
+	const days = Math.round(diffHrs / 24);
+	return `${days}d`;
+}
+
+export function mapProfile(row: Tables['profiles']['Row']): Profile {
+	const name = row.full_name || row.email.split('@')[0] || 'Usuario';
+	return {
+		id: row.id,
+		full_name: name,
+		initials: computeInitials(name),
+		avatar_url: row.avatar_url,
+		email: row.email,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+export function mapOrganization(row: Tables['organizations']['Row']): Organization {
+	return {
+		id: row.id,
+		public_id: row.public_id,
+		name: row.name,
+		slug: row.slug,
+		industry: row.industry,
+		language: row.language,
+		currency: row.currency,
+		timezone: row.timezone ?? 'America/Mexico_City',
+		zernio_profile_id: row.zernio_profile_id ?? '',
+		subscription_status: row.subscription_status as Organization['subscription_status'],
+		billing_mode: row.billing_mode as Organization['billing_mode'],
+		stripe_customer_id: row.stripe_customer_id,
+		stripe_subscription_id: row.stripe_subscription_id,
+		stripe_channel_item_id: row.stripe_channel_item_id,
+		stripe_ai_overage_item_id: row.stripe_ai_overage_item_id,
+		channel_slots: row.channel_slots,
+		included_ai_replies_per_channel: row.included_ai_replies_per_channel,
+		ai_overage_enabled: row.ai_overage_enabled,
+		kb_document_limit: row.kb_document_limit,
+		trial_ends_at: row.trial_ends_at,
+		current_period_start: row.current_period_start,
+		current_period_end: row.current_period_end,
+		created_at: row.created_at
+	};
+}
+
+export function mapChannel(row: Tables['connected_channels']['Row']): ConnectedChannel {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		provider: 'zernio',
+		platform: row.platform as Platform,
+		external_account_id: row.external_account_id,
+		display_name: row.display_name,
+		handle_or_phone: row.handle_or_phone,
+		status: row.status as ConnectedChannel['status'],
+		metadata:
+			typeof row.metadata === 'object' && row.metadata !== null && !Array.isArray(row.metadata)
+				? (row.metadata as Record<string, unknown>)
+				: {},
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+export function mapContact(row: Tables['contacts']['Row']): Contact {
+	const step = formatNextStepLabel(row.next_step_at);
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		name: row.name,
+		company: row.company,
+		role_title: row.role_title,
+		avatar_url: row.avatar_url,
+		email: row.email,
+		phone: row.phone,
+		owner_user_id: row.owner_user_id,
+		tags: row.tags ?? [],
+		lead_score: row.lead_score,
+		lead_summary: row.lead_summary,
+		ai_intent_label: row.ai_intent_label,
+		next_step_title: row.next_step_title,
+		next_step_at_label: step.label,
+		next_step_overdue: step.overdue,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+export function mapIdentity(row: Tables['contact_identities']['Row']): ContactIdentity {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		contact_id: row.contact_id,
+		platform: row.platform as Platform,
+		external_user_id: row.external_user_id,
+		username_or_phone: row.username_or_phone,
+		created_at: row.created_at
+	};
+}
+
+export function mapConversation(row: Tables['conversations']['Row']): Conversation {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		channel_id: row.channel_id,
+		contact_id: row.contact_id,
+		external_thread_id: row.external_thread_id,
+		platform: row.platform as Platform,
+		status: row.status as Conversation['status'],
+		assigned_to: row.assigned_to,
+		needs_reply: row.needs_reply,
+		ai_paused: row.ai_paused,
+		ai_handoff_reason: row.ai_handoff_reason,
+		ai_reply_count: row.ai_reply_count,
+		ai_processing_locked_until: row.ai_processing_locked_until,
+		last_processed_inbound_message_id: row.last_processed_inbound_message_id,
+		last_inbound_at: row.last_inbound_at,
+		last_message_preview: row.last_message_preview,
+		last_message_at: row.last_message_at,
+		display_time: formatDisplayTime(row.last_message_at),
+		unread_count: row.unread_count,
+		source_post_id: row.source_post_id ?? null,
+		source_ad_id: row.source_ad_id ?? null,
+		source_comment_id: row.source_comment_id ?? null,
+		origin_type: (row.origin_type as Conversation['origin_type']) ?? 'direct',
+		origin_label: row.origin_label ?? null,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+export function mapMessage(row: Tables['messages']['Row']): Message {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		conversation_id: row.conversation_id,
+		channel_id: row.channel_id,
+		external_message_id: row.external_message_id,
+		direction: row.direction as Message['direction'],
+		sender_type: row.sender_type as Message['sender_type'],
+		sender_user_id: row.sender_user_id,
+		sender_label: row.sender_label ?? (row.direction === 'inbound' ? 'Cliente' : 'Equipo'),
+		body: row.body,
+		attachments: (Array.isArray(row.attachments)
+			? row.attachments
+			: []) as unknown as MessageAttachment[],
+		status: row.status as Message['status'],
+		error_code: row.error_code,
+		error_detail: row.error_detail,
+		day_group: formatDayGroup(row.created_at),
+		display_time: formatDisplayTime(row.created_at),
+		created_at: row.created_at
+	};
+}
+
+export function mapDeal(row: Tables['deals']['Row']): Deal {
+	const step = formatNextStepLabel(row.next_step_at);
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		pipeline_id: row.pipeline_id,
+		stage_id: row.stage_id,
+		contact_id: row.contact_id,
+		conversation_id: row.conversation_id,
+		owner_user_id: row.owner_user_id,
+		title: row.title,
+		deal_type: row.deal_type,
+		value_cents: row.value_cents,
+		currency: row.currency,
+		position: row.position,
+		last_moved_by: row.last_moved_by as Deal['last_moved_by'],
+		ai_last_reason: row.ai_last_reason,
+		ai_updated_label:
+			row.last_moved_by === 'ai' ? `IA ${formatAgeLabel(row.updated_at, 'hace')}` : null,
+		next_step_title: row.next_step_title,
+		next_step_label: step.label,
+		next_step_overdue: step.overdue,
+		stage_age_label: formatAgeLabel(row.updated_at, 'En etapa'),
+		created_age_label: formatAgeLabel(row.created_at, 'Creada'),
+		qualification_data:
+			typeof row.qualification_data === 'object' &&
+			row.qualification_data !== null &&
+			!Array.isArray(row.qualification_data)
+				? (row.qualification_data as Record<string, unknown>)
+				: {},
+		source_post_id: row.source_post_id ?? null,
+		source_ad_id: row.source_ad_id ?? null,
+		source_comment_id: row.source_comment_id ?? null,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+export function mapContentPost(row: Tables['content_posts']['Row']): ContentPost {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		title: row.title,
+		caption: row.caption,
+		channel_ids: row.channel_ids ?? [],
+		platform: row.platform as ContentPost['platform'],
+		media_urls: Array.isArray(row.media_urls)
+			? row.media_urls.filter((u): u is string => typeof u === 'string')
+			: [],
+		status: row.status as ContentPost['status'],
+		scheduled_at: row.scheduled_at,
+		published_at: row.published_at,
+		timezone: row.timezone,
+		external_post_id: row.external_post_id,
+		publish_error: row.publish_error,
+		is_demo: row.is_demo,
+		created_by: row.created_by,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+export function mapAdCampaign(row: Tables['ad_campaigns']['Row']): AdCampaign {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		source_post_id: row.source_post_id,
+		name: row.name,
+		platform: row.platform as AdCampaign['platform'],
+		objective: row.objective as AdCampaign['objective'],
+		currency: row.currency,
+		daily_budget_cents: row.daily_budget_cents,
+		duration_days: row.duration_days,
+		status: row.status as AdCampaign['status'],
+		external_campaign_id: row.external_campaign_id,
+		external_ad_id: row.external_ad_id,
+		external_ad_account_id: row.external_ad_account_id,
+		external_account_id: row.external_account_id,
+		metrics:
+			typeof row.metrics === 'object' && row.metrics !== null && !Array.isArray(row.metrics)
+				? (row.metrics as Record<string, unknown>)
+				: {},
+		starts_at: row.starts_at,
+		ends_at: row.ends_at,
+		is_demo: row.is_demo,
+		created_by: row.created_by,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+export function mapPublicComment(row: Tables['public_comments']['Row']): PublicComment {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		channel_id: row.channel_id,
+		post_id: row.post_id,
+		contact_id: row.contact_id,
+		dm_conversation_id: row.dm_conversation_id,
+		external_comment_id: row.external_comment_id,
+		external_post_id: row.external_post_id,
+		platform: row.platform as PublicComment['platform'],
+		author_name: row.author_name,
+		author_handle: row.author_handle,
+		body: row.body,
+		public_reply: row.public_reply,
+		public_reply_status: row.public_reply_status as PublicComment['public_reply_status'],
+		public_replied_at: row.public_replied_at,
+		status: row.status as PublicComment['status'],
+		assigned_to: row.assigned_to,
+		is_demo: row.is_demo,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+export function mapReview(row: Tables['reviews']['Row']): Review {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		channel_id: row.channel_id,
+		external_review_id: row.external_review_id,
+		provider_platform: row.provider_platform as Review['provider_platform'],
+		author_name: row.author_name,
+		rating: row.rating,
+		body: row.body,
+		public_reply: row.public_reply,
+		reply_status: row.reply_status as Review['reply_status'],
+		replied_at: row.replied_at,
+		replied_by: row.replied_by,
+		is_demo: row.is_demo,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+export function mapKnowledgeDoc(row: Tables['knowledge_documents']['Row']): KnowledgeDocument {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		title: row.title,
+		subtitle: row.subtitle,
+		source_type: row.source_type as KnowledgeDocument['source_type'],
+		source_url: row.source_url,
+		storage_path: row.storage_path,
+		content_preview: row.content_preview,
+		embedding_model: row.embedding_model,
+		status: row.status as KnowledgeDocument['status'],
+		error_detail: row.error_detail,
+		created_at: row.created_at
+	};
+}
+
+export function mapStage(row: Tables['pipeline_stages']['Row']): PipelineStage {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		pipeline_id: row.pipeline_id,
+		name: row.name,
+		slug: row.slug,
+		color: row.color,
+		position: row.position,
+		is_terminal: row.is_terminal,
+		ai_qualification_hint: row.ai_qualification_hint,
+		created_at: row.created_at
+	};
+}
+
+export function mapAiSettings(row: Tables['ai_settings']['Row']): AiSettings {
+	return {
+		organization_id: row.organization_id,
+		enabled: row.enabled,
+		auto_reply_enabled: row.auto_reply_enabled,
+		auto_qualify_enabled: row.auto_qualify_enabled,
+		handle_inbound_audio: row.handle_inbound_audio as AiSettings['handle_inbound_audio'],
+		business_context: row.business_context,
+		tone: row.tone as AiSettings['tone'],
+		handoff_rules: row.handoff_rules,
+		max_ai_replies_per_thread: row.max_ai_replies_per_thread,
+		updated_at: row.updated_at
+	};
+}
+
+export function mapUsagePeriod(row: Tables['org_usage_periods']['Row']): OrgUsagePeriod {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		period_start: row.period_start,
+		period_end: row.period_end,
+		included_ai_replies: row.included_ai_replies,
+		used_ai_replies: row.used_ai_replies,
+		overage_ai_replies: row.overage_ai_replies,
+		draft_count: row.draft_count,
+		test_chat_count: row.test_chat_count,
+		updated_at: row.updated_at
+	};
+}
+
+export function mapMemberRow(row: {
+	organization_id: string;
+	user_id: string;
+	role: string;
+	created_at: string;
+	profiles?: Tables['profiles']['Row'] | Tables['profiles']['Row'][] | null;
+}): OrganizationMember {
+	const profileRow = unwrapSingle(row.profiles);
+	const profile: Profile = profileRow
+		? mapProfile(profileRow)
+		: {
+				id: row.user_id,
+				full_name: 'Miembro',
+				initials: 'MI',
+				avatar_url: null,
+				email: '',
+				created_at: row.created_at,
+				updated_at: row.created_at
+			};
+	return {
+		organization_id: row.organization_id,
+		user_id: row.user_id,
+		role: row.role as OrgRole,
+		profile,
+		created_at: row.created_at
+	};
+}
+
+export function buildProfileNameMap(members: OrganizationMember[]): Map<string, string> {
+	return new Map(members.map((m) => [m.user_id, m.profile.full_name]));
+}
+
+export function mapNoteRow(
+	row: Tables['contact_notes']['Row'],
+	profileNames: Map<string, string>
+): ContactNote {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		contact_id: row.contact_id,
+		conversation_id: row.conversation_id,
+		author_user_id: row.author_user_id ?? '',
+		author_name: row.author_user_id
+			? (profileNames.get(row.author_user_id) ?? 'Equipo')
+			: 'Equipo',
+		body: row.body,
+		created_at: row.created_at,
+		display_time: `${formatDayGroup(row.created_at)}, ${formatDisplayTime(row.created_at)}`
+	};
+}
+
+export function mapInvitationRow(
+	row: Tables['organization_invitations']['Row'],
+	org: Pick<Organization, 'name' | 'slug'>,
+	profileNames: Map<string, string>
+): OrganizationInvitation {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		organization_name: org.name,
+		organization_slug: org.slug,
+		email: row.email,
+		role: row.role as Exclude<OrgRole, 'owner'>,
+		token_hash: row.token_hash,
+		demo_token: '',
+		invited_by_name: row.invited_by
+			? (profileNames.get(row.invited_by) ?? 'Admin')
+			: 'Admin',
+		status: row.status as OrganizationInvitation['status'],
+		expires_at: row.expires_at,
+		accepted_at: row.accepted_at,
+		created_at: row.created_at
+	};
+}
+
+export function buildTimelineEvents(
+	organizationId: string,
+	conversations: Conversation[],
+	deals: Pick<Deal, 'id' | 'contact_id'>[]
+): TimelineEvent[] {
+	return conversations.slice(0, 20).map((c) => ({
+		id: `evt_conv_${c.id}`,
+		organization_id: organizationId,
+		contact_id: c.contact_id,
+		deal_id: deals.find((d) => d.contact_id === c.contact_id)?.id ?? null,
+		title: `Conversación por ${formatPlatformLabel(c.platform)}`,
+		detail: c.last_message_preview || 'Conversación activa',
+		timestamp_label: `${formatDayGroup(c.last_message_at)}, ${c.display_time}`,
+		created_at: c.created_at
+	}));
+}
+
+export function requireAdminDb(): DbClient {
+	const admin = getSupabaseAdminClient();
+	if (!admin) {
+		throw new Error('SUPABASE_SERVICE_ROLE_KEY no está configurado en el servidor.');
+	}
+	return admin;
+}

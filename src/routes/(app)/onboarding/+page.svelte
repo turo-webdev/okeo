@@ -1,13 +1,16 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import BrandLogo from '$lib/components/shared/BrandLogo.svelte';
+	import ChannelIcon from '$lib/components/shared/ChannelIcon.svelte';
+	import { ADS_PLATFORM_OPTIONS, ORGANIC_PLATFORM_OPTIONS } from '$lib/constants/channels';
+	import { CHANNEL_PRICE_USD, INCLUDED_AI_REPLIES_PER_CHANNEL } from '$lib/constants/plans';
 	import type { Platform } from '$lib/types/domain';
 	import { Check, ChevronRight, ArrowRight } from 'lucide-svelte';
 
 	let { data, form } = $props();
 
 	let businessName = $state('');
-	let selectedPlatform = $state<Platform>('whatsapp');
+	let selectedPlatforms = $state<Platform[]>(['whatsapp']);
 	let customizeOpen = $state(false);
 	let industry = $state('Servicios profesionales');
 	let language = $state<'es' | 'en'>('es');
@@ -15,11 +18,20 @@
 	let initialKnowledge = $state('');
 	let pending = $state(false);
 
-	const platforms: Array<{ id: Platform; label: string; hint: string }> = [
-		{ id: 'whatsapp', label: 'WhatsApp', hint: 'Embedded Signup de Meta (WABA)' },
-		{ id: 'instagram', label: 'Instagram', hint: 'Cuenta Profesional vinculada a Facebook' },
-		{ id: 'facebook', label: 'Messenger', hint: 'Página de Facebook' }
-	];
+	function togglePlatform(id: Platform) {
+		if (selectedPlatforms.includes(id)) {
+			if (selectedPlatforms.length <= 1) return;
+			selectedPlatforms = selectedPlatforms.filter((item) => item !== id);
+			return;
+		}
+		selectedPlatforms = [...selectedPlatforms, id];
+	}
+
+	let slotCount = $derived(selectedPlatforms.length);
+	let monthlyTotalUsd = $derived(slotCount * CHANNEL_PRICE_USD);
+	let includedReplies = $derived(
+		new Intl.NumberFormat('es-MX').format(slotCount * INCLUDED_AI_REPLIES_PER_CHANNEL)
+	);
 </script>
 
 <svelte:head>
@@ -31,9 +43,11 @@
 		<a href={data.marketingHomeUrl}><BrandLogo /></a>
 	</header>
 
-	<main class="mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center py-12">
+	<main class="mx-auto flex w-full max-w-[580px] flex-1 flex-col justify-center py-10">
 		<h1 class="text-[32px] font-semibold tracking-tight text-ink">Vamos a empezar.</h1>
-		<p class="mt-2 text-sm text-ink-secondary">Solo necesitamos tu espacio y un canal.</p>
+		<p class="mt-2 text-sm text-ink-secondary">
+			Crea tu espacio y elige uno o varios canales o cuentas de Ads que planeas conectar.
+		</p>
 
 		<form
 			method="POST"
@@ -61,26 +75,70 @@
 				/>
 			</div>
 
-			<fieldset>
-				<legend class="text-xs font-medium text-ink-secondary">Conecta un canal</legend>
-				<input type="hidden" name="platform" value={selectedPlatform} />
-				<div class="mt-2 grid grid-cols-3 gap-3">
-					{#each platforms as p (p.id)}
-						<button
-							type="button"
-							onclick={() => (selectedPlatform = p.id)}
-							aria-pressed={selectedPlatform === p.id}
-							class="flex h-12 items-center justify-between rounded-lg border px-3.5 text-sm transition-colors {selectedPlatform === p.id ? 'border-transparent bg-sage-soft font-medium text-ink' : 'border-border bg-canvas text-ink-secondary hover:bg-surface'}"
-						>
-							<span>{p.label}</span>
-							{#if selectedPlatform === p.id}
-								<Check class="size-3.5 text-sage-ink" aria-hidden="true" />
-							{/if}
-						</button>
-					{/each}
+			<fieldset class="space-y-4">
+				<div class="flex flex-wrap items-baseline justify-between gap-2">
+					<legend class="text-xs font-medium text-ink-secondary">
+						Elige canales y cuentas a conectar
+					</legend>
+					<span class="text-[11px] font-medium text-sage-ink">
+						{slotCount} {slotCount === 1 ? 'espacio' : 'espacios'} · ${monthlyTotalUsd} USD/mes al activar
+					</span>
 				</div>
-				<p class="mt-2 text-[11px] text-ink-muted">
-					{platforms.find((p) => p.id === selectedPlatform)?.hint} · Explora tu workspace y activa tu plan ($9 USD/canal/mes) al conectar un canal real.
+				<input type="hidden" name="platform" value={selectedPlatforms[0] ?? 'whatsapp'} />
+				<input type="hidden" name="platformsJson" value={JSON.stringify(selectedPlatforms)} />
+
+				<div class="space-y-2">
+					<p class="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+						Canales orgánicos (7)
+					</p>
+					<div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+						{#each ORGANIC_PLATFORM_OPTIONS as p (p.id)}
+							{@const active = selectedPlatforms.includes(p.id)}
+							<button
+								type="button"
+								onclick={() => togglePlatform(p.id)}
+								aria-pressed={active}
+								class="flex min-h-12 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors {active ? 'border-transparent bg-sage-soft font-medium text-ink' : 'border-border bg-canvas text-ink-secondary hover:bg-surface'}"
+							>
+								<span class="flex min-w-0 items-center gap-2">
+									<ChannelIcon platform={p.id} class="size-3.5 shrink-0 text-ink-muted" />
+									<span class="truncate">{p.label}</span>
+								</span>
+								{#if active}
+									<Check class="size-3.5 shrink-0 text-sage-ink" aria-hidden="true" />
+								{/if}
+							</button>
+						{/each}
+					</div>
+				</div>
+
+				<div class="space-y-2">
+					<p class="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
+						Cuentas de Ads (3)
+					</p>
+					<div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+						{#each ADS_PLATFORM_OPTIONS as p (p.id)}
+							{@const active = selectedPlatforms.includes(p.id)}
+							<button
+								type="button"
+								onclick={() => togglePlatform(p.id)}
+								aria-pressed={active}
+								class="flex min-h-12 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors {active ? 'border-transparent bg-sage-soft font-medium text-ink' : 'border-border bg-canvas text-ink-secondary hover:bg-surface'}"
+							>
+								<span class="flex min-w-0 items-center gap-2">
+									<ChannelIcon platform={p.id} class="size-3.5 shrink-0 text-ink-muted" />
+									<span class="truncate">{p.label}</span>
+								</span>
+								{#if active}
+									<Check class="size-3.5 shrink-0 text-sage-ink" aria-hidden="true" />
+								{/if}
+							</button>
+						{/each}
+					</div>
+				</div>
+
+				<p class="text-[11px] leading-relaxed text-ink-muted">
+					{slotCount} {slotCount === 1 ? 'espacio reservado' : 'espacios reservados'} · {includedReplies} respuestas IA/mes incluidas al activar tu plan (${monthlyTotalUsd} USD/mes). Después podrás conectar cada cuenta en Ajustes → Canales o ajustar tus espacios en Plan.
 				</p>
 			</fieldset>
 

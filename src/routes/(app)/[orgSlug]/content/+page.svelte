@@ -56,11 +56,11 @@
 
 	let mediaLibrary = $derived.by(() => {
 		if (data.denied) return [];
-		const items = new Map<string, { url: string; title: string; isDemo: boolean }>();
+		const items = new Map<string, { url: string; title: string }>();
 		for (const post of data.posts) {
 			for (const url of post.media_urls) {
 				if (!items.has(url)) {
-					items.set(url, { url, title: post.title, isDemo: post.is_demo });
+					items.set(url, { url, title: post.title });
 				}
 			}
 		}
@@ -233,11 +233,6 @@
 											Borrador
 										</span>
 										<span class="text-xs capitalize text-ink-secondary">{post.platform}</span>
-										{#if post.is_demo}
-											<span class="rounded-full bg-surface px-2 py-0.5 text-[10px] font-medium text-ink-secondary">
-												Datos de ejemplo
-											</span>
-										{/if}
 									</div>
 									<h2 class="mt-2 text-base font-semibold text-ink">{post.title}</h2>
 									<p class="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-secondary">
@@ -346,11 +341,6 @@
 									/>
 									<div class="mt-3 flex items-center justify-between gap-2">
 										<p class="truncate text-sm font-semibold text-ink">{media.title}</p>
-										{#if media.isDemo}
-											<span class="shrink-0 rounded-full bg-warm-soft px-2 py-0.5 text-[10px] font-medium text-note-ink">
-												Ejemplo
-											</span>
-										{/if}
 									</div>
 								</div>
 								{#if canAct}

@@ -169,11 +169,19 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 			!event.isOwnAccount &&
 			event.externalCommentId
 		) {
+			const commentPlatform =
+				event.platform === 'instagram' ||
+				event.platform === 'facebook' ||
+				event.platform === 'tiktok' ||
+				event.platform === 'youtube' ||
+				event.platform === 'linkedin'
+					? event.platform
+					: 'instagram';
 			await ingestInboundComment({
 				externalAccountId: event.externalAccountId,
 				externalCommentId: event.externalCommentId,
 				externalPostId: event.externalPostId,
-				platform: event.platform === 'facebook' ? 'facebook' : 'instagram',
+				platform: commentPlatform,
 				authorName: event.authorName ?? 'Cliente',
 				authorHandle: event.authorHandle ?? '',
 				body: event.body ?? ''

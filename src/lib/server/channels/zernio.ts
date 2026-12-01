@@ -1,6 +1,14 @@
 import Zernio, { ZernioApiError } from '@zernio/node';
 import { env } from '$env/dynamic/private';
-import type { Platform } from '$lib/types/domain';
+import type {
+	AdCampaignPlatform,
+	CommentPlatform,
+	ContentPlatform,
+	OrganicPlatform,
+	Platform
+} from '$lib/types/domain';
+import { formatPlatformLabel } from '$lib/utils/format';
+import { OKEO_CONNECT_BRANDING } from './config';
 import { MockChannelProvider } from './mock';
 import {
 	WebhookSignatureError,
@@ -41,10 +49,7 @@ export {
 } from './webhook';
 
 function defaultPlatformLabel(platform: Platform): string {
-	if (platform === 'whatsapp') return 'WhatsApp';
-	if (platform === 'instagram') return 'Instagram';
-	if (platform === 'googlebusiness') return 'Google Business';
-	return 'Messenger';
+	return formatPlatformLabel(platform);
 }
 
 export function isZernioConfigured(): boolean {
@@ -61,12 +66,21 @@ type ZernioDestinationType = 'INSTAGRAM_DIRECT' | 'MESSENGER' | 'WEBSITE' | 'ON_
 
 function mapObjectiveToZernioAds(
 	objective: 'messages' | 'traffic' | 'engagement',
-	platform: 'instagram' | 'facebook'
+	platform: AdCampaignPlatform
 ): {
 	goal: ZernioAdGoal;
 	callToAction?: ZernioCallToAction;
 	destinationType: ZernioDestinationType;
 } {
+	if (platform === 'googleads' || platform === 'tiktokads') {
+		return {
+			goal: objective === 'engagement' ? 'engagement' : 'traffic',
+			...(platform === 'tiktokads' && objective === 'traffic'
+				? { callToAction: 'LEARN_MORE' as const }
+				: {}),
+			destinationType: 'WEBSITE'
+		};
+	}
 	if (objective === 'traffic') {
 		return {
 			goal: 'traffic',
@@ -91,6 +105,24 @@ function mapObjectiveToZernioAds(
 				callToAction: 'MESSAGE_PAGE',
 				destinationType: 'MESSENGER'
 			};
+}
+
+function mapAdPlatformForZernioStatus(
+	platform: AdCampaignPlatform
+): 'facebook' | 'instagram' | 'google' | 'tiktok' {
+	if (platform === 'metaads') return 'facebook';
+	if (platform === 'googleads') return 'google';
+	if (platform === 'tiktokads') return 'tiktok';
+	return platform;
+}
+
+function mapZernioAdPlatformToDomain(raw: unknown): AdCampaignPlatform {
+	const s = typeof raw === 'string' ? raw.toLowerCase() : '';
+	if (s === 'facebook') return 'facebook';
+	if (s === 'metaads') return 'metaads';
+	if (s === 'google' || s === 'googleads') return 'googleads';
+	if (s === 'tiktok' || s === 'tiktokads') return 'tiktokads';
+	return 'instagram';
 }
 
 function formatZernioError(err: unknown, fallback: string): string {
@@ -191,6 +223,46 @@ export class ZernioChannelProvider implements ChannelProvider {
 			redirectUrl.searchParams.set('state', params.state);
 		}
 
+		if (
+			params.platform === 'metaads' ||
+			params.platform === 'googleads' ||
+			params.platform === 'tiktokads'
+		) {
+			const adsPathPlatform =
+				params.platform === 'metaads'
+					? 'facebook'
+					: params.platform === 'tiktokads'
+						? 'tiktok'
+						: 'googleads';
+			const adsRes = await this.client.connect.connectAds({
+				path: { platform: adsPathPlatform },
+				query: {
+					profileId: params.profileId,
+					redirect_url: redirectUrl.toString(),
+					...(params.platform === 'metaads' ? { loginMode: 'business' } : {}),
+					welcome: true,
+					brandName: OKEO_CONNECT_BRANDING.brandName,
+					primaryColor: OKEO_CONNECT_BRANDING.primaryColor
+				}
+			});
+			const adsPayload = adsRes.data as
+				| {
+						authUrl?: string;
+						alreadyConnected?: boolean;
+						accountId?: string;
+				  }
+				| undefined;
+			if (adsPayload?.authUrl) {
+				return { authUrl: adsPayload.authUrl };
+			}
+			if (adsPayload?.alreadyConnected && adsPayload.accountId) {
+				redirectUrl.searchParams.set('accountId', adsPayload.accountId);
+				redirectUrl.searchParams.set('platform', params.platform);
+				return { authUrl: redirectUrl.toString() };
+			}
+			throw new Error('No se recibió authUrl para conectar la cuenta publicitaria');
+		}
+
 		const isRealZernioAccountId =
 			Boolean(params.reconnectAccountId) &&
 			!params.reconnectAccountId!.startsWith('acc_mock_') &&
@@ -203,7 +275,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 		);
 
 		const res = await this.client.connect.getConnectUrl({
-			path: { platform: params.platform },
+			path: { platform: params.platform as OrganicPlatform },
 			query: {
 				profileId: params.profileId,
 				redirect_url: redirectUrl.toString(),
@@ -439,7 +511,10 @@ export class ZernioChannelProvider implements ChannelProvider {
 					platforms: [
 						{
 							platform: params.platform,
-							accountId: params.externalAccountId
+							accountId: params.externalAccountId,
+							...(params.platform === 'youtube' && params.title
+								? { platformSpecificData: { title: params.title } }
+								: {})
 						}
 					],
 					...scheduleFields,
@@ -499,7 +574,17 @@ export class ZernioChannelProvider implements ChannelProvider {
 					...(params.content !== undefined ? { content: params.content } : {}),
 					...(mediaItems !== undefined ? { mediaItems } : {}),
 					...(params.platform && params.externalAccountId
-						? { platforms: [{ platform: params.platform, accountId: params.externalAccountId }] }
+						? {
+								platforms: [
+									{
+										platform: params.platform,
+										accountId: params.externalAccountId,
+										...(params.platform === 'youtube' && params.title
+											? { platformSpecificData: { title: params.title } }
+											: {})
+									}
+								]
+							}
 						: {}),
 					...scheduleFields,
 					...(params.timezone ? { timezone: params.timezone } : {})
@@ -579,14 +664,25 @@ export class ZernioChannelProvider implements ChannelProvider {
 				mediaItems?: Array<{ url?: string }>;
 			}>;
 			const out: ExternalPostSummary[] = [];
+			const supportedPostPlatforms = new Set<ContentPlatform>([
+				'instagram',
+				'facebook',
+				'tiktok',
+				'youtube',
+				'linkedin',
+				'googlebusiness'
+			]);
 			for (const post of posts) {
 				if (!post._id) continue;
 				const socialTarget = (post.platforms ?? []).find(
-					(t) => t.platform === 'instagram' || t.platform === 'facebook'
+					(t) =>
+						typeof t.platform === 'string' &&
+						supportedPostPlatforms.has(t.platform as ContentPlatform)
 				);
-				if (!socialTarget || (socialTarget.platform !== 'instagram' && socialTarget.platform !== 'facebook')) {
+				if (!socialTarget || typeof socialTarget.platform !== 'string') {
 					continue;
 				}
+				const mappedPlatform = socialTarget.platform as ContentPlatform;
 				const accountRef = socialTarget.accountId;
 				const externalAccountId =
 					typeof accountRef === 'string'
@@ -606,7 +702,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 					externalPostId: post._id,
 					title: titleText,
 					content: post.content ?? '',
-					platform: socialTarget.platform,
+					platform: mappedPlatform,
 					externalAccountId,
 					mediaUrls,
 					status,
@@ -623,7 +719,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 
 	async listAdAccounts(params: {
 		externalAccountId: string;
-		platform: 'instagram' | 'facebook';
+		platform: AdCampaignPlatform;
 	}): Promise<ExternalAdAccount[]> {
 		try {
 			const res = await this.client.adaccounts.listAdAccounts({
@@ -727,6 +823,12 @@ export class ZernioChannelProvider implements ChannelProvider {
 					campaignName: params.name,
 					headline: params.headline,
 					body: params.body,
+					...(params.platform === 'googleads'
+						? {
+								googleHeadline: params.headline,
+								googleDescription: params.body
+							}
+						: {}),
 					...(params.imageUrl ? { imageUrl: params.imageUrl } : {}),
 					goal: mapped.goal,
 					...(mapped.callToAction ? { callToAction: mapped.callToAction } : {}),
@@ -772,7 +874,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 
 	async updateAdCampaignStatus(params: {
 		externalCampaignId: string;
-		platform: 'instagram' | 'facebook';
+		platform: AdCampaignPlatform;
 		status: 'active' | 'paused';
 		idempotencyKey?: string;
 	}): Promise<{ status: 'active' | 'paused' }> {
@@ -784,7 +886,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 					: undefined,
 				body: {
 					status: params.status,
-					platform: params.platform
+					platform: mapAdPlatformForZernioStatus(params.platform)
 				}
 			});
 			const nextStatus = res.data?.status === 'paused' ? 'paused' : 'active';
@@ -812,10 +914,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			const out: ExternalAdCampaignSummary[] = [];
 			for (const camp of campaigns) {
 				if (!camp.platformCampaignId) continue;
-				const platform =
-					camp.platform === 'facebook' || camp.platform === 'instagram'
-						? camp.platform
-						: 'instagram';
+				const platform = mapZernioAdPlatformToDomain(camp.platform);
 				const rawBudget = camp.budget?.daily ?? camp.budget?.amount ?? 0;
 				const dailyBudgetCents = Math.max(0, Math.round(Number(rawBudget || 0) * 100));
 				out.push({
@@ -919,11 +1018,19 @@ export class ZernioChannelProvider implements ChannelProvider {
 				accountId?: string;
 				platform?: string;
 			}>;
+			const supportedCommentPlatforms = new Set<CommentPlatform>([
+				'instagram',
+				'facebook',
+				'tiktok',
+				'youtube',
+				'linkedin'
+			]);
 			const posts = rawPosts.filter(
 				(p) =>
 					Boolean(p.id) &&
 					Boolean(p.accountId) &&
-					(p.platform === 'instagram' || p.platform === 'facebook')
+					typeof p.platform === 'string' &&
+					supportedCommentPlatforms.has(p.platform as CommentPlatform)
 			);
 			if (posts.length === 0) return [];
 
@@ -931,7 +1038,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 				posts.slice(0, 10).map(async (postItem) => {
 					const postId = postItem.id!;
 					const accountId = postItem.accountId!;
-					const platform = postItem.platform as 'instagram' | 'facebook';
+					const platform = postItem.platform as CommentPlatform;
 					const commentsRes = await this.client.comments.getInboxPostComments({
 						path: { postId },
 						query: {

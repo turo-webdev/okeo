@@ -23,7 +23,13 @@ export function toSupportedPlatform(value: unknown): Platform | undefined {
 		lower === 'whatsapp' ||
 		lower === 'instagram' ||
 		lower === 'facebook' ||
-		lower === 'googlebusiness'
+		lower === 'googlebusiness' ||
+		lower === 'tiktok' ||
+		lower === 'youtube' ||
+		lower === 'linkedin' ||
+		lower === 'metaads' ||
+		lower === 'googleads' ||
+		lower === 'tiktokads'
 	) {
 		return lower;
 	}

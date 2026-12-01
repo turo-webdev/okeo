@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import type { AdCampaign, ContentPost } from '$lib/types/domain';
+	import { formatPlatformLabel } from '$lib/utils/format';
 	import { ArrowLeft, Check, Image as ImageIcon } from 'lucide-svelte';
 
 	interface AdAccountOption {
@@ -10,7 +11,7 @@
 		businessName?: string;
 		status?: string;
 		externalAccountId: string;
-		platform: 'instagram' | 'facebook';
+		platform: AdCampaign['platform'];
 	}
 
 	interface Props {
@@ -84,7 +85,12 @@
 		if (matched) {
 			sourcePostId = matched.id;
 			campaignName = `Promo · ${matched.title}`.slice(0, 120);
-			platform = matched.platform === 'facebook' ? 'facebook' : 'instagram';
+			platform =
+				matched.platform === 'facebook'
+					? 'facebook'
+					: matched.platform === 'tiktok'
+						? 'tiktokads'
+						: 'instagram';
 		} else {
 			campaignName = 'Campaña de mensajes';
 		}
@@ -321,15 +327,26 @@
 							</div>
 							<div>
 								<span class="block text-xs font-medium text-ink-secondary">Canal</span>
-								<div class="mt-1.5 flex gap-2">
+								<div class="mt-1.5 flex flex-wrap gap-1.5">
 									{#each [
 										{ id: 'instagram', label: 'Instagram' },
-										{ id: 'facebook', label: 'Facebook' }
+										{ id: 'facebook', label: 'Facebook' },
+										{ id: 'metaads', label: 'Meta Ads' },
+										{ id: 'googleads', label: 'Google Ads' },
+										{ id: 'tiktokads', label: 'TikTok Ads' }
 									] as pl (pl.id)}
 										<button
 											type="button"
-											onclick={() => (platform = pl.id as AdCampaign['platform'])}
-											class="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border text-xs font-medium transition-colors {platform === pl.id
+											onclick={() => {
+												platform = pl.id as AdCampaign['platform'];
+												if (
+													(pl.id === 'googleads' || pl.id === 'tiktokads') &&
+													objective === 'messages'
+												) {
+													objective = 'traffic';
+												}
+											}}
+											class="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors {platform === pl.id
 												? 'border-accent bg-accent-soft/60 text-ink'
 												: 'border-border bg-canvas text-ink-secondary'}"
 										>
@@ -439,7 +456,7 @@
 									</div>
 								</div>
 
-								{#if objective === 'traffic'}
+								{#if objective === 'traffic' || platform === 'googleads' || platform === 'tiktokads'}
 									<div>
 										<label for="ad-link-url" class="block text-xs font-medium text-ink-secondary">
 											URL de destino (https://)
@@ -484,7 +501,7 @@
 						</div>
 						<div class="flex items-center justify-between gap-4 py-3">
 							<dt class="text-xs text-ink-muted">Canal</dt>
-							<dd class="font-medium capitalize text-ink">{platform}</dd>
+							<dd class="font-medium text-ink">{formatPlatformLabel(platform)}</dd>
 						</div>
 						<div class="flex items-center justify-between gap-4 py-3">
 							<dt class="text-xs text-ink-muted">Audiencia</dt>
@@ -508,9 +525,9 @@
 
 					<p class="rounded-xl bg-surface px-3.5 py-2.5 text-[11px] text-ink-secondary">
 						{#if zernioLive}
-							Esta campaña se lanzará en Meta Ads a través de Zernio usando la cuenta publicitaria seleccionada y conservará la atribución completa hasta Inbox y Pipeline.
+							Esta campaña se lanzará en {formatPlatformLabel(platform)} a través de Zernio usando la cuenta publicitaria seleccionada y conservará la atribución completa hasta Inbox y Pipeline.
 						{:else}
-							Esta campaña se registra en Okeo vinculada a su publicación de origen para rastrear conversaciones y oportunidades hasta Pipeline; no realiza cargos ni lanzamiento externo en Meta Ads sin conexión publicitaria.
+							Esta campaña se registra en Okeo vinculada a su publicación de origen para rastrear conversaciones y oportunidades hasta Pipeline; no realiza cargos ni lanzamiento externo en plataformas publicitarias sin conexión activa.
 						{/if}
 					</p>
 				</div>

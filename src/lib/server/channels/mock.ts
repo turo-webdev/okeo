@@ -196,7 +196,7 @@ export class MockChannelProvider implements ChannelProvider {
 
 	async listAdAccounts(params: {
 		externalAccountId: string;
-		platform: 'instagram' | 'facebook';
+		platform: import('$lib/types/domain').AdCampaignPlatform;
 	}): Promise<ExternalAdAccount[]> {
 		return [
 			{
@@ -233,7 +233,7 @@ export class MockChannelProvider implements ChannelProvider {
 
 	async updateAdCampaignStatus(params: {
 		externalCampaignId: string;
-		platform: 'instagram' | 'facebook';
+		platform: import('$lib/types/domain').AdCampaignPlatform;
 		status: 'active' | 'paused';
 		idempotencyKey?: string;
 	}): Promise<{ status: 'active' | 'paused' }> {

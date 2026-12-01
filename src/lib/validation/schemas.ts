@@ -2,13 +2,35 @@ import { z } from 'zod';
 
 const roleEnum = z.enum(['owner', 'admin', 'agent', 'viewer']);
 const inviteRoleEnum = z.enum(['admin', 'agent', 'viewer']);
-const platformEnum = z.enum(['whatsapp', 'instagram', 'facebook', 'googlebusiness']);
-const messagingPlatformEnum = z.enum(['whatsapp', 'instagram', 'facebook']);
+const platformEnum = z.enum([
+	'whatsapp',
+	'instagram',
+	'facebook',
+	'googlebusiness',
+	'tiktok',
+	'youtube',
+	'linkedin',
+	'metaads',
+	'googleads',
+	'tiktokads'
+]);
+const contentPlatformEnum = z.enum([
+	'instagram',
+	'facebook',
+	'whatsapp',
+	'tiktok',
+	'youtube',
+	'linkedin',
+	'googlebusiness'
+]);
+const adPlatformEnum = z.enum(['instagram', 'facebook', 'metaads', 'googleads', 'tiktokads']);
 const toneEnum = z.enum(['friendly', 'professional', 'direct']);
 
 export const createWorkspaceSchema = z.object({
 	name: z.string().trim().min(2, 'Escribe el nombre de tu negocio').max(80),
-	platform: messagingPlatformEnum.default('whatsapp'),
+	platform: platformEnum.optional().default('whatsapp'),
+	platforms: z.array(platformEnum).min(1).max(10).optional(),
+	desiredChannelSlots: z.coerce.number().int().min(1).max(50).optional(),
 	industry: z.string().trim().max(60).optional().default('Servicios profesionales'),
 	language: z.enum(['es', 'en']).default('es'),
 	autoReplyEnabled: z.boolean().optional().default(false),
@@ -230,7 +252,8 @@ export const updateWorkspaceSchema = z.object({
 
 export const updateChannelSlotsSchema = z.object({
 	organizationId: z.string().min(1),
-	channelSlots: z.coerce.number().int().min(1).max(100)
+	channelSlots: z.coerce.number().int().min(1).max(100),
+	channelIdsToPause: z.array(z.string().min(1)).max(50).optional()
 });
 
 const safeMediaUrlSchema = z
@@ -247,7 +270,7 @@ export const createContentPostSchema = z
 		organizationId: z.string().min(1),
 		title: z.string().trim().min(2, 'Escribe un título para la publicación').max(140),
 		caption: z.string().trim().max(4000).optional().default(''),
-		platform: z.enum(['instagram', 'facebook', 'whatsapp']).default('instagram'),
+		platform: contentPlatformEnum.default('instagram'),
 		channelId: z.string().trim().min(1).optional(),
 		channelIds: z.array(z.string().min(1)).optional().default([]),
 		mediaUrls: z.array(safeMediaUrlSchema).max(4).optional().default([]),
@@ -272,7 +295,7 @@ export const updateContentPostSchema = z
 		postId: z.string().min(1),
 		title: z.string().trim().min(2, 'Escribe un título para la publicación').max(140).optional(),
 		caption: z.string().trim().max(4000).optional(),
-		platform: z.enum(['instagram', 'facebook', 'whatsapp']).optional(),
+		platform: contentPlatformEnum.optional(),
 		channelId: z.string().trim().min(1).optional(),
 		mediaUrls: z.array(safeMediaUrlSchema).max(4).optional(),
 		status: z.enum(['draft', 'scheduled', 'published']).optional(),
@@ -300,7 +323,7 @@ export const createAdCampaignSchema = z.object({
 	draftCampaignId: z.string().trim().min(1).optional(),
 	sourcePostId: z.string().min(1).nullable().optional(),
 	name: z.string().trim().min(2, 'Escribe un nombre para la campaña').max(140),
-	platform: z.enum(['instagram', 'facebook']).default('instagram'),
+	platform: adPlatformEnum.default('instagram'),
 	objective: z.enum(['messages', 'traffic', 'engagement']).default('messages'),
 	currency: z.enum(['MXN', 'USD']).default('MXN'),
 	dailyBudgetAmount: z.coerce

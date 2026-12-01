@@ -1,50 +1,71 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-	isLiveMetaChannel,
+	isLiveAdsChannel,
 	runAdsMetricsSyncSweep,
 	syncOrgAdCampaigns
 } from '$lib/server/ads/sync';
 import type { ExternalAdCampaignSummary } from '$lib/server/channels/provider';
 
 describe('Ads metrics sync service', () => {
-	it('isLiveMetaChannel filters inactive, non-Meta, and mock external accounts', () => {
+	it('isLiveAdsChannel filters active IG, FB, Meta Ads, Google Ads, TikTok Ads and exclude mocks/whatsapp', () => {
 		expect(
-			isLiveMetaChannel({
+			isLiveAdsChannel({
 				status: 'active',
 				platform: 'instagram',
 				external_account_id: 'acc_live_ig_1'
 			})
 		).toBe(true);
 		expect(
-			isLiveMetaChannel({
+			isLiveAdsChannel({
 				status: 'active',
 				platform: 'facebook',
 				external_account_id: 'acc_live_fb_1'
 			})
 		).toBe(true);
 		expect(
-			isLiveMetaChannel({
+			isLiveAdsChannel({
+				status: 'active',
+				platform: 'metaads',
+				external_account_id: 'acc_live_meta_1'
+			})
+		).toBe(true);
+		expect(
+			isLiveAdsChannel({
+				status: 'active',
+				platform: 'googleads',
+				external_account_id: 'acc_live_gads_1'
+			})
+		).toBe(true);
+		expect(
+			isLiveAdsChannel({
+				status: 'active',
+				platform: 'tiktokads',
+				external_account_id: 'acc_live_ttads_1'
+			})
+		).toBe(true);
+		expect(
+			isLiveAdsChannel({
 				status: 'disconnected',
 				platform: 'instagram',
 				external_account_id: 'acc_live_ig_1'
 			})
 		).toBe(false);
 		expect(
-			isLiveMetaChannel({
+			isLiveAdsChannel({
 				status: 'active',
 				platform: 'whatsapp',
 				external_account_id: 'acc_live_wa_1'
 			})
 		).toBe(false);
 		expect(
-			isLiveMetaChannel({
+			isLiveAdsChannel({
 				status: 'active',
 				platform: 'instagram',
 				external_account_id: 'acc_mock_123'
 			})
 		).toBe(false);
 		expect(
-			isLiveMetaChannel({
+			isLiveAdsChannel({
 				status: 'active',
 				platform: 'facebook',
 				external_account_id: 'acc_ws_fb'

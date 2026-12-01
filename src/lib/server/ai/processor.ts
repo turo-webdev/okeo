@@ -553,7 +553,7 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 			if (!admin || attachments.length === 0) return;
 			await admin
 				.from('messages')
-				.update({ attachments: attachments as unknown as Json })
+				.update({ attachments: attachments as unknown as NonNullable<Json> })
 				.eq('id', messageId)
 				.eq('organization_id', orgId);
 		},
@@ -625,7 +625,7 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 						...(nextPosition !== undefined ? { position: nextPosition } : {}),
 						last_moved_by: plan.dealUpdate.lastMovedBy,
 						ai_last_reason: plan.dealUpdate.aiLastReason,
-						qualification_data: plan.dealUpdate.qualificationData,
+						qualification_data: (plan.dealUpdate.qualificationData ?? {}) as NonNullable<Json>,
 						...(plan.dealUpdate.valueCents !== undefined
 							? { value_cents: plan.dealUpdate.valueCents }
 							: {})
@@ -658,7 +658,7 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 					position: (lastInCol?.position ?? 0) + 1000,
 					last_moved_by: plan.dealInsert.lastMovedBy,
 					ai_last_reason: plan.dealInsert.aiLastReason,
-					qualification_data: plan.dealInsert.qualificationData
+					qualification_data: (plan.dealInsert.qualificationData ?? {}) as NonNullable<Json>
 				});
 			}
 		},

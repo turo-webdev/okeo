@@ -94,7 +94,7 @@ function createDefaultLifecycleDeps(): BillingLifecycleDeps {
 			if (!admin) return;
 			const { error } = await admin
 				.from('connected_channels')
-				.update({ status, metadata: metadata as Json })
+				.update({ status, metadata: (metadata ?? {}) as NonNullable<Json> })
 				.eq('id', channelId)
 				.eq('organization_id', organizationId);
 			if (error) {
@@ -211,6 +211,7 @@ export async function reconcileChannelsForSubscription(
 		organizationId: string;
 		allowedSlots: number;
 		subscriptionStatus: SubscriptionStatus;
+		preferredPauseChannelIds?: string[];
 		nowIso?: string;
 	},
 	overrides?: Partial<BillingLifecycleDeps>
@@ -242,8 +243,29 @@ export async function reconcileChannelsForSubscription(
 	if (params.subscriptionStatus === 'active' || params.subscriptionStatus === 'trialing') {
 		const targetSlots = Math.max(0, Math.round(params.allowedSlots));
 		if (activeChannels.length > targetSlots) {
-			const excess = activeChannels.slice(targetSlots);
-			for (const ch of excess) {
+			const excessCount = activeChannels.length - targetSlots;
+			const toPause: BillingChannelRow[] = [];
+			const selectedIds = new Set<string>();
+
+			if (params.preferredPauseChannelIds?.length) {
+				for (const id of params.preferredPauseChannelIds) {
+					if (toPause.length >= excessCount) break;
+					if (selectedIds.has(id)) continue;
+					const match = activeChannels.find((c) => c.id === id);
+					if (match) {
+						toPause.push(match);
+						selectedIds.add(match.id);
+					}
+				}
+			}
+
+			if (toPause.length < excessCount) {
+				const remainingActive = activeChannels.filter((c) => !selectedIds.has(c.id));
+				const fallback = remainingActive.slice(-(excessCount - toPause.length));
+				toPause.push(...fallback);
+			}
+
+			for (const ch of toPause) {
 				await deps.updateChannelState(params.organizationId, ch.id, 'paused_billing', {
 					...ch.metadata,
 					paused_billing_at: nowIso
@@ -274,7 +296,8 @@ export async function reconcileChannelsForSubscription(
 export async function syncStripeSubscriptionToOrg(
 	sub: NormalizedStripeSubscription,
 	explicitOrgId?: string | null,
-	overrides?: Partial<BillingLifecycleDeps>
+	overrides?: Partial<BillingLifecycleDeps>,
+	options?: { preferredPauseChannelIds?: string[] }
 ): Promise<{
 	organizationId: string;
 	subscriptionStatus: SubscriptionStatus;
@@ -320,7 +343,8 @@ export async function syncStripeSubscriptionToOrg(
 		{
 			organizationId: org.id,
 			allowedSlots: channelSlots,
-			subscriptionStatus: sub.status
+			subscriptionStatus: sub.status,
+			preferredPauseChannelIds: options?.preferredPauseChannelIds
 		},
 		deps
 	);

@@ -49,7 +49,7 @@ describe('repository security helpers', () => {
 describe('focused route loaders, workspace access and requestCache deduplication', () => {
 	function makeDemoLocals(
 		userId = 'usr_arturo',
-		authMode: 'demo' | 'none' = 'demo'
+		authMode: 'supabase' | 'none' = 'supabase'
 	): App.Locals {
 		return {
 			supabase: null,

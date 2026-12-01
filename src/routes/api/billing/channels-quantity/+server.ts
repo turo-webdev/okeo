@@ -40,7 +40,9 @@ export const POST: RequestHandler = async (event) => {
 			channelSlots: body.channelSlots
 		});
 
-		const syncResult = await syncStripeSubscriptionToOrg(updatedSub, org.id);
+		const syncResult = await syncStripeSubscriptionToOrg(updatedSub, org.id, undefined, {
+			preferredPauseChannelIds: body.channelIdsToPause
+		});
 
 		return json({
 			ok: true,

@@ -238,11 +238,6 @@
 											Resuelto
 										</span>
 									{/if}
-									{#if comment.is_demo}
-										<span class="rounded-full bg-warm-soft px-2 py-0.5 font-medium text-note-ink">
-											Ejemplo
-										</span>
-									{/if}
 								</div>
 							</button>
 						</li>
@@ -275,11 +270,6 @@
 							<h2 class="text-base font-semibold text-ink">{activeComment.author_name}</h2>
 							{#if activeComment.author_handle}
 								<span class="text-xs text-ink-muted">{activeComment.author_handle}</span>
-							{/if}
-							{#if activeComment.is_demo}
-								<span class="rounded-full bg-warm-soft px-2 py-0.5 text-[10px] font-medium text-note-ink">
-									Datos de ejemplo
-								</span>
 							{/if}
 						</div>
 						<p class="text-xs capitalize text-ink-secondary">
@@ -373,11 +363,7 @@
 						<div class="rounded-2xl border border-border bg-accent-soft/45 p-4">
 							<div class="flex items-center justify-between gap-2 text-xs">
 								<span class="font-medium text-ink">Respuesta pública</span>
-								<span class="text-ink-secondary">
-									{activeComment.public_reply_status === 'demo_local'
-										? 'Guardada localmente (ejemplo)'
-										: 'Publicada'}
-								</span>
+								<span class="text-ink-secondary">Publicada</span>
 							</div>
 							<p class="mt-1.5 text-sm leading-relaxed text-ink">
 								{activeComment.public_reply}
@@ -405,9 +391,7 @@
 								return async ({ result }) => {
 									if (result.type === 'success') {
 										publicReplyInput = '';
-										actionNotice = activeComment?.is_demo
-											? 'Respuesta guardada en el comentario de ejemplo.'
-											: 'Respuesta guardada.';
+										actionNotice = 'Respuesta guardada.';
 										markWorkspaceViewsStale(orgSlug, ['inbox']);
 										await revalidateWorkspaceViewNow(userId, orgSlug, 'inbox', loadNonce);
 									} else if (result.type === 'failure') {
@@ -435,7 +419,11 @@
 							></textarea>
 							<div class="mt-3 flex flex-wrap items-center justify-between gap-2">
 								<span class="text-[11px] text-ink-muted">
-									Si requiere cotización o seguimiento, prepara un DM privado.
+									{#if activeComment.platform === 'instagram' || activeComment.platform === 'facebook'}
+										Si requiere cotización o seguimiento, prepara un DM privado.
+									{:else}
+										Responde públicamente en este comentario.
+									{/if}
 								</span>
 								<button
 									type="submit"
@@ -506,7 +494,7 @@
 						<MessageSquare class="size-3.5" aria-hidden="true" />
 						<span>Ver conversación</span>
 					</button>
-				{:else}
+				{:else if activeComment.platform === 'instagram' || activeComment.platform === 'facebook'}
 					<p class="mt-1 text-ink-secondary">
 						Lleva esta consulta a un DM para continuar el seguimiento y crear oportunidad.
 					</p>
@@ -519,6 +507,10 @@
 							Preparar DM
 						</button>
 					{/if}
+				{:else}
+					<p class="mt-1 text-ink-secondary">
+						Los mensajes directos desde comentarios están disponibles solo para Instagram y Facebook.
+					</p>
 				{/if}
 			</div>
 		</aside>

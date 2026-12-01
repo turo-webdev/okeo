@@ -202,11 +202,6 @@
 											Respondida
 										</span>
 									{/if}
-									{#if review.is_demo}
-										<span class="rounded-full bg-warm-soft px-2 py-0.5 font-medium text-note-ink">
-											Ejemplo
-										</span>
-									{/if}
 								</div>
 							</button>
 						</li>
@@ -237,11 +232,6 @@
 					<div>
 						<div class="flex flex-wrap items-center gap-2">
 							<h2 class="text-base font-semibold text-ink">{activeReview.author_name}</h2>
-							{#if activeReview.is_demo}
-								<span class="rounded-full bg-warm-soft px-2 py-0.5 text-[10px] font-medium text-note-ink">
-									Datos de ejemplo
-								</span>
-							{/if}
 						</div>
 						<p class="text-xs text-ink-secondary">
 							Reseña pública en {platformLabel(activeReview.provider_platform)}
@@ -271,11 +261,7 @@
 						<div class="rounded-2xl border border-border bg-accent-soft/45 p-4">
 							<div class="flex items-center justify-between gap-2 text-xs">
 								<span class="font-medium text-ink">Tu respuesta pública</span>
-								<span class="text-ink-secondary">
-									{activeReview.reply_status === 'demo_local'
-										? 'Guardada localmente (ejemplo)'
-										: 'Publicada'}
-								</span>
+								<span class="text-ink-secondary">Publicada</span>
 							</div>
 							<p class="mt-1.5 text-sm leading-relaxed text-ink">{activeReview.public_reply}</p>
 						</div>
@@ -300,9 +286,7 @@
 								replyError = '';
 								return async ({ result }) => {
 									if (result.type === 'success') {
-										replyNotice = activeReview?.is_demo
-											? 'Respuesta guardada localmente en la reseña de ejemplo.'
-											: 'Respuesta guardada y publicada.';
+										replyNotice = 'Respuesta guardada y publicada.';
 										markWorkspaceViewsStale(orgSlug, ['inbox']);
 										await revalidateWorkspaceViewNow(userId, orgSlug, 'inbox', loadNonce);
 									} else if (result.type === 'failure') {

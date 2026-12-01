@@ -35,6 +35,20 @@ export function formatPlatformLabel(platform: string): string {
 			return 'Instagram';
 		case 'facebook':
 			return 'Messenger';
+		case 'googlebusiness':
+			return 'Google Business';
+		case 'tiktok':
+			return 'TikTok';
+		case 'youtube':
+			return 'YouTube';
+		case 'linkedin':
+			return 'LinkedIn';
+		case 'metaads':
+			return 'Meta Ads';
+		case 'googleads':
+			return 'Google Ads';
+		case 'tiktokads':
+			return 'TikTok Ads';
 		default:
 			return platform;
 	}

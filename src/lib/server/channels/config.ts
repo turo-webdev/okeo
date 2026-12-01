@@ -68,24 +68,18 @@ export function getChannelConnectOptions(platform: Platform): ChannelConnectOpti
 		};
 	}
 
-	if (platform === 'googlebusiness') {
-		return {
-			headless: false,
-			oauthAppId: undefined,
-			signupHosted: false
-		};
-	}
-
-	const signupHosted = isWhatsAppHostedSignupEnabled();
-	if (signupHosted) {
-		return {
-			headless: false,
-			oauthAppId: undefined,
-			signupHosted: true,
-			brandName: OKEO_CONNECT_BRANDING.brandName,
-			primaryColor: OKEO_CONNECT_BRANDING.primaryColor,
-			language: OKEO_CONNECT_BRANDING.language
-		};
+	if (platform === 'whatsapp') {
+		const signupHosted = isWhatsAppHostedSignupEnabled();
+		if (signupHosted) {
+			return {
+				headless: false,
+				oauthAppId: undefined,
+				signupHosted: true,
+				brandName: OKEO_CONNECT_BRANDING.brandName,
+				primaryColor: OKEO_CONNECT_BRANDING.primaryColor,
+				language: OKEO_CONNECT_BRANDING.language
+			};
+		}
 	}
 
 	return {

@@ -110,11 +110,6 @@
 			<span class="rounded-full px-3 py-1 text-xs font-medium {statusDisplay.cls}">
 				{statusDisplay.label}
 			</span>
-			{#if campaign.is_demo}
-				<span class="rounded-full bg-warm-soft px-2.5 py-0.5 text-[11px] font-medium text-note-ink">
-					Datos de ejemplo
-				</span>
-			{/if}
 		</div>
 
 		{#if canAct}

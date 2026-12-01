@@ -441,11 +441,6 @@
 												<span class="rounded-full px-2.5 py-0.5 text-[11px] font-medium {st.cls}">
 													{st.label}
 												</span>
-												{#if campaign.is_demo}
-													<span class="rounded-full bg-warm-soft px-2 py-0.5 text-[10px] font-medium text-note-ink">
-														Ejemplo
-													</span>
-												{/if}
 											</div>
 											<h2 class="mt-1.5 text-base font-semibold leading-snug text-ink">
 												{campaign.name}

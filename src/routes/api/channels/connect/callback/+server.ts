@@ -17,17 +17,16 @@ import { getOAuthStateSecret } from '$lib/server/channels/state';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
 import {
 	getOrganizationById,
+	listWorkspaceChannels,
 	requireOrgMembership,
 	upsertConnectedChannel
 } from '$lib/server/crm/repository';
 import { isSupabaseConfigured } from '$lib/server/supabase-admin';
 import type { Platform } from '$lib/types/domain';
+import { formatPlatformLabel } from '$lib/utils/format';
 
 function defaultDisplayName(platform: Platform): string {
-	if (platform === 'whatsapp') return 'WhatsApp';
-	if (platform === 'instagram') return 'Instagram';
-	if (platform === 'googlebusiness') return 'Google Business';
-	return 'Messenger';
+	return formatPlatformLabel(platform);
 }
 
 function mapProviderCallbackError(rawError: string): {
@@ -207,22 +206,31 @@ export const GET: RequestHandler = async (event) => {
 				: org.name);
 
 	if (liveMode) {
-		if (!accountIdParam) {
-			await failChannelConnectSession({
-				sessionId: session.id,
-				errorCode: 'missing_account_id'
-			});
-			throw redirect(303, `/${org.slug}/settings?panel=canales&error=missing_account_id`);
-		}
 		try {
 			const accounts = await getChannelProvider().listAccounts(org.zernio_profile_id);
-			const matched = accounts.find((acc) => acc.externalAccountId === accountIdParam);
+			let matched = accountIdParam
+				? accounts.find((acc) => acc.externalAccountId === accountIdParam)
+				: undefined;
+
+			// Algunas plataformas Ads (p. ej. TikTok Ads) regresan al redirect_url sin ?accountId=.
+			if (!matched && !accountIdParam) {
+				const existingChannels = await listWorkspaceChannels(org.id, event.locals);
+				const attachedIds = new Set(existingChannels.map((c) => c.external_account_id));
+				const samePlatform = accounts.filter(
+					(acc) => acc.platform === session.platform && acc.status === 'active'
+				);
+				matched =
+					samePlatform.find((acc) => !attachedIds.has(acc.externalAccountId)) ??
+					samePlatform[0];
+			}
+
 			if (!matched) {
+				const errorCode = accountIdParam ? 'account_not_found' : 'missing_account_id';
 				await failChannelConnectSession({
 					sessionId: session.id,
-					errorCode: 'account_not_found'
+					errorCode
 				});
-				throw redirect(303, `/${org.slug}/settings?panel=canales&error=account_not_found`);
+				throw redirect(303, `/${org.slug}/settings?panel=canales&error=${errorCode}`);
 			}
 			if (matched.platform !== session.platform) {
 				await failChannelConnectSession({
