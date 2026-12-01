@@ -14,6 +14,104 @@
 
 	let { data } = $props();
 	const urls = $derived(resolveLandingUrls(data.appOriginPrefix));
+
+	let peopleTrackEl = $state<HTMLUListElement | null>(null);
+	let activePeopleSlide = $state(0);
+	let peopleStatusText = $state('');
+	let pendingPeopleTarget: number | null = null;
+	let lastSettledPeopleSlide = 0;
+
+	function getSlideTargetLeft(track: HTMLUListElement, slide: HTMLElement): number {
+		const paddingLeft = Number.parseFloat(getComputedStyle(track).paddingLeft) || 0;
+		const maxScroll = Math.max(0, track.scrollWidth - track.clientWidth);
+		return Math.min(maxScroll, Math.max(0, slide.offsetLeft - paddingLeft));
+	}
+
+	function nearestPeopleSlideIndex(track: HTMLUListElement): number {
+		const slides = Array.from(track.children).filter(
+			(el): el is HTMLElement => el instanceof HTMLElement
+		);
+		if (slides.length === 0) return 0;
+
+		let bestIndex = 0;
+		let bestDist = Number.POSITIVE_INFINITY;
+		for (let i = 0; i < slides.length; i++) {
+			const dist = Math.abs(getSlideTargetLeft(track, slides[i]) - track.scrollLeft);
+			if (dist < bestDist) {
+				bestDist = dist;
+				bestIndex = i;
+			}
+		}
+		return bestIndex;
+	}
+
+	function scrollPeopleTo(index: number) {
+		const track = peopleTrackEl;
+		if (!track) return;
+		const slide = track.children.item(index);
+		if (!(slide instanceof HTMLElement)) return;
+
+		pendingPeopleTarget = index;
+		activePeopleSlide = index;
+		const reducedMotion =
+			typeof window !== 'undefined' &&
+			window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+		track.scrollTo({
+			left: getSlideTargetLeft(track, slide),
+			behavior: reducedMotion ? 'auto' : 'smooth'
+		});
+	}
+
+	$effect(() => {
+		const track = peopleTrackEl;
+		if (!track || typeof window === 'undefined') return;
+
+		const supportsScrollEnd = 'onscrollend' in window;
+		let rafId: number | null = null;
+		let settleTimer: number | null = null;
+
+		const handleSettle = () => {
+			const settled =
+				pendingPeopleTarget !== null ? pendingPeopleTarget : nearestPeopleSlideIndex(track);
+			pendingPeopleTarget = null;
+			if (activePeopleSlide !== settled) {
+				activePeopleSlide = settled;
+			}
+			if (settled !== lastSettledPeopleSlide) {
+				lastSettledPeopleSlide = settled;
+				peopleStatusText = `Escena ${settled + 1} de ${PEOPLE_SCENES.length}`;
+			}
+		};
+
+		const handleScroll = () => {
+			if (!supportsScrollEnd) {
+				if (settleTimer !== null) window.clearTimeout(settleTimer);
+				settleTimer = window.setTimeout(handleSettle, 140);
+			}
+			if (pendingPeopleTarget !== null || rafId !== null) return;
+			rafId = window.requestAnimationFrame(() => {
+				rafId = null;
+				const nearest = nearestPeopleSlideIndex(track);
+				if (activePeopleSlide !== nearest) {
+					activePeopleSlide = nearest;
+				}
+			});
+		};
+
+		track.addEventListener('scroll', handleScroll, { passive: true });
+		if (supportsScrollEnd) {
+			track.addEventListener('scrollend', handleSettle);
+		}
+
+		return () => {
+			track.removeEventListener('scroll', handleScroll);
+			if (supportsScrollEnd) {
+				track.removeEventListener('scrollend', handleSettle);
+			}
+			if (rafId !== null) window.cancelAnimationFrame(rafId);
+			if (settleTimer !== null) window.clearTimeout(settleTimer);
+		};
+	});
 </script>
 
 <svelte:head>
@@ -204,31 +302,58 @@
 		<section class="okeo-people">
 			<div class="okeo-container">
 				<p class="okeo-eyebrow okeo-eyebrow--lg">HECHO PARA TU MANERA DE TRABAJAR</p>
-				<h2 class="okeo-people-title">
+				<h2 id="people-section-title" class="okeo-people-title">
 					Más espacio para<br />lo que haces mejor.
 				</h2>
 
-				<ul class="okeo-people-grid">
-					{#each PEOPLE_SCENES as scene (scene.id)}
-						<li>
-							<figure class="okeo-people-figure">
-								<picture>
-									<source srcset={scene.webp} type="image/webp" />
-									<img
-										src={scene.png}
-										alt={scene.alt}
-										width={scene.width}
-										height={scene.height}
-										loading="lazy"
-										class="okeo-people-photo"
-										style="--pos-desktop: {scene.objectPositionDesktop}; --pos-mobile: {scene.objectPositionMobile}; --aspect-desktop: {scene.aspectDesktop}; --aspect-mobile: {scene.aspectMobile};"
-									/>
-								</picture>
-								<figcaption class="okeo-people-caption">{scene.caption}</figcaption>
-							</figure>
-						</li>
-					{/each}
-				</ul>
+				<div
+					class="okeo-people-carousel"
+					role="region"
+					aria-roledescription="carousel"
+					aria-labelledby="people-section-title"
+				>
+					<ul bind:this={peopleTrackEl} class="okeo-people-grid">
+						{#each PEOPLE_SCENES as scene, idx (scene.id)}
+							<li
+								role="group"
+								aria-roledescription="slide"
+								aria-label="{idx + 1} de {PEOPLE_SCENES.length}"
+							>
+								<figure class="okeo-people-figure">
+									<picture>
+										<source srcset={scene.webp} type="image/webp" />
+										<img
+											src={scene.png}
+											alt={scene.alt}
+											width={scene.width}
+											height={scene.height}
+											loading="lazy"
+											class="okeo-people-photo"
+											style="--pos-desktop: {scene.objectPositionDesktop}; --pos-mobile: {scene.objectPositionMobile}; --aspect-desktop: {scene.aspectDesktop}; --aspect-mobile: {scene.aspectMobile};"
+										/>
+									</picture>
+									<figcaption class="okeo-people-caption">{scene.caption}</figcaption>
+								</figure>
+							</li>
+						{/each}
+					</ul>
+
+					<p class="okeo-sr-only" role="status" aria-live="polite">{peopleStatusText}</p>
+
+					<nav class="okeo-people-markers" aria-label="Elegir escena">
+						{#each PEOPLE_SCENES as scene, idx (scene.id)}
+							<button
+								type="button"
+								class="okeo-people-marker"
+								aria-label="Ir a la escena {idx + 1}: {scene.caption}"
+								aria-current={activePeopleSlide === idx ? 'true' : undefined}
+								onclick={() => scrollPeopleTo(idx)}
+							>
+								<span class="okeo-people-marker-dot" aria-hidden="true"></span>
+							</button>
+						{/each}
+					</nav>
+				</div>
 			</div>
 		</section>
 
