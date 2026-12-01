@@ -22,6 +22,15 @@
 		name="description"
 		content="Okeo conecta contenido, anuncios y clientes en un solo lugar, con un asistente de IA que conoce tu negocio."
 	/>
+	<meta property="og:type" content="website" />
+	<meta property="og:site_name" content="Okeo" />
+	<meta property="og:title" content="Okeo — Publica. Atrae clientes. Da seguimiento." />
+	<meta
+		property="og:description"
+		content="Okeo conecta contenido, anuncios y clientes en un solo lugar, con un asistente de IA que conoce tu negocio."
+	/>
+	<meta property="og:image" content="https://okeo.ai/android-chrome-512x512.png" />
+	<meta name="twitter:card" content="summary" />
 </svelte:head>
 
 <div class="okeo-landing">
