@@ -2,13 +2,19 @@
 	import type { Snippet } from 'svelte';
 	import type { ContentPost } from '$lib/types/domain';
 	import {
+		formatDayKeyInTimezone,
+		formatScheduledSummary,
+		formatTimeInTimezone
+	} from '$lib/utils/content-schedule';
+	import {
 		ChevronLeft,
 		ChevronRight,
 		Plus,
 		ArrowLeft,
 		Pencil,
 		Megaphone,
-		Clock
+		Clock,
+		Calendar
 	} from 'lucide-svelte';
 
 	interface Props {
@@ -17,6 +23,7 @@
 		posts: ContentPost[];
 		canAct: boolean;
 		initialDay?: string | null;
+		focusDayKey?: string | null;
 		headerAction?: Snippet;
 		onCreatePost: (dayIso?: string) => void;
 		onEditPost: (post: ContentPost) => void;
@@ -29,6 +36,7 @@
 		posts,
 		canAct,
 		initialDay = null,
+		focusDayKey = null,
 		headerAction,
 		onCreatePost,
 		onEditPost,
@@ -37,10 +45,11 @@
 
 	let viewMode = $state<'month' | 'week'>('month');
 	let platformFilter = $state<'all' | ContentPost['platform']>('all');
-	let statusFilter = $state<'all' | 'scheduled' | 'published'>('all');
+	let statusFilter = $state<'all' | 'scheduled' | 'published' | 'failed'>('all');
 	let anchorDate = $state<Date>(new Date());
 	let selectedDayKey = $state<string | null>(null);
 	let lastInitialDay = '';
+	let lastFocusDay = '';
 
 	$effect(() => {
 		const next = initialDay ?? '';
@@ -50,25 +59,20 @@
 		}
 	});
 
+	$effect(() => {
+		const nextFocus = focusDayKey ?? '';
+		if (!nextFocus || nextFocus === lastFocusDay) return;
+		lastFocusDay = nextFocus;
+		const [y, m, d] = nextFocus.split('-').map(Number);
+		if (y && m && d) {
+			anchorDate = new Date(y, m - 1, d);
+		}
+	});
+
 	const WEEKDAYS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
 	function formatDayKeyInTz(isoOrDate: string | Date): string {
-		const date = typeof isoOrDate === 'string' ? new Date(isoOrDate) : isoOrDate;
-		if (Number.isNaN(date.getTime())) return '';
-		try {
-			const parts = new Intl.DateTimeFormat('en-CA', {
-				timeZone: timezone || 'America/Mexico_City',
-				year: 'numeric',
-				month: '2-digit',
-				day: '2-digit'
-			}).formatToParts(date);
-			const y = parts.find((p) => p.type === 'year')?.value ?? '2026';
-			const m = parts.find((p) => p.type === 'month')?.value ?? '01';
-			const d = parts.find((p) => p.type === 'day')?.value ?? '01';
-			return `${y}-${m}-${d}`;
-		} catch {
-			return date.toISOString().slice(0, 10);
-		}
+		return formatDayKeyInTimezone(isoOrDate, timezone);
 	}
 
 	function formatLocalDayKey(d: Date): string {
@@ -84,19 +88,7 @@
 	}
 
 	function formatTimeInTz(iso: string | null): string {
-		if (!iso) return '';
-		const d = new Date(iso);
-		if (Number.isNaN(d.getTime())) return '';
-		try {
-			return new Intl.DateTimeFormat('es-MX', {
-				timeZone: timezone || 'America/Mexico_City',
-				hour: '2-digit',
-				minute: '2-digit',
-				hour12: false
-			}).format(d);
-		} catch {
-			return iso.slice(11, 16);
-		}
+		return formatTimeInTimezone(iso, timezone);
 	}
 
 	function formatLongDayHeading(dayKey: string): string {
@@ -196,6 +188,19 @@
 	let selectedDayPosts = $derived(
 		selectedDayKey ? (postsByDay.get(selectedDayKey) ?? []) : []
 	);
+
+	let sortedTimelinePosts = $derived.by(() => {
+		return [...calendarPosts].sort((a, b) => {
+			if (a.status === 'scheduled' && b.status !== 'scheduled') return -1;
+			if (a.status !== 'scheduled' && b.status === 'scheduled') return 1;
+			const tsA = Date.parse(postDateIso(a) ?? a.created_at);
+			const tsB = Date.parse(postDateIso(b) ?? b.created_at);
+			if (a.status === 'scheduled' && b.status === 'scheduled') {
+				return tsA - tsB;
+			}
+			return tsB - tsA;
+		});
+	});
 
 	function stepPeriod(delta: number) {
 		if (viewMode === 'week') {
@@ -418,6 +423,7 @@
 					<option value="all">Todos los estados</option>
 					<option value="scheduled">Programadas</option>
 					<option value="published">Publicadas</option>
+					<option value="failed">Con error</option>
 				</select>
 			</div>
 
@@ -624,5 +630,88 @@
 			<span>Abre cualquier día para ver o editar sus publicaciones.</span>
 			<span>Zona horaria: {timezone}</span>
 		</div>
+
+		<!-- Visible agenda list (mobile & desktop) -->
+		<section
+			aria-label="Publicaciones programadas y recientes"
+			class="rounded-[22px] border border-border bg-card p-5"
+		>
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<div class="flex items-center gap-2">
+					<Calendar class="size-4 text-accent-ink" aria-hidden="true" />
+					<h2 class="text-sm font-semibold text-ink">
+						Publicaciones programadas y recientes ({sortedTimelinePosts.length})
+					</h2>
+				</div>
+				<span class="text-xs text-ink-muted">{timezone}</span>
+			</div>
+
+			{#if sortedTimelinePosts.length > 0}
+				<div class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+					{#each sortedTimelinePosts as post (post.id)}
+						{@const badge = statusBadge(post.status)}
+						{@const iso = postDateIso(post)}
+						{@const dayKey = formatDayKeyInTz(iso ?? post.created_at)}
+						<article class="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-canvas p-3.5">
+							<div class="flex items-start gap-3">
+								{#if post.media_urls[0]}
+									<img
+										src={post.media_urls[0]}
+										alt={post.title}
+										width="56"
+										height="56"
+										class="size-14 shrink-0 rounded-xl object-cover"
+									/>
+								{/if}
+								<div class="min-w-0 flex-1">
+									<div class="flex flex-wrap items-center gap-1.5">
+										<span class="rounded-full px-2 py-0.5 text-[10px] font-medium {badge.cls}">
+											{badge.label}
+										</span>
+										<span class="text-[11px] capitalize text-ink-secondary">
+											{post.platform}
+										</span>
+									</div>
+									<h3 class="mt-1 truncate text-sm font-semibold text-ink">{post.title}</h3>
+									<p class="mt-0.5 text-xs text-ink-secondary">
+										{formatScheduledSummary(iso, timezone)}
+									</p>
+								</div>
+							</div>
+
+							<div class="flex flex-wrap items-center gap-2">
+								{#if dayKey}
+									<button
+										type="button"
+										onclick={() => {
+											selectedDayKey = dayKey;
+											const [y, m, d] = dayKey.split('-').map(Number);
+											if (y && m && d) anchorDate = new Date(y, m - 1, d);
+										}}
+										class="inline-flex h-7 items-center rounded-full border border-border bg-card px-2.5 text-[11px] font-medium text-ink hover:bg-surface"
+									>
+										Ver día
+									</button>
+								{/if}
+								{#if canAct}
+									<button
+										type="button"
+										onclick={() => onEditPost(post)}
+										class="inline-flex h-7 items-center gap-1 rounded-full bg-surface px-2.5 text-[11px] font-medium text-ink hover:bg-border/40"
+									>
+										<Pencil class="size-3" aria-hidden="true" />
+										<span>Editar</span>
+									</button>
+								{/if}
+							</div>
+						</article>
+					{/each}
+				</div>
+			{:else}
+				<p class="mt-3 text-xs text-ink-secondary">
+					No hay publicaciones programadas o publicadas con los filtros actuales.
+				</p>
+			{/if}
+		</section>
 	</div>
 {/if}

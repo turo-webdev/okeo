@@ -13,7 +13,8 @@ export const load: PageLoad = async ({ url, params, parent, fetch, depends }) =>
 		userId: parentData.user.id,
 		orgSlug: params.orgSlug,
 		view: 'inbox',
-		loadNonce: parentData.loadNonce
+		loadNonce: parentData.loadNonce,
+		maxFreshMs: 2_000
 	});
 
 	const rawView = url.searchParams.get('view');

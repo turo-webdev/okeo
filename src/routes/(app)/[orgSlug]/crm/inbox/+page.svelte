@@ -101,6 +101,17 @@
 	let requestSent = $state(false);
 	let createDealOpen = $state(false);
 	let checklistDismissed = $state(false);
+	let refreshingInbox = $state(false);
+
+	async function refreshInboxNow() {
+		if (data.denied || refreshingInbox) return;
+		refreshingInbox = true;
+		try {
+			await revalidateWorkspaceViewNow(data.user.id, data.org.slug, 'inbox', data.loadNonce);
+		} finally {
+			refreshingInbox = false;
+		}
+	}
 
 	function dismissOnboardingChecklist() {
 		checklistDismissed = true;
@@ -186,9 +197,22 @@
 			organizationId: data.org.id,
 			tables: ['conversations', 'messages', 'connected_channels', 'public_comments', 'reviews'],
 			onChange: () => {
-				revalidateWorkspaceViewNow(data.user.id, data.org.slug, 'inbox', data.loadNonce);
+				void revalidateWorkspaceViewNow(data.user.id, data.org.slug, 'inbox', data.loadNonce);
 			}
 		});
+	});
+
+	$effect(() => {
+		if (data.denied || typeof window === 'undefined' || typeof document === 'undefined') return;
+		const userId = data.user.id;
+		const orgSlug = data.org.slug;
+		const loadNonce = data.loadNonce;
+		const timer = window.setInterval(() => {
+			if (document.visibilityState === 'visible') {
+				void revalidateWorkspaceViewNow(userId, orgSlug, 'inbox', loadNonce);
+			}
+		}, 12_000);
+		return () => window.clearInterval(timer);
 	});
 
 	let effectiveConversations = $derived.by(() => {
@@ -1027,12 +1051,8 @@
 								<EmptyState
 									title="Tu bandeja está lista."
 									description="Envía un mensaje de prueba a tu cuenta. Lo verás aquí cuando llegue."
-									actionLabel="Actualizar Inbox"
-									onAction={() => {
-										if (!data.denied) {
-											revalidateWorkspaceViewNow(data.user.id, data.org.slug, 'inbox', data.loadNonce);
-										}
-									}}
+									actionLabel={refreshingInbox ? 'Actualizando...' : 'Actualizar Inbox'}
+									onAction={() => void refreshInboxNow()}
 									secondaryLabel="Revisar canales"
 									secondaryHref="/{data.org.slug}/settings?panel=canales"
 								/>
@@ -1571,11 +1591,7 @@
 							<OnboardingChecklist
 								orgName={data.org.name}
 								checklist={onboardingChecklist}
-								onRefreshInbox={() => {
-									if (!data.denied) {
-										revalidateWorkspaceViewNow(data.user.id, data.org.slug, 'inbox', data.loadNonce);
-									}
-								}}
+								onRefreshInbox={() => void refreshInboxNow()}
 								onDismiss={dismissOnboardingChecklist}
 							/>
 						</div>

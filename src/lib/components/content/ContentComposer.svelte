@@ -2,6 +2,13 @@
 	import { enhance } from '$app/forms';
 	import { CONTENT_PLATFORM_OPTIONS } from '$lib/constants/channels';
 	import type { ConnectedChannel, ContentPost } from '$lib/types/domain';
+	import {
+		formatDayKeyInTimezone,
+		formatScheduledSummary,
+		formatTimeInTimezone,
+		getDefaultScheduleSlot,
+		zonedDateTimeToIso
+	} from '$lib/utils/content-schedule';
 	import { formatPlatformLabel } from '$lib/utils/format';
 	import { Image as ImageIcon, Check, X, Trash2, Upload } from 'lucide-svelte';
 
@@ -50,6 +57,7 @@
 	let fileInputEl = $state<HTMLInputElement | null>(null);
 
 	$effect(() => {
+		const defaultSlot = getDefaultScheduleSlot(timezone);
 		if (editingPost) {
 			title = editingPost.title;
 			caption = editingPost.caption;
@@ -57,22 +65,23 @@
 			selectedMedia = editingPost.media_urls[0] ?? '';
 			const refIso = editingPost.scheduled_at ?? editingPost.published_at;
 			if (refIso) {
-				const dt = new Date(refIso);
-				scheduledDate = Number.isNaN(dt.getTime()) ? '' : dt.toISOString().slice(0, 10);
-				scheduledTime = Number.isNaN(dt.getTime()) ? '10:00' : dt.toISOString().slice(11, 16);
+				const dayKey = formatDayKeyInTimezone(refIso, timezone);
+				const timeKey = formatTimeInTimezone(refIso, timezone);
+				scheduledDate = dayKey || defaultSlot.date;
+				scheduledTime = timeKey || defaultSlot.time;
 			} else {
-				const tomorrow = new Date(Date.now() + 86400_000);
-				scheduledDate = tomorrow.toISOString().slice(0, 10);
-				scheduledTime = '10:00';
+				scheduledDate = defaultSlot.date;
+				scheduledTime = defaultSlot.time;
 			}
 		} else {
 			title = '';
 			caption = '';
 			platform = 'instagram';
 			selectedMedia = initialMediaUrl ?? availableMedia[0] ?? '';
-			const defaultDate = initialDay || new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
-			scheduledDate = defaultDate;
-			scheduledTime = '10:00';
+			const todayKey = formatDayKeyInTimezone(new Date(), timezone);
+			const chosenDate = initialDay || defaultSlot.date;
+			scheduledDate = chosenDate;
+			scheduledTime = chosenDate === todayKey ? defaultSlot.time : '10:00';
 		}
 		customMediaUrl = '';
 		errorMsg = '';
@@ -123,11 +132,10 @@
 
 	let computedScheduledAt = $derived.by(() => {
 		if (!scheduledDate) return '';
-		const timePart = scheduledTime || '10:00';
-		const isoCandidate = `${scheduledDate}T${timePart}:00`;
-		const dt = new Date(isoCandidate);
-		return Number.isNaN(dt.getTime()) ? '' : dt.toISOString();
+		return zonedDateTimeToIso(scheduledDate, scheduledTime || '10:00', timezone);
 	});
+
+	let scheduledSummaryLabel = $derived(formatScheduledSummary(computedScheduledAt, timezone));
 </script>
 
 <div class="space-y-5">
@@ -360,7 +368,12 @@
 			</div>
 
 			<p class="rounded-xl bg-surface px-3.5 py-2.5 text-[11px] text-ink-secondary">
-				Se guarda en el calendario de Okeo respetando la zona horaria <strong>{timezone}</strong>. Podrás promoverla como anuncio apenas quede guardada.
+				{#if scheduledSummaryLabel}
+					Se programará para el <strong>{scheduledSummaryLabel}</strong> ({timezone}).
+				{:else}
+					Se guarda en el calendario de Okeo respetando la zona horaria <strong>{timezone}</strong>.
+				{/if}
+				Podrás promoverla como anuncio apenas quede guardada.
 			</p>
 
 			{#if errorMsg}

@@ -313,4 +313,90 @@ describe('workspace-cache SWR and tenant/user isolation', () => {
 		expect(nextInbox.conversations[0].status).toBe('closed');
 		expect(nextInbox.conversations[0].assigned_to).toBe('usr_1');
 	});
+
+	it('revalidateWorkspaceViewNow returns an awaitable Promise and maxFreshMs triggers SWR on inbox', async () => {
+		const { loadWorkspaceView, revalidateWorkspaceViewNow } = await import(
+			'$lib/client/workspace-cache'
+		);
+
+		let callCount = 0;
+		const loadFetch = vi.fn(async () => {
+			callCount++;
+			return new Response(
+				JSON.stringify({
+					ok: true,
+					data: {
+						conversations: [],
+						contacts: [],
+						identities: [],
+						messages: [],
+						notes: [],
+						deals: [],
+						stages: [],
+						timelineEvents: [],
+						channels: [],
+						members: []
+					}
+				}),
+				{ status: 200, headers: { 'content-type': 'application/json' } }
+			);
+		}) as unknown as typeof globalThis.fetch;
+
+		const bgFetch = vi.fn(async () => {
+			callCount++;
+			return new Response(
+				JSON.stringify({
+					ok: true,
+					data: {
+						conversations: [{ id: 'conv-new', status: 'open' }],
+						contacts: [],
+						identities: [],
+						messages: [],
+						notes: [],
+						deals: [],
+						stages: [],
+						timelineEvents: [],
+						channels: [],
+						members: []
+					}
+				}),
+				{ status: 200, headers: { 'content-type': 'application/json' } }
+			);
+		}) as unknown as typeof globalThis.fetch;
+
+		const origFetch = globalThis.fetch;
+		globalThis.fetch = bgFetch;
+		try {
+			await loadWorkspaceView({
+				fetch: loadFetch,
+				userId: 'user-1',
+				orgSlug: 'okeo-ai',
+				view: 'inbox',
+				loadNonce: 'nonce-1',
+				maxFreshMs: 0
+			});
+
+			// Await explicit revalidation directly and confirm deduped Promise resolves with updated cache
+			const p1 = revalidateWorkspaceViewNow('user-1', 'okeo-ai', 'inbox', 'nonce-1');
+			const p2 = revalidateWorkspaceViewNow('user-1', 'okeo-ai', 'inbox', 'nonce-1');
+			await Promise.all([p1, p2]);
+
+			expect(bgFetch).toHaveBeenCalledTimes(1);
+			expect(invalidateMock).toHaveBeenCalledWith('app:view:okeo-ai:inbox');
+
+			const refreshed = await loadWorkspaceView({
+				fetch: loadFetch,
+				userId: 'user-1',
+				orgSlug: 'okeo-ai',
+				view: 'inbox',
+				loadNonce: 'nonce-1',
+				maxFreshMs: 60_000
+			});
+			expect(refreshed.conversations).toHaveLength(1);
+			expect(refreshed.conversations[0].id).toBe('conv-new');
+			expect(callCount).toBe(2);
+		} finally {
+			globalThis.fetch = origFetch;
+		}
+	});
 });

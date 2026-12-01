@@ -24,6 +24,8 @@ export function subscribeOrgRealtime({
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let disposed = false;
 	let cleanupChannel: (() => void) | null = null;
+	let cleanupListeners: (() => void) | null = null;
+	let cleanupAuth: (() => void) | null = null;
 
 	const trigger = () => {
 		if (disposed) return;
@@ -34,10 +36,45 @@ export function subscribeOrgRealtime({
 		}, debounceMs);
 	};
 
-	void import('./client').then(({ createSupabaseBrowserClient }) => {
+	if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+		const handleVisible = () => {
+			if (document.visibilityState === 'visible') {
+				trigger();
+			}
+		};
+		const handleOnline = () => trigger();
+		document.addEventListener('visibilitychange', handleVisible);
+		window.addEventListener('online', handleOnline);
+		cleanupListeners = () => {
+			document.removeEventListener('visibilitychange', handleVisible);
+			window.removeEventListener('online', handleOnline);
+		};
+	}
+
+	void import('./client').then(async ({ createSupabaseBrowserClient }) => {
 		if (disposed) return;
 		const supabase = createSupabaseBrowserClient();
 		if (!supabase) return;
+
+		const {
+			data: { session }
+		} = await supabase.auth.getSession();
+		if (disposed) return;
+		if (session?.access_token) {
+			await supabase.realtime.setAuth(session.access_token);
+		}
+		if (disposed) return;
+
+		const {
+			data: { subscription: authSubscription }
+		} = supabase.auth.onAuthStateChange((_event, nextSession) => {
+			if (nextSession?.access_token) {
+				void supabase.realtime.setAuth(nextSession.access_token);
+			}
+		});
+		cleanupAuth = () => {
+			authSubscription.unsubscribe();
+		};
 
 		const channel = supabase.channel(`okeo-org-${organizationId}-${tables.join('-')}`);
 		for (const table of tables) {
@@ -52,7 +89,23 @@ export function subscribeOrgRealtime({
 				trigger
 			);
 		}
-		channel.subscribe();
+
+		let hadSubscribed = false;
+		let needsCatchup = false;
+		channel.subscribe((status) => {
+			if (disposed) return;
+			if (status === 'SUBSCRIBED') {
+				if (hadSubscribed && needsCatchup) {
+					needsCatchup = false;
+					trigger();
+				}
+				hadSubscribed = true;
+			} else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+				if (hadSubscribed) {
+					needsCatchup = true;
+				}
+			}
+		});
 
 		cleanupChannel = () => {
 			void supabase.removeChannel(channel);
@@ -65,6 +118,8 @@ export function subscribeOrgRealtime({
 			clearTimeout(timer);
 			timer = null;
 		}
+		cleanupListeners?.();
+		cleanupAuth?.();
 		cleanupChannel?.();
 	};
 }

@@ -27,7 +27,7 @@ const STALE_AFTER_MS = 15_000;
 const viewCache = new Map<string, CacheEntry>();
 const contactCache = new Map<string, CacheEntry<ContactDetailViewPayload>>();
 const inFlightBootstrap = new Map<string, Promise<void>>();
-const inFlightRevalidate = new Set<string>();
+const inFlightRevalidate = new Map<string, Promise<void>>();
 
 function viewKey(userId: string, orgSlug: string, view: WorkspaceViewName): string {
 	return `${userId}:${orgSlug}:${view}`;
@@ -92,14 +92,14 @@ function revalidateViewInBackground<K extends WorkspaceViewName>(
 	orgSlug: string,
 	view: K,
 	loadNonce: string
-): void {
-	if (!browser) return;
+): Promise<void> {
+	if (!browser) return Promise.resolve();
 	const k = viewKey(userId, orgSlug, view);
-	if (inFlightRevalidate.has(k)) return;
-	inFlightRevalidate.add(k);
+	const existing = inFlightRevalidate.get(k);
+	if (existing) return existing;
 
 	const url = `/api/workspace/${encodeURIComponent(orgSlug)}/view?name=${view}`;
-	void globalThis
+	const promise = globalThis
 		.fetch(url, { credentials: 'same-origin' })
 		.then(async (res) => {
 			if (!res.ok) return;
@@ -128,6 +128,9 @@ function revalidateViewInBackground<K extends WorkspaceViewName>(
 		.finally(() => {
 			inFlightRevalidate.delete(k);
 		});
+
+	inFlightRevalidate.set(k, promise);
+	return promise;
 }
 
 function revalidateContactInBackground(
@@ -140,10 +143,9 @@ function revalidateContactInBackground(
 	const ck = contactKey(userId, orgSlug, contactId);
 	const revalidateId = `contact:${ck}`;
 	if (inFlightRevalidate.has(revalidateId)) return;
-	inFlightRevalidate.add(revalidateId);
 
 	const url = `/api/workspace/${encodeURIComponent(orgSlug)}/view?name=contact&id=${encodeURIComponent(contactId)}`;
-	void globalThis
+	const promise = globalThis
 		.fetch(url, { credentials: 'same-origin' })
 		.then(async (res) => {
 			if (!res.ok) return;
@@ -172,6 +174,8 @@ function revalidateContactInBackground(
 		.finally(() => {
 			inFlightRevalidate.delete(revalidateId);
 		});
+
+	inFlightRevalidate.set(revalidateId, promise);
 }
 
 function deriveContactDetailFromCache(
@@ -261,8 +265,8 @@ export function revalidateWorkspaceViewNow(
 	orgSlug: string,
 	view: WorkspaceViewName,
 	loadNonce: string
-): void {
-	revalidateViewInBackground(userId, orgSlug, view, loadNonce);
+): Promise<void> {
+	return revalidateViewInBackground(userId, orgSlug, view, loadNonce);
 }
 
 export function patchWorkspaceAiMode(orgSlug: string, modeOrAutoReply: 'copilot' | 'auto' | 'paused' | boolean): void {
@@ -431,6 +435,7 @@ export async function loadWorkspaceView<K extends WorkspaceViewName>(params: {
 	view: K;
 	loadNonce: string;
 	forceFresh?: boolean;
+	maxFreshMs?: number;
 }): Promise<WorkspaceViewMap[K]> {
 	const viewUrl = `/api/workspace/${encodeURIComponent(params.orgSlug)}/view?name=${params.view}`;
 
@@ -440,10 +445,14 @@ export async function loadWorkspaceView<K extends WorkspaceViewName>(params: {
 
 	const k = viewKey(params.userId, params.orgSlug, params.view);
 	const cached = viewCache.get(k) as CacheEntry<WorkspaceViewMap[K]> | undefined;
+	const freshWindowMs = params.maxFreshMs ?? STALE_AFTER_MS;
 
 	if (!params.forceFresh && cached && cached.loadNonce === params.loadNonce) {
-		if (cached.stale || Date.now() - cached.fetchedAt > STALE_AFTER_MS) {
-			revalidateViewInBackground(params.userId, params.orgSlug, params.view, params.loadNonce);
+		const isEmptyInboxCache =
+			params.view === 'inbox' &&
+			(cached.data as InboxViewPayload).conversations.length === 0;
+		if (cached.stale || isEmptyInboxCache || Date.now() - cached.fetchedAt > freshWindowMs) {
+			void revalidateViewInBackground(params.userId, params.orgSlug, params.view, params.loadNonce);
 		}
 		return cached.data;
 	}
@@ -454,6 +463,12 @@ export async function loadWorkspaceView<K extends WorkspaceViewName>(params: {
 		await activeBoot;
 		const warmed = viewCache.get(k) as CacheEntry<WorkspaceViewMap[K]> | undefined;
 		if (warmed && warmed.loadNonce === params.loadNonce) {
+			const isEmptyInboxCache =
+				params.view === 'inbox' &&
+				(warmed.data as InboxViewPayload).conversations.length === 0;
+			if (warmed.stale || isEmptyInboxCache || Date.now() - warmed.fetchedAt > freshWindowMs) {
+				void revalidateViewInBackground(params.userId, params.orgSlug, params.view, params.loadNonce);
+			}
 			return warmed.data;
 		}
 	}

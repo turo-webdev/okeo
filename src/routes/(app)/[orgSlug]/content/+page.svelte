@@ -4,6 +4,7 @@
 	import ContentCalendar from '$lib/components/content/ContentCalendar.svelte';
 	import ContentComposer from '$lib/components/content/ContentComposer.svelte';
 	import { subscribeOrgRealtime } from '$lib/supabase/realtime';
+	import { formatDayKeyInTimezone, formatScheduledSummary } from '$lib/utils/content-schedule';
 	import { hasMinRole, type ContentPost } from '$lib/types/domain';
 	import { Image as ImageIcon, FileText, Plus, Megaphone, Pencil, CalendarCheck, RefreshCw } from 'lucide-svelte';
 
@@ -15,6 +16,7 @@
 	let prefillDay = $state<string | null>(null);
 	let syncingPosts = $state(false);
 	let contentFeedback = $state<{ ok: boolean; text: string } | null>(null);
+	let lastSavedDayKey = $state<string | null>(null);
 	let lastHandledKey = '';
 
 	let canAct = $derived(!data.denied && hasMinRole(data.effectiveRole, 'agent'));
@@ -86,10 +88,28 @@
 		editingPost = null;
 		prefillMediaUrl = null;
 		prefillDay = null;
+		if (!data.denied) {
+			const tz = post.timezone || data.org.timezone || 'America/Mexico_City';
+			const refIso = post.scheduled_at ?? post.published_at ?? post.created_at;
+			lastSavedDayKey =
+				post.status === 'draft' ? null : formatDayKeyInTimezone(refIso, tz) || null;
+			const summary = formatScheduledSummary(refIso, tz);
+			contentFeedback = {
+				ok: true,
+				text:
+					post.status === 'draft'
+						? 'Borrador guardado en «Sin programar».'
+						: post.status === 'published'
+							? `Publicación enviada (${summary || 'ahora'}).`
+							: `Publicación programada para el ${summary} (${tz}).`
+			};
+		}
 		await invalidateAll();
 		if (!data.denied) {
 			const nextTab = post.status === 'draft' ? 'drafts' : 'calendar';
-			await goto(`/${data.org.slug}/content?tab=${nextTab}`, { replaceState: true });
+			if (data.activeTab !== nextTab) {
+				await goto(`/${data.org.slug}/content?tab=${nextTab}`, { replaceState: true });
+			}
 		}
 	}
 
@@ -382,6 +402,7 @@
 					posts={data.posts}
 					{canAct}
 					initialDay={data.initialDay}
+					focusDayKey={lastSavedDayKey}
 					onCreatePost={(dayIso) => openCreateComposer(dayIso)}
 					onEditPost={(post) => openEditComposer(post)}
 					onOpenDrafts={() => goto(`/${data.org.slug}/content?tab=drafts`)}

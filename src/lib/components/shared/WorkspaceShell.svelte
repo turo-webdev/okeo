@@ -161,10 +161,17 @@
 				{:else}
 					<a
 						href="{base}/crm/inbox"
-						class="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[13px] text-ink-secondary transition-colors hover:text-ink"
+						class="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] text-ink-secondary transition-colors hover:text-ink"
 					>
 						<ArrowLeft class="size-3.5" aria-hidden="true" />
-						<span>CRM</span>
+						<span>Inbox</span>
+						{#if unreadBadge > 0}
+							<span
+								class="inline-flex min-w-4.5 items-center justify-center rounded-full bg-accent px-1.5 py-0.2 text-[10px] font-semibold text-white"
+							>
+								{unreadBadge}
+							</span>
+						{/if}
 					</a>
 					<a
 						href="{base}/ai"
@@ -367,9 +374,14 @@
 				{:else}
 					<a
 						href="{base}/crm/inbox"
-						class="shrink-0 rounded-full px-3 py-1 text-xs text-ink-secondary"
+						class="inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs text-ink-secondary"
 					>
-						← CRM
+						<span>← Inbox</span>
+						{#if unreadBadge > 0}
+							<span class="rounded-full bg-accent px-1.5 text-[10px] font-semibold text-white">
+								{unreadBadge}
+							</span>
+						{/if}
 					</a>
 					<a
 						href="{base}/ai"
@@ -418,6 +430,13 @@
 				aria-hidden="true"
 			/>
 			<span>CRM</span>
+			{#if unreadBadge > 0}
+				<span
+					class="inline-flex min-w-4.5 items-center justify-center rounded-full bg-accent px-1.5 py-0.2 text-[10px] font-semibold text-white"
+				>
+					{unreadBadge}
+				</span>
+			{/if}
 		</a>
 		<a
 			href="{base}/content"
