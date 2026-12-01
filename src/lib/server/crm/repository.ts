@@ -5,10 +5,13 @@ import { getSupabaseAdminClient, isSupabaseAdminConfigured } from '$lib/server/s
 import type { Database } from '$lib/types/database.types';
 import {
 	DEMO_SIM_CONTACT_EMAIL,
+	type AdCampaign,
+	type AiMode,
 	type AiSettings,
 	type ConnectedChannel,
 	type Contact,
 	type ContactNote,
+	type ContentPost,
 	type Conversation,
 	type Deal,
 	type DemoLeadState,
@@ -23,20 +26,26 @@ import {
 	type PipelineStage,
 	type Platform,
 	type Profile,
+	type PublicComment,
+	type Review,
 	type RoleChangeRequest,
 	type TimelineEvent
 } from '$lib/types/domain';
 import * as mem from './memory';
+import { extractOrgPublicId } from './org-slug';
 import * as pg from './postgres';
 
 export { hashTokenSha256, isUuid } from './postgres';
 
 export interface RepoContext {
 	supabase?: SupabaseClient<Database> | null;
-	authMode?: 'supabase' | 'demo';
-	demoRole?: OrgRole;
+	authMode?: 'supabase' | 'none' | 'demo';
 	requestCache?: Map<string, Promise<unknown>>;
-	safeGetAuth?: () => Promise<{ userId: string; email: string; authMode: 'supabase' | 'demo' }>;
+	safeGetAuth?: () => Promise<{
+		userId: string;
+		email: string;
+		authMode: 'supabase' | 'none' | 'demo';
+	}>;
 }
 
 function memoizeRequest<T>(
@@ -164,11 +173,17 @@ export async function resolveWorkspaceAccess(
 	| { authorized: false; userId: string; deniedOrgName: string }
 > {
 	const auth = await locals.safeGetAuth();
+	if (auth.authMode === 'none' || !auth.userId) {
+		return { authorized: false as const, userId: '', deniedOrgName: slug };
+	}
 	return memoizeRequest(locals, `access:${slug}:${auth.userId}`, async () => {
 		if (auth.authMode === 'supabase' && locals.supabase) {
 			if (locals.requestCache?.has(`userOrgs:${auth.userId}`)) {
 				const orgs = await listUserOrganizations(auth.userId, locals);
-				const matched = orgs.find((o) => o.slug === slug);
+				const pubId = extractOrgPublicId(slug);
+				const matched =
+					orgs.find((o) => o.slug === slug) ??
+					(pubId ? orgs.find((o) => o.public_id === pubId) : undefined);
 				if (!matched) {
 					return { authorized: false as const, userId: auth.userId, deniedOrgName: slug };
 				}
@@ -210,7 +225,7 @@ export async function resolveWorkspaceAccess(
 			authorized: true as const,
 			userId: auth.userId,
 			org,
-			effectiveRole: locals.demoRole ?? membership.role
+			effectiveRole: membership.role
 		};
 	});
 }
@@ -263,7 +278,12 @@ export async function getInboxPageData(organizationId: string, ctx?: RepoContext
 		notes: snapshot.notes,
 		deals: snapshot.deals,
 		stages: snapshot.stages,
-		timelineEvents: snapshot.timelineEvents
+		timelineEvents: snapshot.timelineEvents,
+		comments: snapshot.publicComments,
+		reviews: snapshot.reviews,
+		posts: snapshot.contentPosts,
+		campaigns: snapshot.adCampaigns,
+		knowledgeDocsCount: snapshot.knowledgeDocuments.length
 	};
 }
 
@@ -284,7 +304,10 @@ export async function getPipelinePageData(organizationId: string, ctx?: RepoCont
 		deals: snapshot.deals,
 		contacts: snapshot.contacts,
 		notes: snapshot.notes,
-		timelineEvents: snapshot.timelineEvents
+		timelineEvents: snapshot.timelineEvents,
+		posts: snapshot.contentPosts,
+		campaigns: snapshot.adCampaigns,
+		conversations: snapshot.conversations
 	};
 }
 
@@ -593,6 +616,10 @@ export async function createDeal(
 		dealType: string;
 		valueAmount: number;
 		ownerUserId: string | null;
+		conversationId?: string | null;
+		sourcePostId?: string | null;
+		sourceAdId?: string | null;
+		sourceCommentId?: string | null;
 	},
 	ctx?: RepoContext
 ): Promise<Deal> {
@@ -667,14 +694,14 @@ export async function updateContact(
 
 export async function updateAiMode(
 	organizationId: string,
-	autoReplyEnabled: boolean,
+	modeOrAutoReply: AiMode | boolean,
 	ctx?: RepoContext
 ): Promise<AiSettings> {
 	const db = resolveDbForOrg(organizationId, ctx);
 	if (db) {
-		return pg.pgUpdateAiMode(db, organizationId, autoReplyEnabled);
+		return pg.pgUpdateAiMode(db, organizationId, modeOrAutoReply);
 	}
-	return mem.updateAiMode(organizationId, autoReplyEnabled);
+	return mem.updateAiMode(organizationId, modeOrAutoReply);
 }
 
 export async function updateAiPreferences(
@@ -917,6 +944,7 @@ export async function updateWorkspaceInfo(
 		industry: string;
 		currency: 'MXN' | 'USD';
 		language: 'es' | 'en';
+		timezone?: string;
 	},
 	ctx?: RepoContext
 ): Promise<Organization> {
@@ -993,6 +1021,18 @@ export async function tryClaimZernioWebhookEvent(
 	if (mem.hasProcessedWebhookEvent(eventId)) return false;
 	mem.markWebhookEventProcessed(eventId);
 	return true;
+}
+
+export async function releaseZernioWebhookEvent(
+	eventId: string,
+	externalAccountId = ''
+): Promise<void> {
+	if (!eventId) return;
+	if (!isMockExternalAccountId(externalAccountId) && isSupabaseAdminConfigured()) {
+		await pg.pgReleaseZernioWebhookEvent(eventId);
+		return;
+	}
+	mem.unmarkWebhookEventProcessed(eventId);
 }
 
 export async function ingestInboundWebhookMessage(params: {
@@ -1090,4 +1130,413 @@ export async function syncDemoLeadStageFromAi(
 		return pg.pgSyncDemoLeadStageFromAi(db, params);
 	}
 	return mem.syncDemoLeadStageFromAi(params);
+}
+
+export async function replyToPublicComment(
+	params: {
+		organizationId: string;
+		commentId: string;
+		replyText: string;
+		replyStatus?: PublicComment['public_reply_status'];
+	},
+	ctx?: RepoContext
+): Promise<PublicComment> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgReplyToPublicComment(db, params);
+	}
+	return mem.replyToPublicComment(params);
+}
+
+export async function resolvePublicComment(
+	params: {
+		organizationId: string;
+		commentId: string;
+		status: PublicComment['status'];
+	},
+	ctx?: RepoContext
+): Promise<PublicComment> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgResolvePublicComment(db, params);
+	}
+	return mem.resolvePublicComment(params);
+}
+
+export async function sendDmFromComment(
+	params: {
+		organizationId: string;
+		commentId: string;
+		userId: string;
+		userName: string;
+		messageBody: string;
+		externalMessageId?: string | null;
+		messageStatus?: Message['status'];
+	},
+	ctx?: RepoContext
+): Promise<{
+	comment: PublicComment;
+	conversation: Conversation;
+	message: Message;
+	contact: Contact;
+}> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgSendDmFromComment(db, params);
+	}
+	return mem.sendDmFromComment(params);
+}
+
+export async function replyToReview(
+	params: {
+		organizationId: string;
+		reviewId: string;
+		userId: string;
+		replyText: string;
+		replyStatus?: Review['reply_status'];
+	},
+	ctx?: RepoContext
+): Promise<Review> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgReplyToReview(db, params);
+	}
+	return mem.replyToReview(params);
+}
+
+function isMockExternalEntityId(externalId: string): boolean {
+	return (
+		!externalId ||
+		externalId.startsWith('post_mock_') ||
+		externalId.startsWith('demo_post_') ||
+		externalId.startsWith('camp_mock_') ||
+		externalId.startsWith('demo_ad_') ||
+		externalId.startsWith('ad_mock_')
+	);
+}
+
+export async function getContentPostById(
+	organizationId: string,
+	postId: string,
+	ctx?: RepoContext
+): Promise<ContentPost | null> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgGetContentPostById(db, organizationId, postId);
+	}
+	return mem.getContentPostById(organizationId, postId);
+}
+
+export async function getAdCampaignById(
+	organizationId: string,
+	campaignId: string,
+	ctx?: RepoContext
+): Promise<AdCampaign | null> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgGetAdCampaignById(db, organizationId, campaignId);
+	}
+	return mem.getAdCampaignById(organizationId, campaignId);
+}
+
+export async function createContentPost(
+	params: {
+		organizationId: string;
+		userId: string;
+		title: string;
+		caption: string;
+		platform: ContentPost['platform'];
+		channelIds?: string[];
+		mediaUrls?: string[];
+		status: ContentPost['status'];
+		scheduledAt?: string | null;
+		timezone?: string;
+		externalPostId?: string | null;
+		publishError?: string | null;
+	},
+	ctx?: RepoContext
+): Promise<ContentPost> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgCreateContentPost(db, params);
+	}
+	return mem.createContentPost(params);
+}
+
+export async function updateContentPost(
+	params: {
+		organizationId: string;
+		postId: string;
+		title?: string;
+		caption?: string;
+		platform?: ContentPost['platform'];
+		channelIds?: string[];
+		mediaUrls?: string[];
+		status?: ContentPost['status'];
+		scheduledAt?: string | null;
+		timezone?: string;
+		externalPostId?: string | null;
+		publishError?: string | null;
+	},
+	ctx?: RepoContext
+): Promise<ContentPost> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgUpdateContentPost(db, params);
+	}
+	return mem.updateContentPost(params);
+}
+
+export async function deleteContentPost(
+	params: { organizationId: string; postId: string },
+	ctx?: RepoContext
+): Promise<void> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgDeleteContentPost(db, params);
+	}
+	return mem.deleteContentPost(params);
+}
+
+export async function createAdCampaign(
+	params: {
+		organizationId: string;
+		userId: string;
+		sourcePostId?: string | null;
+		name: string;
+		platform: AdCampaign['platform'];
+		objective: AdCampaign['objective'];
+		currency: 'MXN' | 'USD';
+		dailyBudgetAmount: number;
+		durationDays: number;
+		audienceLabel?: string;
+		status: AdCampaign['status'];
+		externalCampaignId?: string | null;
+		externalAdId?: string | null;
+		externalAdAccountId?: string | null;
+		externalAccountId?: string | null;
+		extraMetrics?: Record<string, unknown>;
+	},
+	ctx?: RepoContext
+): Promise<AdCampaign> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgCreateAdCampaign(db, params);
+	}
+	return mem.createAdCampaign(params);
+}
+
+export async function updateAdCampaignStatus(
+	params: {
+		organizationId: string;
+		campaignId: string;
+		status: Extract<AdCampaign['status'], 'draft' | 'active' | 'paused' | 'completed'>;
+		extraMetrics?: Record<string, unknown>;
+	},
+	ctx?: RepoContext
+): Promise<AdCampaign> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgUpdateAdCampaignStatus(db, params);
+	}
+	return mem.updateAdCampaignStatus(params);
+}
+
+export async function upsertSyncedContentPosts(
+	organizationId: string,
+	userId: string,
+	posts: Array<{
+		externalPostId: string;
+		title: string;
+		content: string;
+		platform: 'instagram' | 'facebook';
+		externalAccountId: string | null;
+		mediaUrls: string[];
+		status: ContentPost['status'];
+		scheduledAt: string | null;
+		publishedAt: string | null;
+		timezone: string;
+	}>,
+	ctx?: RepoContext
+): Promise<number> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgUpsertSyncedContentPosts(db, organizationId, userId, posts);
+	}
+	return mem.upsertSyncedContentPosts(organizationId, userId, posts);
+}
+
+export async function upsertSyncedAdCampaigns(
+	organizationId: string,
+	userId: string,
+	campaigns: Array<{
+		externalCampaignId: string;
+		externalAccountId: string;
+		adAccountId: string | null;
+		name: string;
+		platform: 'instagram' | 'facebook';
+		status: AdCampaign['status'];
+		currency: string;
+		dailyBudgetCents: number;
+		metrics: Record<string, unknown>;
+	}>,
+	ctx?: RepoContext
+): Promise<number> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgUpsertSyncedAdCampaigns(db, organizationId, userId, campaigns);
+	}
+	return mem.upsertSyncedAdCampaigns(organizationId, userId, campaigns);
+}
+
+export async function updateContentPostByExternalId(params: {
+	externalPostId: string;
+	externalAccountId?: string;
+	status: ContentPost['status'];
+	publishedAt?: string;
+	publishError?: string | null;
+}): Promise<boolean> {
+	if (
+		!isMockExternalEntityId(params.externalPostId) &&
+		(!params.externalAccountId || !isMockExternalAccountId(params.externalAccountId)) &&
+		isSupabaseAdminConfigured()
+	) {
+		return pg.pgUpdateContentPostByExternalId(params);
+	}
+	return mem.updateContentPostByExternalId(params);
+}
+
+export async function updateAdCampaignStatusByExternalId(params: {
+	externalCampaignId: string;
+	externalAccountId?: string;
+	status: AdCampaign['status'];
+}): Promise<boolean> {
+	if (
+		!isMockExternalEntityId(params.externalCampaignId) &&
+		(!params.externalAccountId || !isMockExternalAccountId(params.externalAccountId)) &&
+		isSupabaseAdminConfigured()
+	) {
+		return pg.pgUpdateAdCampaignStatusByExternalId(params);
+	}
+	return mem.updateAdCampaignStatusByExternalId(params);
+}
+
+export async function attributeConversationFromReferral(params: {
+	externalAccountId: string;
+	externalThreadId?: string;
+	referralAdId?: string;
+	referralPostId?: string;
+	referralTitle?: string;
+}): Promise<boolean> {
+	if (!isMockExternalAccountId(params.externalAccountId) && isSupabaseAdminConfigured()) {
+		return pg.pgAttributeConversationFromReferral(params);
+	}
+	return mem.attributeConversationFromReferral(params);
+}
+
+export async function getPublicCommentById(
+	organizationId: string,
+	commentId: string,
+	ctx?: RepoContext
+): Promise<PublicComment | null> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgGetPublicCommentById(db, organizationId, commentId);
+	}
+	return mem.getPublicCommentById(organizationId, commentId);
+}
+
+export async function getReviewById(
+	organizationId: string,
+	reviewId: string,
+	ctx?: RepoContext
+): Promise<Review | null> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgGetReviewById(db, organizationId, reviewId);
+	}
+	return mem.getReviewById(organizationId, reviewId);
+}
+
+export async function deleteAdCampaign(
+	params: { organizationId: string; campaignId: string },
+	ctx?: RepoContext
+): Promise<void> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgDeleteAdCampaign(db, params);
+	}
+	return mem.deleteAdCampaign(params);
+}
+
+export async function ingestInboundComment(params: {
+	externalAccountId: string;
+	externalCommentId: string;
+	externalPostId?: string;
+	platform: 'instagram' | 'facebook';
+	authorName: string;
+	authorHandle: string;
+	body: string;
+}): Promise<{ id: string; organizationId: string; deduplicated: boolean } | null> {
+	if (!isMockExternalAccountId(params.externalAccountId) && isSupabaseAdminConfigured()) {
+		return pg.pgIngestInboundComment(params);
+	}
+	return mem.ingestInboundComment(params);
+}
+
+export async function ingestInboundReview(params: {
+	externalAccountId: string;
+	externalReviewId: string;
+	providerPlatform: 'google' | 'facebook';
+	authorName: string;
+	rating: number;
+	body: string;
+}): Promise<{ id: string; organizationId: string; deduplicated: boolean } | null> {
+	if (!isMockExternalAccountId(params.externalAccountId) && isSupabaseAdminConfigured()) {
+		return pg.pgIngestInboundReview(params);
+	}
+	return mem.ingestInboundReview(params);
+}
+
+export async function upsertSyncedComments(
+	organizationId: string,
+	comments: Array<{
+		externalCommentId: string;
+		externalPostId: string;
+		externalAccountId: string;
+		platform: 'instagram' | 'facebook';
+		authorName: string;
+		authorHandle: string;
+		body: string;
+		createdAt: string;
+	}>,
+	ctx?: RepoContext
+): Promise<number> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgUpsertSyncedComments(db, organizationId, comments);
+	}
+	return mem.upsertSyncedComments(organizationId, comments);
+}
+
+export async function upsertSyncedReviews(
+	organizationId: string,
+	reviews: Array<{
+		externalReviewId: string;
+		externalAccountId: string;
+		providerPlatform: 'google' | 'facebook';
+		authorName: string;
+		rating: number;
+		body: string;
+		publicReply: string | null;
+		repliedAt: string | null;
+		createdAt: string;
+	}>,
+	ctx?: RepoContext
+): Promise<number> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgUpsertSyncedReviews(db, organizationId, reviews);
+	}
+	return mem.upsertSyncedReviews(organizationId, reviews);
 }

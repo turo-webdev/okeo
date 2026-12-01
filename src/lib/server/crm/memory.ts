@@ -1,14 +1,18 @@
 import type { KnowledgeUploadedFile } from '$lib/server/ai/knowledge-ingest';
 import { getUsageSummary, TRIAL_DAYS, TRIAL_INCLUDED_AI_REPLIES, TRIAL_KB_DOCUMENT_LIMIT } from '$lib/server/billing/plans';
 import { getChannelProvider } from '$lib/server/channels/zernio';
+import { buildCanonicalOrgSlug, extractOrgPublicId, generateOrgPublicId } from './org-slug';
 import { validateSafeExternalUrl } from '$lib/server/ai/rag';
 import { createInitialSeedState, type SeedState } from './seed';
 import {
 	hasMinRole,
+	type AdCampaign,
+	type AiMode,
 	type AiSettings,
 	type ConnectedChannel,
 	type Contact,
 	type ContactNote,
+	type ContentPost,
 	type Conversation,
 	type Deal,
 	type KnowledgeDocument,
@@ -23,6 +27,8 @@ import {
 	type PipelineStage,
 	type Platform,
 	type Profile,
+	type PublicComment,
+	type Review,
 	type RoleChangeRequest,
 	type TimelineEvent
 } from '$lib/types/domain';
@@ -42,7 +48,12 @@ export function getDemoUser(): Profile {
 }
 
 export function getOrganizationBySlug(slug: string): Organization | null {
-	return getState().organizations.find((o) => o.slug === slug) ?? null;
+	const orgs = getState().organizations;
+	const exact = orgs.find((o) => o.slug === slug);
+	if (exact) return exact;
+	const pubId = extractOrgPublicId(slug);
+	if (!pubId) return null;
+	return orgs.find((o) => o.public_id === pubId) ?? null;
 }
 
 export function getOrganizationById(organizationId: string): Organization | null {
@@ -118,6 +129,18 @@ export function getWorkspaceSnapshot(organizationId: string) {
 		(r) => r.organization_id === organizationId && r.status === 'pending'
 	);
 	const timelineEvents = s.timelineEvents.filter((e) => e.organization_id === organizationId);
+	const contentPosts = s.contentPosts
+		.filter((p) => p.organization_id === organizationId)
+		.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+	const adCampaigns = s.adCampaigns
+		.filter((c) => c.organization_id === organizationId)
+		.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+	const publicComments = s.publicComments
+		.filter((c) => c.organization_id === organizationId)
+		.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+	const reviews = s.reviews
+		.filter((r) => r.organization_id === organizationId)
+		.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 	const activeChannelsCount = channels.filter((c) => c.status === 'active').length;
 	const usageSummary = usagePeriod ? getUsageSummary(org, usagePeriod, activeChannelsCount) : null;
 
@@ -139,7 +162,11 @@ export function getWorkspaceSnapshot(organizationId: string) {
 		usageSummary,
 		invitations,
 		roleChangeRequests,
-		timelineEvents
+		timelineEvents,
+		contentPosts,
+		adCampaigns,
+		publicComments,
+		reviews
 	};
 }
 
@@ -154,18 +181,11 @@ export async function createWorkspace(params: {
 }): Promise<Organization> {
 	const s = getState();
 	const user = s.profiles.find((p) => p.id === params.userId) ?? s.profiles[0];
-	const baseSlug = params.name
-		.toLowerCase()
-		.normalize('NFD')
-		.replace(/[\u0300-\u036f]/g, '')
-		.replace(/[^a-z0-9]+/g, '-')
-		.replace(/(^-|-$)/g, '') || 'mi-espacio';
-
-	let slug = baseSlug;
-	let suffix = 2;
-	while (s.organizations.some((o) => o.slug === slug)) {
-		slug = `${baseSlug}-${suffix++}`;
+	let publicId = generateOrgPublicId();
+	while (s.organizations.some((o) => o.public_id === publicId)) {
+		publicId = generateOrgPublicId();
 	}
+	const slug = buildCanonicalOrgSlug(params.name, publicId);
 
 	const { profileId } = await getChannelProvider().createProfile(params.name);
 	const nowIso = new Date().toISOString();
@@ -174,11 +194,13 @@ export async function createWorkspace(params: {
 
 	const org: Organization = {
 		id: orgId,
+		public_id: publicId,
 		name: params.name,
 		slug,
 		industry: params.industry || 'Servicios profesionales',
 		language: params.language,
 		currency: 'MXN',
+		timezone: 'America/Mexico_City',
 		zernio_profile_id: profileId,
 		subscription_status: 'trialing',
 		billing_mode: 'trial',
@@ -208,7 +230,8 @@ export async function createWorkspace(params: {
 	const platformLabels: Record<Platform, { name: string; handle: string }> = {
 		whatsapp: { name: 'WhatsApp', handle: '+52 55 0101 0202' },
 		instagram: { name: 'Instagram', handle: `@${slug}` },
-		facebook: { name: 'Messenger', handle: params.name }
+		facebook: { name: 'Messenger', handle: params.name },
+		googlebusiness: { name: 'Google Business', handle: params.name }
 	};
 
 	s.channels.push({
@@ -497,6 +520,10 @@ export function createDeal(params: {
 	dealType: string;
 	valueAmount: number;
 	ownerUserId: string | null;
+	conversationId?: string | null;
+	sourcePostId?: string | null;
+	sourceAdId?: string | null;
+	sourceCommentId?: string | null;
 }): Deal {
 	const s = getState();
 	const stage = s.stages.find((st) => st.id === params.stageId && st.organization_id === params.organizationId);
@@ -509,6 +536,16 @@ export function createDeal(params: {
 
 	const org = getOrganizationById(params.organizationId)!;
 	const nowIso = new Date().toISOString();
+	const linkedConv =
+		(params.conversationId
+			? s.conversations.find(
+					(c) => c.id === params.conversationId && c.organization_id === params.organizationId
+				)
+			: null) ??
+		s.conversations.find(
+			(c) => c.contact_id === contact.id && c.organization_id === params.organizationId
+		) ??
+		null;
 
 	const deal: Deal = {
 		id: `deal_${Date.now()}`,
@@ -516,10 +553,7 @@ export function createDeal(params: {
 		pipeline_id: stage.pipeline_id,
 		stage_id: stage.id,
 		contact_id: contact.id,
-		conversation_id:
-			s.conversations.find(
-				(c) => c.contact_id === contact.id && c.organization_id === params.organizationId
-			)?.id ?? null,
+		conversation_id: linkedConv?.id ?? null,
 		owner_user_id: params.ownerUserId ?? contact.owner_user_id,
 		title: params.title,
 		deal_type: params.dealType,
@@ -535,6 +569,9 @@ export function createDeal(params: {
 		stage_age_label: 'Recién creada',
 		created_age_label: 'Creada hoy',
 		qualification_data: {},
+		source_post_id: params.sourcePostId ?? linkedConv?.source_post_id ?? null,
+		source_ad_id: params.sourceAdId ?? linkedConv?.source_ad_id ?? null,
+		source_comment_id: params.sourceCommentId ?? linkedConv?.source_comment_id ?? null,
 		created_at: nowIso,
 		updated_at: nowIso
 	};
@@ -645,11 +682,23 @@ export function updateContact(params: {
 	return contact;
 }
 
-export function updateAiMode(organizationId: string, autoReplyEnabled: boolean): AiSettings {
+export function updateAiMode(organizationId: string, modeOrAutoReply: AiMode | boolean): AiSettings {
 	const s = getState();
 	const settings = s.aiSettings.find((a) => a.organization_id === organizationId);
 	if (!settings) throw new Error('Ajustes de IA no encontrados');
-	settings.auto_reply_enabled = autoReplyEnabled;
+	if (typeof modeOrAutoReply === 'boolean') {
+		settings.enabled = true;
+		settings.auto_reply_enabled = modeOrAutoReply;
+	} else if (modeOrAutoReply === 'paused') {
+		settings.enabled = false;
+		settings.auto_reply_enabled = false;
+	} else if (modeOrAutoReply === 'auto') {
+		settings.enabled = true;
+		settings.auto_reply_enabled = true;
+	} else {
+		settings.enabled = true;
+		settings.auto_reply_enabled = false;
+	}
 	settings.updated_at = new Date().toISOString();
 	return settings;
 }
@@ -955,13 +1004,18 @@ export function updateWorkspaceInfo(params: {
 	industry: string;
 	currency: 'MXN' | 'USD';
 	language: 'es' | 'en';
+	timezone?: string;
 }): Organization {
 	const org = getOrganizationById(params.organizationId);
 	if (!org) throw new Error('Organización no encontrada');
 	org.name = params.name;
+	org.slug = buildCanonicalOrgSlug(params.name, org.public_id);
 	org.industry = params.industry;
 	org.currency = params.currency;
 	org.language = params.language;
+	if (params.timezone) {
+		org.timezone = params.timezone;
+	}
 	return org;
 }
 
@@ -1103,6 +1157,11 @@ export function markWebhookEventProcessed(eventId: string): void {
 		if (oldest) set.delete(oldest);
 	}
 	set.add(eventId);
+}
+
+export function unmarkWebhookEventProcessed(eventId: string): void {
+	if (!eventId) return;
+	getProcessedWebhookSet(getState()).delete(eventId);
 }
 
 function resolveOrCreateWebhookConversation(params: {
@@ -1724,4 +1783,906 @@ export function getAiDraftContext(org: Organization, conversationId: string) {
 		openStages,
 		usageSummary
 	};
+}
+
+export function replyToPublicComment(params: {
+	organizationId: string;
+	commentId: string;
+	replyText: string;
+	replyStatus?: PublicComment['public_reply_status'];
+}): PublicComment {
+	const s = getState();
+	const comment = s.publicComments.find(
+		(c) => c.id === params.commentId && c.organization_id === params.organizationId
+	);
+	if (!comment) throw new Error('Comentario no encontrado');
+
+	const nowIso = new Date().toISOString();
+	comment.public_reply = params.replyText;
+	comment.public_reply_status = params.replyStatus ?? (comment.is_demo ? 'demo_local' : 'published');
+	comment.public_replied_at = nowIso;
+	comment.updated_at = nowIso;
+	return comment;
+}
+
+export function resolvePublicComment(params: {
+	organizationId: string;
+	commentId: string;
+	status: PublicComment['status'];
+}): PublicComment {
+	const s = getState();
+	const comment = s.publicComments.find(
+		(c) => c.id === params.commentId && c.organization_id === params.organizationId
+	);
+	if (!comment) throw new Error('Comentario no encontrado');
+
+	comment.status = params.status;
+	comment.updated_at = new Date().toISOString();
+	return comment;
+}
+
+export function sendDmFromComment(params: {
+	organizationId: string;
+	commentId: string;
+	userId: string;
+	userName: string;
+	messageBody: string;
+	externalMessageId?: string | null;
+	messageStatus?: Message['status'];
+}): {
+	comment: PublicComment;
+	conversation: Conversation;
+	message: Message;
+	contact: Contact;
+} {
+	const s = getState();
+	const comment = s.publicComments.find(
+		(c) => c.id === params.commentId && c.organization_id === params.organizationId
+	);
+	if (!comment) throw new Error('Comentario no encontrado');
+
+	const nowIso = new Date().toISOString();
+	let contact = comment.contact_id
+		? (s.contacts.find(
+				(c) => c.id === comment.contact_id && c.organization_id === params.organizationId
+			) ?? null)
+		: null;
+
+	if (!contact) {
+		contact = {
+			id: `cnt_${Date.now()}`,
+			organization_id: params.organizationId,
+			name: comment.author_name,
+			company: '',
+			role_title: '',
+			avatar_url: null,
+			email: null,
+			phone: null,
+			owner_user_id: params.userId,
+			tags: ['Comentario'],
+			lead_score: 55,
+			lead_summary: `Contacto creado desde comentario en ${comment.platform}.`,
+			ai_intent_label: 'Explorando',
+			next_step_title: 'Seguimiento DM',
+			next_step_at_label: 'Hoy',
+			next_step_overdue: false,
+			created_at: nowIso,
+			updated_at: nowIso
+		};
+		s.contacts.push(contact);
+		if (comment.author_handle) {
+			s.identities.push({
+				id: `id_${Date.now()}`,
+				organization_id: params.organizationId,
+				contact_id: contact.id,
+				platform: comment.platform,
+				external_user_id: `${comment.platform}_${comment.author_handle.replace(/^@/, '')}`,
+				username_or_phone: comment.author_handle,
+				created_at: nowIso
+			});
+		}
+		comment.contact_id = contact.id;
+	}
+
+	const channel =
+		(comment.channel_id
+			? s.channels.find(
+					(ch) => ch.id === comment.channel_id && ch.organization_id === params.organizationId
+				)
+			: null) ??
+		s.channels.find(
+			(ch) => ch.organization_id === params.organizationId && ch.platform === comment.platform
+		) ??
+		s.channels.find((ch) => ch.organization_id === params.organizationId) ??
+		null;
+
+	if (!channel) throw new Error('No hay canal conectado para enviar DM');
+
+	let conv = comment.dm_conversation_id
+		? (s.conversations.find(
+				(c) => c.id === comment.dm_conversation_id && c.organization_id === params.organizationId
+			) ?? null)
+		: null;
+
+	const linkedPost = comment.post_id
+		? (s.contentPosts.find(
+				(p) => p.id === comment.post_id && p.organization_id === params.organizationId
+			) ?? null)
+		: null;
+
+	if (!conv) {
+		conv = {
+			id: `conv_${Date.now()}`,
+			organization_id: params.organizationId,
+			channel_id: channel.id,
+			contact_id: contact.id,
+			external_thread_id: `thr_cmt_${comment.id}`,
+			platform: comment.platform,
+			status: 'open',
+			assigned_to: params.userId,
+			needs_reply: false,
+			ai_paused: true,
+			ai_handoff_reason: 'DM iniciado desde comentario',
+			ai_reply_count: 0,
+			ai_processing_locked_until: null,
+			last_processed_inbound_message_id: null,
+			last_inbound_at: nowIso,
+			last_message_preview: params.messageBody.slice(0, 140),
+			last_message_at: nowIso,
+			display_time: 'Ahora',
+			unread_count: 0,
+			source_post_id: comment.post_id,
+			source_ad_id: null,
+			source_comment_id: comment.id,
+			origin_type: 'comment',
+			origin_label: linkedPost
+				? `Comentario en «${linkedPost.title}»`
+				: `Comentario de ${comment.author_handle || comment.author_name}`,
+			created_at: nowIso,
+			updated_at: nowIso
+		};
+		s.conversations.push(conv);
+	} else {
+		conv.ai_paused = true;
+		conv.needs_reply = false;
+		conv.last_message_preview = params.messageBody.slice(0, 140);
+		conv.last_message_at = nowIso;
+		conv.display_time = 'Ahora';
+		conv.updated_at = nowIso;
+	}
+
+	comment.dm_conversation_id = conv.id;
+	comment.updated_at = nowIso;
+
+	const message: Message = {
+		id: s.nextMessageId++,
+		organization_id: params.organizationId,
+		conversation_id: conv.id,
+		channel_id: channel.id,
+		external_message_id: params.externalMessageId ?? `dm_cmt_${Date.now()}`,
+		direction: 'outbound',
+		sender_type: 'agent',
+		sender_user_id: params.userId,
+		sender_label: params.userName,
+		body: params.messageBody,
+		attachments: [],
+		status: params.messageStatus ?? 'sent',
+		error_code: null,
+		error_detail: null,
+		day_group: 'Hoy',
+		display_time: 'Ahora',
+		created_at: nowIso
+	};
+	s.messages.push(message);
+
+	s.timelineEvents.unshift({
+		id: `evt_${Date.now()}`,
+		organization_id: params.organizationId,
+		contact_id: contact.id,
+		deal_id: null,
+		title: 'DM enviado desde comentario',
+		detail: `${params.userName} · ${comment.platform}`,
+		timestamp_label: 'Hoy',
+		created_at: nowIso
+	});
+
+	return { comment, conversation: conv, message, contact };
+}
+
+export function replyToReview(params: {
+	organizationId: string;
+	reviewId: string;
+	userId: string;
+	replyText: string;
+	replyStatus?: Review['reply_status'];
+}): Review {
+	const s = getState();
+	const review = s.reviews.find(
+		(r) => r.id === params.reviewId && r.organization_id === params.organizationId
+	);
+	if (!review) throw new Error('Reseña no encontrada');
+
+	const nowIso = new Date().toISOString();
+	review.public_reply = params.replyText;
+	review.reply_status = params.replyStatus ?? (review.is_demo ? 'demo_local' : 'published');
+	review.replied_at = nowIso;
+	review.replied_by = params.userId;
+	review.updated_at = nowIso;
+	return review;
+}
+
+export function getContentPostById(
+	organizationId: string,
+	postId: string
+): ContentPost | null {
+	const s = getState();
+	return (
+		s.contentPosts.find((p) => p.id === postId && p.organization_id === organizationId) ?? null
+	);
+}
+
+export function getAdCampaignById(
+	organizationId: string,
+	campaignId: string
+): AdCampaign | null {
+	const s = getState();
+	return (
+		s.adCampaigns.find((c) => c.id === campaignId && c.organization_id === organizationId) ??
+		null
+	);
+}
+
+export function createContentPost(params: {
+	organizationId: string;
+	userId: string;
+	title: string;
+	caption: string;
+	platform: ContentPost['platform'];
+	channelIds?: string[];
+	mediaUrls?: string[];
+	status: ContentPost['status'];
+	scheduledAt?: string | null;
+	timezone?: string;
+	externalPostId?: string | null;
+	publishError?: string | null;
+}): ContentPost {
+	const s = getState();
+	const org = getOrganizationById(params.organizationId);
+	if (!org) throw new Error('Workspace no encontrado');
+
+	const nowIso = new Date().toISOString();
+	const post: ContentPost = {
+		id: `post_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+		organization_id: params.organizationId,
+		title: params.title,
+		caption: params.caption,
+		channel_ids: params.channelIds ?? [],
+		platform: params.platform,
+		media_urls: params.mediaUrls ?? [],
+		status: params.status,
+		scheduled_at: params.status === 'scheduled' ? (params.scheduledAt ?? null) : null,
+		published_at: params.status === 'published' ? nowIso : null,
+		timezone: params.timezone ?? org.timezone ?? 'America/Mexico_City',
+		external_post_id: params.externalPostId ?? null,
+		publish_error: params.publishError ?? null,
+		is_demo: false,
+		created_by: params.userId,
+		created_at: nowIso,
+		updated_at: nowIso
+	};
+	s.contentPosts.unshift(post);
+	return post;
+}
+
+export function updateContentPost(params: {
+	organizationId: string;
+	postId: string;
+	title?: string;
+	caption?: string;
+	platform?: ContentPost['platform'];
+	channelIds?: string[];
+	mediaUrls?: string[];
+	status?: ContentPost['status'];
+	scheduledAt?: string | null;
+	timezone?: string;
+	externalPostId?: string | null;
+	publishError?: string | null;
+}): ContentPost {
+	const s = getState();
+	const post = s.contentPosts.find(
+		(p) => p.id === params.postId && p.organization_id === params.organizationId
+	);
+	if (!post) throw new Error('Publicación no encontrada');
+
+	const nowIso = new Date().toISOString();
+	if (params.title !== undefined) post.title = params.title;
+	if (params.caption !== undefined) post.caption = params.caption;
+	if (params.platform !== undefined) post.platform = params.platform;
+	if (params.channelIds !== undefined) post.channel_ids = params.channelIds;
+	if (params.mediaUrls !== undefined) post.media_urls = params.mediaUrls;
+	if (params.timezone !== undefined) post.timezone = params.timezone;
+	if (params.externalPostId !== undefined) post.external_post_id = params.externalPostId;
+	if (params.publishError !== undefined) post.publish_error = params.publishError;
+	if (params.status !== undefined) {
+		post.status = params.status;
+		if (params.status === 'published' && !post.published_at) {
+			post.published_at = nowIso;
+		}
+		if (params.status === 'draft') {
+			post.scheduled_at = null;
+		}
+	}
+	if (params.scheduledAt !== undefined) {
+		post.scheduled_at = params.scheduledAt;
+	}
+	post.updated_at = nowIso;
+	return post;
+}
+
+export function deleteContentPost(params: { organizationId: string; postId: string }): void {
+	const s = getState();
+	const idx = s.contentPosts.findIndex(
+		(p) => p.id === params.postId && p.organization_id === params.organizationId
+	);
+	if (idx === -1) throw new Error('Publicación no encontrada');
+	s.contentPosts.splice(idx, 1);
+}
+
+export function createAdCampaign(params: {
+	organizationId: string;
+	userId: string;
+	sourcePostId?: string | null;
+	name: string;
+	platform: AdCampaign['platform'];
+	objective: AdCampaign['objective'];
+	currency: 'MXN' | 'USD';
+	dailyBudgetAmount: number;
+	durationDays: number;
+	audienceLabel?: string;
+	status: AdCampaign['status'];
+	externalCampaignId?: string | null;
+	externalAdId?: string | null;
+	externalAdAccountId?: string | null;
+	externalAccountId?: string | null;
+	extraMetrics?: Record<string, unknown>;
+}): AdCampaign {
+	const s = getState();
+	const org = getOrganizationById(params.organizationId);
+	if (!org) throw new Error('Workspace no encontrado');
+
+	if (params.sourcePostId) {
+		const validPost = s.contentPosts.find(
+			(p) => p.id === params.sourcePostId && p.organization_id === params.organizationId
+		);
+		if (!validPost) throw new Error('La publicación de origen no pertenece a este workspace');
+	}
+
+	const nowMs = Date.now();
+	const nowIso = new Date(nowMs).toISOString();
+	const dailyBudgetCents = Math.round(params.dailyBudgetAmount * 100);
+	const campaign: AdCampaign = {
+		id: `ad_${nowMs}_${Math.floor(Math.random() * 1000)}`,
+		organization_id: params.organizationId,
+		source_post_id: params.sourcePostId ?? null,
+		name: params.name,
+		platform: params.platform,
+		objective: params.objective,
+		currency: params.currency,
+		daily_budget_cents: dailyBudgetCents,
+		duration_days: params.durationDays,
+		status: params.status,
+		external_campaign_id: params.externalCampaignId ?? null,
+		external_ad_id: params.externalAdId ?? null,
+		external_ad_account_id: params.externalAdAccountId ?? null,
+		external_account_id: params.externalAccountId ?? null,
+		metrics: {
+			audience: params.audienceLabel || 'Ciudad de México · +10 km',
+			max_spend_cents: dailyBudgetCents * params.durationDays,
+			conversations_started: 0,
+			spend_cents: 0,
+			...(params.extraMetrics ?? {})
+		},
+		starts_at: params.status === 'active' ? nowIso : null,
+		ends_at:
+			params.status === 'active'
+				? new Date(nowMs + params.durationDays * 86400_000).toISOString()
+				: null,
+		is_demo: false,
+		created_by: params.userId,
+		created_at: nowIso,
+		updated_at: nowIso
+	};
+	s.adCampaigns.unshift(campaign);
+	return campaign;
+}
+
+export function updateAdCampaignStatus(params: {
+	organizationId: string;
+	campaignId: string;
+	status: Extract<AdCampaign['status'], 'draft' | 'active' | 'paused' | 'completed'>;
+	extraMetrics?: Record<string, unknown>;
+}): AdCampaign {
+	const s = getState();
+	const campaign = s.adCampaigns.find(
+		(c) => c.id === params.campaignId && c.organization_id === params.organizationId
+	);
+	if (!campaign) throw new Error('Campaña no encontrada');
+
+	const nowMs = Date.now();
+	const nowIso = new Date(nowMs).toISOString();
+	campaign.status = params.status;
+	if (params.status === 'active' && !campaign.starts_at) {
+		campaign.starts_at = nowIso;
+		campaign.ends_at = new Date(nowMs + campaign.duration_days * 86400_000).toISOString();
+	}
+	if (params.extraMetrics) {
+		campaign.metrics = { ...campaign.metrics, ...params.extraMetrics };
+	}
+	campaign.updated_at = nowIso;
+	return campaign;
+}
+
+export function upsertSyncedContentPosts(
+	organizationId: string,
+	userId: string,
+	posts: Array<{
+		externalPostId: string;
+		title: string;
+		content: string;
+		platform: 'instagram' | 'facebook';
+		externalAccountId: string | null;
+		mediaUrls: string[];
+		status: ContentPost['status'];
+		scheduledAt: string | null;
+		publishedAt: string | null;
+		timezone: string;
+	}>
+): number {
+	const s = getState();
+	const nowIso = new Date().toISOString();
+	let synced = 0;
+
+	for (const item of posts) {
+		const existing = s.contentPosts.find(
+			(p) => p.organization_id === organizationId && p.external_post_id === item.externalPostId
+		);
+		const ch = item.externalAccountId
+			? s.channels.find(
+					(c) => c.organization_id === organizationId && c.external_account_id === item.externalAccountId
+				)
+			: undefined;
+
+		if (existing) {
+			existing.title = item.title;
+			existing.caption = item.content;
+			existing.platform = item.platform;
+			existing.media_urls = item.mediaUrls;
+			existing.status = item.status;
+			existing.scheduled_at = item.scheduledAt;
+			existing.published_at = item.publishedAt ?? existing.published_at;
+			existing.timezone = item.timezone;
+			existing.publish_error = item.status === 'failed' ? 'Error al publicar en plataforma' : null;
+			if (ch && existing.channel_ids.length === 0) existing.channel_ids = [ch.id];
+			existing.updated_at = nowIso;
+			synced++;
+		} else {
+			s.contentPosts.unshift({
+				id: `post_sync_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+				organization_id: organizationId,
+				title: item.title,
+				caption: item.content,
+				channel_ids: ch ? [ch.id] : [],
+				platform: item.platform,
+				media_urls: item.mediaUrls,
+				status: item.status,
+				scheduled_at: item.scheduledAt,
+				published_at: item.publishedAt,
+				timezone: item.timezone,
+				external_post_id: item.externalPostId,
+				publish_error: null,
+				is_demo: false,
+				created_by: userId,
+				created_at: nowIso,
+				updated_at: nowIso
+			});
+			synced++;
+		}
+	}
+	return synced;
+}
+
+export function upsertSyncedAdCampaigns(
+	organizationId: string,
+	userId: string,
+	campaigns: Array<{
+		externalCampaignId: string;
+		externalAccountId: string;
+		adAccountId: string | null;
+		name: string;
+		platform: 'instagram' | 'facebook';
+		status: AdCampaign['status'];
+		currency: string;
+		dailyBudgetCents: number;
+		metrics: Record<string, unknown>;
+	}>
+): number {
+	const s = getState();
+	const nowIso = new Date().toISOString();
+	let synced = 0;
+
+	for (const item of campaigns) {
+		const existing = s.adCampaigns.find(
+			(c) =>
+				c.organization_id === organizationId &&
+				c.external_campaign_id === item.externalCampaignId
+		);
+		if (existing) {
+			existing.name = item.name;
+			existing.status = item.status;
+			if (item.dailyBudgetCents > 0) existing.daily_budget_cents = item.dailyBudgetCents;
+			if (item.adAccountId) existing.external_ad_account_id = item.adAccountId;
+			existing.external_account_id = item.externalAccountId;
+			existing.metrics = { ...existing.metrics, ...item.metrics };
+			existing.updated_at = nowIso;
+			synced++;
+		} else {
+			s.adCampaigns.unshift({
+				id: `ad_sync_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+				organization_id: organizationId,
+				source_post_id: null,
+				name: item.name,
+				platform: item.platform,
+				objective: 'messages',
+				currency: item.currency === 'USD' ? 'USD' : 'MXN',
+				daily_budget_cents: item.dailyBudgetCents,
+				duration_days: 7,
+				status: item.status,
+				external_campaign_id: item.externalCampaignId,
+				external_ad_id: null,
+				external_ad_account_id: item.adAccountId,
+				external_account_id: item.externalAccountId,
+				metrics: item.metrics,
+				starts_at: item.status === 'active' ? nowIso : null,
+				ends_at: null,
+				is_demo: false,
+				created_by: userId,
+				created_at: nowIso,
+				updated_at: nowIso
+			});
+			synced++;
+		}
+	}
+	return synced;
+}
+
+export function updateContentPostByExternalId(params: {
+	externalPostId: string;
+	status: ContentPost['status'];
+	publishedAt?: string;
+	publishError?: string | null;
+}): boolean {
+	const s = getState();
+	const post = s.contentPosts.find((p) => p.external_post_id === params.externalPostId);
+	if (!post) return false;
+	post.status = params.status;
+	if (params.publishedAt) {
+		post.published_at = params.publishedAt;
+	} else if (params.status === 'published' && !post.published_at) {
+		post.published_at = new Date().toISOString();
+	}
+	post.publish_error =
+		params.status === 'failed'
+			? (params.publishError ?? 'Error al publicar en plataforma')
+			: null;
+	post.updated_at = new Date().toISOString();
+	return true;
+}
+
+export function updateAdCampaignStatusByExternalId(params: {
+	externalCampaignId: string;
+	status: AdCampaign['status'];
+}): boolean {
+	const s = getState();
+	const camp = s.adCampaigns.find((c) => c.external_campaign_id === params.externalCampaignId);
+	if (!camp) return false;
+	camp.status = params.status;
+	camp.updated_at = new Date().toISOString();
+	return true;
+}
+
+export function attributeConversationFromReferral(params: {
+	externalAccountId: string;
+	externalThreadId?: string;
+	referralAdId?: string;
+	referralPostId?: string;
+	referralTitle?: string;
+}): boolean {
+	if (!params.externalThreadId || !params.referralAdId) return false;
+	const channel = findChannelByExternalAccountId(params.externalAccountId);
+	if (!channel) return false;
+
+	const s = getState();
+	const conv = s.conversations.find(
+		(c) =>
+			c.organization_id === channel.organization_id &&
+			c.channel_id === channel.id &&
+			c.external_thread_id === params.externalThreadId
+	);
+	if (!conv || conv.source_ad_id) return false;
+
+	const campaign = s.adCampaigns.find(
+		(c) =>
+			c.organization_id === channel.organization_id &&
+			(c.external_ad_id === params.referralAdId ||
+				c.external_campaign_id === params.referralAdId)
+	);
+	if (!campaign) return false;
+
+	conv.source_ad_id = campaign.id;
+	conv.source_post_id = campaign.source_post_id;
+	conv.origin_type = 'ad';
+	conv.origin_label = campaign.name || params.referralTitle || 'Anuncio';
+	conv.updated_at = new Date().toISOString();
+	return true;
+}
+
+export function getPublicCommentById(
+	organizationId: string,
+	commentId: string
+): PublicComment | null {
+	const s = getState();
+	return (
+		s.publicComments.find(
+			(c) => c.id === commentId && c.organization_id === organizationId
+		) ?? null
+	);
+}
+
+export function getReviewById(organizationId: string, reviewId: string): Review | null {
+	const s = getState();
+	return (
+		s.reviews.find((r) => r.id === reviewId && r.organization_id === organizationId) ?? null
+	);
+}
+
+export function deleteAdCampaign(params: { organizationId: string; campaignId: string }): void {
+	const s = getState();
+	const idx = s.adCampaigns.findIndex(
+		(c) => c.id === params.campaignId && c.organization_id === params.organizationId
+	);
+	if (idx === -1) throw new Error('Campaña no encontrada');
+	const existing = s.adCampaigns[idx];
+	if (existing.status !== 'draft' || existing.external_campaign_id) {
+		throw new Error('Solo puedes eliminar borradores locales que aún no se han lanzado.');
+	}
+	s.adCampaigns.splice(idx, 1);
+}
+
+export function ingestInboundComment(params: {
+	externalAccountId: string;
+	externalCommentId: string;
+	externalPostId?: string;
+	platform: 'instagram' | 'facebook';
+	authorName: string;
+	authorHandle: string;
+	body: string;
+}): { id: string; organizationId: string; deduplicated: boolean } | null {
+	const channel = findChannelByExternalAccountId(params.externalAccountId);
+	if (!channel) return null;
+
+	const s = getState();
+	const existing = s.publicComments.find(
+		(c) =>
+			c.organization_id === channel.organization_id &&
+			c.external_comment_id === params.externalCommentId
+	);
+	if (existing) {
+		return { id: existing.id, organizationId: channel.organization_id, deduplicated: true };
+	}
+
+	const linkedPost = params.externalPostId
+		? s.contentPosts.find(
+				(p) =>
+					p.organization_id === channel.organization_id &&
+					p.external_post_id === params.externalPostId
+			)
+		: undefined;
+
+	const nowIso = new Date().toISOString();
+	const created: PublicComment = {
+		id: `cmt_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+		organization_id: channel.organization_id,
+		channel_id: channel.id,
+		post_id: linkedPost?.id ?? null,
+		contact_id: null,
+		dm_conversation_id: null,
+		external_comment_id: params.externalCommentId,
+		external_post_id: params.externalPostId ?? null,
+		platform: params.platform,
+		author_name: params.authorName || 'Cliente',
+		author_handle: params.authorHandle || '',
+		body: params.body,
+		public_reply: null,
+		public_reply_status: 'none',
+		public_replied_at: null,
+		status: 'open',
+		assigned_to: null,
+		is_demo: false,
+		created_at: nowIso,
+		updated_at: nowIso
+	};
+	s.publicComments.unshift(created);
+	return { id: created.id, organizationId: channel.organization_id, deduplicated: false };
+}
+
+export function ingestInboundReview(params: {
+	externalAccountId: string;
+	externalReviewId: string;
+	providerPlatform: 'google' | 'facebook';
+	authorName: string;
+	rating: number;
+	body: string;
+}): { id: string; organizationId: string; deduplicated: boolean } | null {
+	const channel = findChannelByExternalAccountId(params.externalAccountId);
+	if (!channel) return null;
+
+	const s = getState();
+	const existing = s.reviews.find(
+		(r) =>
+			r.organization_id === channel.organization_id &&
+			r.external_review_id === params.externalReviewId
+	);
+	if (existing) {
+		return { id: existing.id, organizationId: channel.organization_id, deduplicated: true };
+	}
+
+	const nowIso = new Date().toISOString();
+	const created: Review = {
+		id: `rev_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+		organization_id: channel.organization_id,
+		channel_id: channel.id,
+		external_review_id: params.externalReviewId,
+		provider_platform: params.providerPlatform,
+		author_name: params.authorName || 'Cliente',
+		rating: Math.min(5, Math.max(1, Math.round(params.rating))),
+		body: params.body,
+		public_reply: null,
+		reply_status: 'unanswered',
+		replied_at: null,
+		replied_by: null,
+		is_demo: false,
+		created_at: nowIso,
+		updated_at: nowIso
+	};
+	s.reviews.unshift(created);
+	return { id: created.id, organizationId: channel.organization_id, deduplicated: false };
+}
+
+export function upsertSyncedComments(
+	organizationId: string,
+	comments: Array<{
+		externalCommentId: string;
+		externalPostId: string;
+		externalAccountId: string;
+		platform: 'instagram' | 'facebook';
+		authorName: string;
+		authorHandle: string;
+		body: string;
+		createdAt: string;
+	}>
+): number {
+	const s = getState();
+	let synced = 0;
+	for (const item of comments) {
+		const existing = s.publicComments.find(
+			(c) =>
+				c.organization_id === organizationId &&
+				c.external_comment_id === item.externalCommentId
+		);
+		const linkedPost = s.contentPosts.find(
+			(p) =>
+				p.organization_id === organizationId &&
+				p.external_post_id === item.externalPostId
+		);
+		const ch = s.channels.find(
+			(c) =>
+				c.organization_id === organizationId &&
+				c.external_account_id === item.externalAccountId
+		);
+
+		if (existing) {
+			existing.body = item.body;
+			if (linkedPost) existing.post_id = linkedPost.id;
+			if (item.externalPostId) existing.external_post_id = item.externalPostId;
+			existing.updated_at = new Date().toISOString();
+			synced++;
+		} else {
+			s.publicComments.unshift({
+				id: `cmt_sync_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+				organization_id: organizationId,
+				channel_id: ch?.id ?? null,
+				post_id: linkedPost?.id ?? null,
+				contact_id: null,
+				dm_conversation_id: null,
+				external_comment_id: item.externalCommentId,
+				external_post_id: item.externalPostId || null,
+				platform: item.platform,
+				author_name: item.authorName || 'Cliente',
+				author_handle: item.authorHandle || '',
+				body: item.body,
+				public_reply: null,
+				public_reply_status: 'none',
+				public_replied_at: null,
+				status: 'open',
+				assigned_to: null,
+				is_demo: false,
+				created_at: item.createdAt,
+				updated_at: item.createdAt
+			});
+			synced++;
+		}
+	}
+	return synced;
+}
+
+export function upsertSyncedReviews(
+	organizationId: string,
+	reviews: Array<{
+		externalReviewId: string;
+		externalAccountId: string;
+		providerPlatform: 'google' | 'facebook';
+		authorName: string;
+		rating: number;
+		body: string;
+		publicReply: string | null;
+		repliedAt: string | null;
+		createdAt: string;
+	}>
+): number {
+	const s = getState();
+	let synced = 0;
+	for (const item of reviews) {
+		const existing = s.reviews.find(
+			(r) =>
+				r.organization_id === organizationId &&
+				r.external_review_id === item.externalReviewId
+		);
+		const ch = s.channels.find(
+			(c) =>
+				c.organization_id === organizationId &&
+				c.external_account_id === item.externalAccountId
+		);
+
+		if (existing) {
+			existing.body = item.body;
+			existing.rating = item.rating;
+			if (item.publicReply && !existing.public_reply) {
+				existing.public_reply = item.publicReply;
+				existing.reply_status = 'published';
+				existing.replied_at = item.repliedAt ?? new Date().toISOString();
+			}
+			existing.updated_at = new Date().toISOString();
+			synced++;
+		} else {
+			s.reviews.unshift({
+				id: `rev_sync_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+				organization_id: organizationId,
+				channel_id: ch?.id ?? null,
+				external_review_id: item.externalReviewId,
+				provider_platform: item.providerPlatform,
+				author_name: item.authorName || 'Cliente',
+				rating: Math.min(5, Math.max(1, Math.round(item.rating))),
+				body: item.body,
+				public_reply: item.publicReply,
+				reply_status: item.publicReply ? 'published' : 'unanswered',
+				replied_at: item.repliedAt,
+				replied_by: null,
+				is_demo: false,
+				created_at: item.createdAt,
+				updated_at: item.createdAt
+			});
+			synced++;
+		}
+	}
+	return synced;
 }

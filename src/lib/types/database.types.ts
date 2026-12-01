@@ -14,6 +14,100 @@ export type Database = {
   }
   public: {
     Tables: {
+      ad_campaigns: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          currency: string
+          daily_budget_cents: number
+          duration_days: number
+          ends_at: string | null
+          external_account_id: string | null
+          external_ad_account_id: string | null
+          external_ad_id: string | null
+          external_campaign_id: string | null
+          id: string
+          is_demo: boolean
+          metrics: Json
+          name: string
+          objective: string
+          organization_id: string
+          platform: string
+          source_post_id: string | null
+          starts_at: string | null
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          currency?: string
+          daily_budget_cents?: number
+          duration_days?: number
+          ends_at?: string | null
+          external_account_id?: string | null
+          external_ad_account_id?: string | null
+          external_ad_id?: string | null
+          external_campaign_id?: string | null
+          id?: string
+          is_demo?: boolean
+          metrics?: Json
+          name: string
+          objective?: string
+          organization_id: string
+          platform?: string
+          source_post_id?: string | null
+          starts_at?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          currency?: string
+          daily_budget_cents?: number
+          duration_days?: number
+          ends_at?: string | null
+          external_account_id?: string | null
+          external_ad_account_id?: string | null
+          external_ad_id?: string | null
+          external_campaign_id?: string | null
+          id?: string
+          is_demo?: boolean
+          metrics?: Json
+          name?: string
+          objective?: string
+          organization_id?: string
+          platform?: string
+          source_post_id?: string | null
+          starts_at?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ad_campaigns_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ad_campaigns_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ad_campaigns_organization_id_source_post_id_fkey"
+            columns: ["organization_id", "source_post_id"]
+            isOneToOne: false
+            referencedRelation: "content_posts"
+            referencedColumns: ["organization_id", "id"]
+          },
+        ]
+      }
       ai_settings: {
         Row: {
           auto_qualify_enabled: boolean
@@ -437,6 +531,81 @@ export type Database = {
           },
         ]
       }
+      content_posts: {
+        Row: {
+          caption: string
+          channel_ids: string[]
+          created_at: string
+          created_by: string | null
+          external_post_id: string | null
+          id: string
+          is_demo: boolean
+          media_urls: Json
+          organization_id: string
+          platform: string
+          publish_error: string | null
+          published_at: string | null
+          scheduled_at: string | null
+          status: string
+          timezone: string
+          title: string
+          updated_at: string
+        }
+        Insert: {
+          caption?: string
+          channel_ids?: string[]
+          created_at?: string
+          created_by?: string | null
+          external_post_id?: string | null
+          id?: string
+          is_demo?: boolean
+          media_urls?: Json
+          organization_id: string
+          platform?: string
+          publish_error?: string | null
+          published_at?: string | null
+          scheduled_at?: string | null
+          status?: string
+          timezone?: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          caption?: string
+          channel_ids?: string[]
+          created_at?: string
+          created_by?: string | null
+          external_post_id?: string | null
+          id?: string
+          is_demo?: boolean
+          media_urls?: Json
+          organization_id?: string
+          platform?: string
+          publish_error?: string | null
+          published_at?: string | null
+          scheduled_at?: string | null
+          status?: string
+          timezone?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "content_posts_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "content_posts_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       conversations: {
         Row: {
           ai_handoff_reason: string | null
@@ -455,7 +624,12 @@ export type Database = {
           last_processed_inbound_message_id: number | null
           needs_reply: boolean
           organization_id: string
+          origin_label: string | null
+          origin_type: string
           platform: string
+          source_ad_id: string | null
+          source_comment_id: string | null
+          source_post_id: string | null
           status: string
           unread_count: number
           updated_at: string
@@ -477,7 +651,12 @@ export type Database = {
           last_processed_inbound_message_id?: number | null
           needs_reply?: boolean
           organization_id: string
+          origin_label?: string | null
+          origin_type?: string
           platform: string
+          source_ad_id?: string | null
+          source_comment_id?: string | null
+          source_post_id?: string | null
           status?: string
           unread_count?: number
           updated_at?: string
@@ -499,7 +678,12 @@ export type Database = {
           last_processed_inbound_message_id?: number | null
           needs_reply?: boolean
           organization_id?: string
+          origin_label?: string | null
+          origin_type?: string
           platform?: string
+          source_ad_id?: string | null
+          source_comment_id?: string | null
+          source_post_id?: string | null
           status?: string
           unread_count?: number
           updated_at?: string
@@ -511,6 +695,27 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "profiles"
             referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "conversations_org_source_ad_fkey"
+            columns: ["organization_id", "source_ad_id"]
+            isOneToOne: false
+            referencedRelation: "ad_campaigns"
+            referencedColumns: ["organization_id", "id"]
+          },
+          {
+            foreignKeyName: "conversations_org_source_comment_fkey"
+            columns: ["organization_id", "source_comment_id"]
+            isOneToOne: false
+            referencedRelation: "public_comments"
+            referencedColumns: ["organization_id", "id"]
+          },
+          {
+            foreignKeyName: "conversations_org_source_post_fkey"
+            columns: ["organization_id", "source_post_id"]
+            isOneToOne: false
+            referencedRelation: "content_posts"
+            referencedColumns: ["organization_id", "id"]
           },
           {
             foreignKeyName: "conversations_organization_id_channel_id_fkey"
@@ -552,6 +757,9 @@ export type Database = {
           pipeline_id: string
           position: number
           qualification_data: Json
+          source_ad_id: string | null
+          source_comment_id: string | null
+          source_post_id: string | null
           stage_id: string
           title: string
           updated_at: string
@@ -573,6 +781,9 @@ export type Database = {
           pipeline_id: string
           position: number
           qualification_data?: Json
+          source_ad_id?: string | null
+          source_comment_id?: string | null
+          source_post_id?: string | null
           stage_id: string
           title: string
           updated_at?: string
@@ -594,12 +805,36 @@ export type Database = {
           pipeline_id?: string
           position?: number
           qualification_data?: Json
+          source_ad_id?: string | null
+          source_comment_id?: string | null
+          source_post_id?: string | null
           stage_id?: string
           title?: string
           updated_at?: string
           value_cents?: number
         }
         Relationships: [
+          {
+            foreignKeyName: "deals_org_source_ad_fkey"
+            columns: ["organization_id", "source_ad_id"]
+            isOneToOne: false
+            referencedRelation: "ad_campaigns"
+            referencedColumns: ["organization_id", "id"]
+          },
+          {
+            foreignKeyName: "deals_org_source_comment_fkey"
+            columns: ["organization_id", "source_comment_id"]
+            isOneToOne: false
+            referencedRelation: "public_comments"
+            referencedColumns: ["organization_id", "id"]
+          },
+          {
+            foreignKeyName: "deals_org_source_post_fkey"
+            columns: ["organization_id", "source_post_id"]
+            isOneToOne: false
+            referencedRelation: "content_posts"
+            referencedColumns: ["organization_id", "id"]
+          },
           {
             foreignKeyName: "deals_organization_id_contact_id_fkey"
             columns: ["organization_id", "contact_id"]
@@ -983,12 +1218,14 @@ export type Database = {
           kb_document_limit: number
           language: string
           name: string
+          public_id: string
           slug: string
           stripe_ai_overage_item_id: string | null
           stripe_channel_item_id: string | null
           stripe_customer_id: string | null
           stripe_subscription_id: string | null
           subscription_status: string
+          timezone: string
           trial_ends_at: string | null
           updated_at: string
           zernio_profile_id: string | null
@@ -1007,12 +1244,14 @@ export type Database = {
           kb_document_limit?: number
           language?: string
           name: string
+          public_id: string
           slug: string
           stripe_ai_overage_item_id?: string | null
           stripe_channel_item_id?: string | null
           stripe_customer_id?: string | null
           stripe_subscription_id?: string | null
           subscription_status?: string
+          timezone?: string
           trial_ends_at?: string | null
           updated_at?: string
           zernio_profile_id?: string | null
@@ -1031,12 +1270,14 @@ export type Database = {
           kb_document_limit?: number
           language?: string
           name?: string
+          public_id?: string
           slug?: string
           stripe_ai_overage_item_id?: string | null
           stripe_channel_item_id?: string | null
           stripe_customer_id?: string | null
           stripe_subscription_id?: string | null
           subscription_status?: string
+          timezone?: string
           trial_ends_at?: string | null
           updated_at?: string
           zernio_profile_id?: string | null
@@ -1155,6 +1396,194 @@ export type Database = {
           updated_at?: string
         }
         Relationships: []
+      }
+      public_comments: {
+        Row: {
+          assigned_to: string | null
+          author_handle: string
+          author_name: string
+          body: string
+          channel_id: string | null
+          contact_id: string | null
+          created_at: string
+          dm_conversation_id: string | null
+          external_comment_id: string | null
+          external_post_id: string | null
+          id: string
+          is_demo: boolean
+          organization_id: string
+          platform: string
+          post_id: string | null
+          public_replied_at: string | null
+          public_reply: string | null
+          public_reply_status: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          assigned_to?: string | null
+          author_handle?: string
+          author_name: string
+          body: string
+          channel_id?: string | null
+          contact_id?: string | null
+          created_at?: string
+          dm_conversation_id?: string | null
+          external_comment_id?: string | null
+          external_post_id?: string | null
+          id?: string
+          is_demo?: boolean
+          organization_id: string
+          platform?: string
+          post_id?: string | null
+          public_replied_at?: string | null
+          public_reply?: string | null
+          public_reply_status?: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          assigned_to?: string | null
+          author_handle?: string
+          author_name?: string
+          body?: string
+          channel_id?: string | null
+          contact_id?: string | null
+          created_at?: string
+          dm_conversation_id?: string | null
+          external_comment_id?: string | null
+          external_post_id?: string | null
+          id?: string
+          is_demo?: boolean
+          organization_id?: string
+          platform?: string
+          post_id?: string | null
+          public_replied_at?: string | null
+          public_reply?: string | null
+          public_reply_status?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "public_comments_assigned_to_fkey"
+            columns: ["assigned_to"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "public_comments_organization_id_channel_id_fkey"
+            columns: ["organization_id", "channel_id"]
+            isOneToOne: false
+            referencedRelation: "connected_channels"
+            referencedColumns: ["organization_id", "id"]
+          },
+          {
+            foreignKeyName: "public_comments_organization_id_contact_id_fkey"
+            columns: ["organization_id", "contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["organization_id", "id"]
+          },
+          {
+            foreignKeyName: "public_comments_organization_id_dm_conversation_id_fkey"
+            columns: ["organization_id", "dm_conversation_id"]
+            isOneToOne: false
+            referencedRelation: "conversations"
+            referencedColumns: ["organization_id", "id"]
+          },
+          {
+            foreignKeyName: "public_comments_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "public_comments_organization_id_post_id_fkey"
+            columns: ["organization_id", "post_id"]
+            isOneToOne: false
+            referencedRelation: "content_posts"
+            referencedColumns: ["organization_id", "id"]
+          },
+        ]
+      }
+      reviews: {
+        Row: {
+          author_name: string
+          body: string
+          channel_id: string | null
+          created_at: string
+          external_review_id: string | null
+          id: string
+          is_demo: boolean
+          organization_id: string
+          provider_platform: string
+          public_reply: string | null
+          rating: number
+          replied_at: string | null
+          replied_by: string | null
+          reply_status: string
+          updated_at: string
+        }
+        Insert: {
+          author_name: string
+          body?: string
+          channel_id?: string | null
+          created_at?: string
+          external_review_id?: string | null
+          id?: string
+          is_demo?: boolean
+          organization_id: string
+          provider_platform?: string
+          public_reply?: string | null
+          rating: number
+          replied_at?: string | null
+          replied_by?: string | null
+          reply_status?: string
+          updated_at?: string
+        }
+        Update: {
+          author_name?: string
+          body?: string
+          channel_id?: string | null
+          created_at?: string
+          external_review_id?: string | null
+          id?: string
+          is_demo?: boolean
+          organization_id?: string
+          provider_platform?: string
+          public_reply?: string | null
+          rating?: number
+          replied_at?: string | null
+          replied_by?: string | null
+          reply_status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "reviews_organization_id_channel_id_fkey"
+            columns: ["organization_id", "channel_id"]
+            isOneToOne: false
+            referencedRelation: "connected_channels"
+            referencedColumns: ["organization_id", "id"]
+          },
+          {
+            foreignKeyName: "reviews_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "reviews_replied_by_fkey"
+            columns: ["replied_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       stripe_webhook_events: {
         Row: {

@@ -1,12 +1,23 @@
 export type OrgRole = 'owner' | 'admin' | 'agent' | 'viewer';
-export type Platform = 'whatsapp' | 'instagram' | 'facebook';
+export type Platform = 'whatsapp' | 'instagram' | 'facebook' | 'googlebusiness';
+export type ContentPlatform = 'instagram' | 'facebook' | 'whatsapp';
+export type CommentPlatform = 'instagram' | 'facebook';
+export type ReviewPlatform = 'google' | 'facebook';
 export type SubscriptionStatus = 'trialing' | 'active' | 'past_due' | 'canceled' | 'expired';
 export type BillingMode = 'trial' | 'per_channel';
 export type ChannelStatus = 'active' | 'disconnected' | 'paused_billing' | 'error';
 export type ConversationStatus = 'open' | 'pending' | 'closed';
+export type ConversationOriginType = 'direct' | 'ad' | 'comment' | 'post';
+export type ContentPostStatus = 'draft' | 'scheduled' | 'published' | 'failed';
+export type AdCampaignObjective = 'messages' | 'traffic' | 'engagement';
+export type AdCampaignStatus = 'draft' | 'active' | 'paused' | 'completed' | 'error';
+export type PublicCommentStatus = 'open' | 'resolved';
+export type PublicReplyStatus = 'none' | 'queued' | 'published' | 'failed' | 'demo_local';
+export type ReviewReplyStatus = 'unanswered' | 'published' | 'failed' | 'demo_local';
 export type MessageDirection = 'inbound' | 'outbound';
 export type MessageSenderType = 'contact' | 'agent' | 'ai' | 'external_human';
 export type MessageStatus = 'queued' | 'sent' | 'delivered' | 'read' | 'failed';
+export type AiMode = 'copilot' | 'auto' | 'paused';
 export type AiTone = 'friendly' | 'professional' | 'direct';
 export type InboundAudioPolicy = 'transcribe_and_reply' | 'handoff_human';
 export type KnowledgeSourceType = 'faq' | 'text' | 'file' | 'url';
@@ -37,11 +48,13 @@ export interface Profile {
 
 export interface Organization {
 	id: string;
+	public_id: string;
 	name: string;
 	slug: string;
 	industry: string;
 	language: string;
 	currency: string;
+	timezone: string;
 	zernio_profile_id: string;
 	subscription_status: SubscriptionStatus;
 	billing_mode: BillingMode;
@@ -168,6 +181,91 @@ export interface Message {
 	created_at: string;
 }
 
+export interface ContentPost {
+	id: string;
+	organization_id: string;
+	title: string;
+	caption: string;
+	channel_ids: string[];
+	platform: ContentPlatform;
+	media_urls: string[];
+	status: ContentPostStatus;
+	scheduled_at: string | null;
+	published_at: string | null;
+	timezone: string;
+	external_post_id: string | null;
+	publish_error: string | null;
+	is_demo: boolean;
+	created_by: string | null;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface AdCampaign {
+	id: string;
+	organization_id: string;
+	source_post_id: string | null;
+	name: string;
+	platform: CommentPlatform;
+	objective: AdCampaignObjective;
+	currency: string;
+	daily_budget_cents: number;
+	duration_days: number;
+	status: AdCampaignStatus;
+	external_campaign_id: string | null;
+	external_ad_id: string | null;
+	external_ad_account_id: string | null;
+	external_account_id: string | null;
+	metrics: Record<string, unknown>;
+	starts_at: string | null;
+	ends_at: string | null;
+	is_demo: boolean;
+	created_by: string | null;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface PublicComment {
+	id: string;
+	organization_id: string;
+	channel_id: string | null;
+	post_id: string | null;
+	contact_id: string | null;
+	dm_conversation_id: string | null;
+	external_comment_id: string | null;
+	external_post_id: string | null;
+	platform: CommentPlatform;
+	author_name: string;
+	author_handle: string;
+	body: string;
+	public_reply: string | null;
+	public_reply_status: PublicReplyStatus;
+	public_replied_at: string | null;
+	status: PublicCommentStatus;
+	assigned_to: string | null;
+	is_demo: boolean;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface Review {
+	id: string;
+	organization_id: string;
+	channel_id: string | null;
+	external_review_id: string | null;
+	provider_platform: ReviewPlatform;
+	author_name: string;
+	rating: number;
+	body: string;
+	public_reply: string | null;
+	reply_status: ReviewReplyStatus;
+	replied_at: string | null;
+	replied_by: string | null;
+	is_demo: boolean;
+	created_at: string;
+	updated_at: string;
+}
+
 export interface Conversation {
 	id: string;
 	organization_id: string;
@@ -188,6 +286,11 @@ export interface Conversation {
 	last_message_at: string;
 	display_time: string;
 	unread_count: number;
+	source_post_id?: string | null;
+	source_ad_id?: string | null;
+	source_comment_id?: string | null;
+	origin_type?: ConversationOriginType;
+	origin_label?: string | null;
 	created_at: string;
 	updated_at: string;
 }
@@ -235,8 +338,16 @@ export interface Deal {
 	stage_age_label: string;
 	created_age_label: string;
 	qualification_data: Record<string, unknown>;
+	source_post_id?: string | null;
+	source_ad_id?: string | null;
+	source_comment_id?: string | null;
 	created_at: string;
 	updated_at: string;
+}
+
+export function resolveAiMode(settings: Pick<AiSettings, 'enabled' | 'auto_reply_enabled'>): AiMode {
+	if (!settings.enabled) return 'paused';
+	return settings.auto_reply_enabled ? 'auto' : 'copilot';
 }
 
 export interface AiSettings {

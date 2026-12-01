@@ -29,7 +29,7 @@ async function redirectAfterAuth(url: URL, locals: App.Locals): Promise<never> {
 	if (user && locals.authMode === 'supabase') {
 		const orgs = await listUserOrganizations(user.id, locals);
 		if (orgs.length > 0) {
-			throw redirect(303, `/${orgs[0].slug}/inbox`);
+			throw redirect(303, `/${orgs[0].slug}/crm/inbox`);
 		}
 	}
 	throw redirect(303, '/onboarding');

@@ -5,6 +5,8 @@
 	import SidePanel from '$lib/components/ui/SidePanel.svelte';
 	import {
 		hasMinRole,
+		resolveAiMode,
+		type AiMode,
 		type AiSimulationResult,
 		type DemoLeadState,
 		type KnowledgeDocument
@@ -14,6 +16,7 @@
 		MessageSquare,
 		Link2,
 		ChevronRight,
+		ChevronDown,
 		AlertTriangle,
 		Sparkles,
 		Maximize2,
@@ -161,33 +164,35 @@
 	let demoLead = $state<DemoLeadState | null>(null);
 	let demoSyncing = $state(false);
 
-	// Modo Copiloto / Automático optimista (0 ms)
-	let optimisticAutoReply = $state<boolean | null>(null);
+	// Modo Copiloto / Automático / Pausado optimista (0 ms)
+	let optimisticMode = $state<AiMode | null>(null);
 	let modeError = $state('');
 	let modeSeq = 0;
-	let isAutoReply = $derived(
-		data.denied ? false : (optimisticAutoReply ?? data.aiSettings.auto_reply_enabled)
+	let savedMode = $derived<AiMode>(
+		data.denied ? 'copilot' : resolveAiMode(data.aiSettings)
 	);
+	let activeAiMode = $derived<AiMode>(optimisticMode ?? savedMode);
 
 	$effect(() => {
-		if (!data.denied && optimisticAutoReply !== null && data.aiSettings.auto_reply_enabled === optimisticAutoReply) {
-			optimisticAutoReply = null;
+		if (!data.denied && optimisticMode !== null && savedMode === optimisticMode) {
+			optimisticMode = null;
 		}
 	});
 
-	async function setAutoReplyMode(enabled: boolean) {
-		if (data.denied || !canManage || isAutoReply === enabled) return;
+	async function setAiMode(nextMode: AiMode) {
+		if (data.denied || !canManage || activeAiMode === nextMode) return;
 		const orgId = data.org.id;
 		const orgSlug = data.org.slug;
+		const fallback = savedMode;
 		const seq = ++modeSeq;
 
-		optimisticAutoReply = enabled;
+		optimisticMode = nextMode;
 		modeError = '';
-		patchWorkspaceAiMode(orgSlug, enabled);
+		patchWorkspaceAiMode(orgSlug, nextMode);
 
 		const fd = new FormData();
 		fd.set('organizationId', orgId);
-		fd.set('autoReplyEnabled', String(enabled));
+		fd.set('mode', nextMode);
 
 		try {
 			const res = await fetch(`/${orgSlug}/ai?/updateMode`, {
@@ -208,8 +213,7 @@
 			}
 		} catch {
 			if (seq !== modeSeq) return;
-			const fallback = data.denied ? false : data.aiSettings.auto_reply_enabled;
-			optimisticAutoReply = null;
+			optimisticMode = null;
 			patchWorkspaceAiMode(orgSlug, fallback);
 			modeError = 'No se pudo cambiar el modo. Se revirtió el cambio.';
 			markWorkspaceViewsStale(orgSlug, ['ai']);
@@ -227,7 +231,7 @@
 			simProvider = null;
 			simModel = null;
 			demoLead = data.denied ? null : data.initialDemoLead;
-			optimisticAutoReply = null;
+			optimisticMode = null;
 			modeError = '';
 			closeEditDoc();
 		}
@@ -363,52 +367,80 @@
 	{@const visibleDocs = showAllSources
 		? data.knowledgeDocuments
 		: data.knowledgeDocuments.slice(0, 3)}
-	<div class="flex min-h-0 flex-1 overflow-hidden">
-		<div class="flex-1 overflow-y-auto px-5 pt-7 pb-14 sm:px-9">
-			<div class="max-w-xl">
-				<header class="flex items-start justify-between gap-4">
+	<div class="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 overflow-hidden px-4 pt-2 pb-4 sm:px-6">
+		<div class="flex-1 overflow-y-auto rounded-[24px] border border-border bg-card px-5 pt-7 pb-12 sm:px-9">
+			<div class="mx-auto max-w-2xl">
+				<header class="flex flex-wrap items-start justify-between gap-4">
 					<div>
-						<h1 class="text-[28px] font-semibold tracking-tight text-ink">Asistente</h1>
-						<p class="mt-1 text-sm text-ink-muted">
-							Empieza con Copiloto. Activa más cuando lo necesites.
+						<h1 class="text-[26px] font-semibold tracking-tight text-ink">Asistente IA</h1>
+						<p class="mt-1 text-sm text-ink-secondary">
+							Usa tu base de conocimiento para proponer borradores o responder en automático.
 						</p>
 					</div>
 
 					<button
 						type="button"
 						onclick={togglePruebaPanel}
-						class="h-10 rounded-lg bg-cta px-5 text-sm font-medium text-white transition-colors hover:bg-cta-hover"
+						class="h-10 rounded-full bg-cta px-5 text-sm font-medium text-white transition-colors hover:bg-cta-hover"
 					>
-						Probar
+						Probar asistente
 					</button>
 				</header>
 
-				<!-- Modo Copiloto / Automático (06_Asistente.png) -->
-				<section class="mt-9">
-					<h2 class="text-sm font-semibold text-ink">Modo</h2>
-					<div class="mt-3 inline-flex rounded-xl border border-border bg-canvas p-1">
-						<button
-							type="button"
-							disabled={!canManage}
-							onclick={() => void setAutoReplyMode(false)}
-							class="rounded-lg px-5 py-2 text-sm transition-colors {!isAutoReply ? 'bg-sage-soft font-medium text-ink' : 'text-ink-secondary hover:text-ink'}"
-						>
-							Copiloto
-						</button>
-						<button
-							type="button"
-							disabled={!canManage}
-							onclick={() => void setAutoReplyMode(true)}
-							class="rounded-lg px-5 py-2 text-sm transition-colors {isAutoReply ? 'bg-sage-soft font-medium text-ink' : 'text-ink-secondary hover:text-ink'}"
-						>
-							Automático
-						</button>
+				<!-- 3 modos: Copiloto / Automático / Pausado (Frame 50) -->
+				<section class="mt-8">
+					<h2 class="text-sm font-semibold text-ink">Modo de operación</h2>
+					<div
+						role="radiogroup"
+						aria-label="Modo del asistente IA"
+						class="mt-3 grid gap-3 sm:grid-cols-3"
+					>
+						{#each [
+							{
+								id: 'copilot',
+								title: 'Copiloto',
+								desc: 'Sugiere borradores en Inbox; tú revisas y envías.'
+							},
+							{
+								id: 'auto',
+								title: 'Automático',
+								desc: 'Responde mensajes entrantes con tu conocimiento.'
+							},
+							{
+								id: 'paused',
+								title: 'Pausado',
+								desc: 'No redacta ni envía respuestas automáticas.'
+							}
+						] as modeOpt (modeOpt.id)}
+							{@const selected = activeAiMode === modeOpt.id}
+							<button
+								type="button"
+								role="radio"
+								aria-checked={selected}
+								disabled={!canManage}
+								onclick={() => void setAiMode(modeOpt.id as AiMode)}
+								class="flex flex-col items-start rounded-2xl border p-4 text-left transition-all disabled:opacity-60 {selected
+									? 'border-accent bg-accent-soft/45 ring-1 ring-accent/30'
+									: 'border-border bg-canvas hover:bg-surface/65'}"
+							>
+								<div class="flex w-full items-center justify-between gap-2">
+									<span class="text-sm font-semibold text-ink">{modeOpt.title}</span>
+									<span
+										class="size-4 rounded-full border-2 flex items-center justify-center {selected
+											? 'border-accent'
+											: 'border-border-strong'}"
+									>
+										{#if selected}
+											<span class="size-2 rounded-full bg-accent"></span>
+										{/if}
+									</span>
+								</div>
+								<span class="mt-1.5 text-xs leading-relaxed text-ink-secondary">
+									{modeOpt.desc}
+								</span>
+							</button>
+						{/each}
 					</div>
-					<p class="mt-2.5 text-xs text-ink-muted">
-						{isAutoReply
-							? 'La IA responde automáticamente usando tu base de conocimiento.'
-							: 'La IA sugiere. Tú revisas y envías.'}
-					</p>
 					{#if modeError}
 						<p role="alert" class="mt-2 text-xs text-amber-ink">{modeError}</p>
 					{/if}
@@ -499,25 +531,31 @@
 					{/if}
 				</section>
 
-				<!-- Menú de subpaneles -->
-				<div class="mt-8 divide-y divide-border border-t border-b border-border">
-					<button
-						type="button"
-						onclick={() => (activePanel = 'preferencias')}
-						class="flex w-full items-center justify-between py-4 text-left text-sm font-medium text-ink transition-colors hover:text-sage-ink"
-					>
-						<span>Preferencias</span>
-						<ChevronRight class="size-4 text-ink-muted" aria-hidden="true" />
-					</button>
-					<button
-						type="button"
-						onclick={() => (activePanel = 'reglas')}
-						class="flex w-full items-center justify-between py-4 text-left text-sm font-medium text-ink transition-colors hover:text-sage-ink"
-					>
-						<span>Reglas del pipeline</span>
-						<ChevronRight class="size-4 text-ink-muted" aria-hidden="true" />
-					</button>
-				</div>
+				<!-- Opciones avanzadas colapsables -->
+				<details class="group mt-8 rounded-2xl border border-border bg-canvas">
+					<summary class="flex cursor-pointer list-none items-center justify-between px-4 py-3.5 text-sm font-medium text-ink">
+						<span>Opciones avanzadas</span>
+						<ChevronDown class="size-4 text-ink-muted transition-transform group-open:rotate-180" aria-hidden="true" />
+					</summary>
+					<div class="divide-y divide-border border-t border-border px-4">
+						<button
+							type="button"
+							onclick={() => (activePanel = 'preferencias')}
+							class="flex w-full items-center justify-between py-3.5 text-left text-xs font-medium text-ink-secondary transition-colors hover:text-ink"
+						>
+							<span>Preferencias de tono, calificación y contexto del negocio</span>
+							<ChevronRight class="size-4 text-ink-muted" aria-hidden="true" />
+						</button>
+						<button
+							type="button"
+							onclick={() => (activePanel = 'reglas')}
+							class="flex w-full items-center justify-between py-3.5 text-left text-xs font-medium text-ink-secondary transition-colors hover:text-ink"
+						>
+							<span>Reglas por etapa del pipeline</span>
+							<ChevronRight class="size-4 text-ink-muted" aria-hidden="true" />
+						</button>
+					</div>
+				</details>
 
 				<p class="mt-8 text-xs text-ink-muted">
 					Cuando tú respondes, el asistente se pausa en ese chat.
@@ -583,10 +621,10 @@
 									<span>Sincronizar</span>
 								</label>
 								<a
-									href="/{data.org.slug}/pipeline"
+									href="/{data.org.slug}/crm/pipeline"
 									target="_blank"
 									rel="noopener noreferrer"
-									class="font-medium text-sage-ink hover:underline"
+									class="font-medium text-accent-ink hover:underline"
 								>
 									Ver Pipeline ↗
 								</a>

@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import type Zernio from '@zernio/node';
+import { ZernioApiError } from '@zernio/node';
+import { describe, expect, it, vi } from 'vitest';
 import { MockChannelProvider } from '../mock';
 import { signOAuthState, verifyOAuthState } from '../state';
 import {
 	normalizeZernioWebhookPayload,
 	verifyZernioHmacSignature
 } from '../webhook';
+import { ZernioChannelProvider } from '../zernio';
 import { sendMessageSchema } from '$lib/validation/schemas';
 import {
 	getWorkspaceSnapshot,
@@ -226,9 +229,68 @@ describe('Zernio webhook payload normalization', () => {
 			disconnectionReason: 'Token expired'
 		});
 
-		const unknownEvt = normalizeZernioWebhookPayload('comment.received', null, {
-			id: 'evt_other',
+		const commentEvt = normalizeZernioWebhookPayload('comment.received', 'evt_cmt_1', {
+			id: 'evt_cmt_1',
 			event: 'comment.received',
+			account: { id: 'acc_ws_ig', platform: 'instagram' },
+			comment: {
+				id: 'zcmt_1',
+				postId: 'zpost_1',
+				text: '¿Tienen disponible en rojo?',
+				author: { name: 'Sofía', username: 'sofi_mx', isOwner: false }
+			}
+		});
+		expect(commentEvt).toMatchObject({
+			type: 'comment.received',
+			externalAccountId: 'acc_ws_ig',
+			platform: 'instagram',
+			externalCommentId: 'zcmt_1',
+			externalPostId: 'zpost_1',
+			authorName: 'Sofía',
+			authorHandle: 'sofi_mx',
+			body: '¿Tienen disponible en rojo?',
+			isOwnAccount: false
+		});
+
+		const ownCommentEvt = normalizeZernioWebhookPayload('comment.received', 'evt_cmt_own', {
+			id: 'evt_cmt_own',
+			event: 'comment.received',
+			account: { id: 'acc_ws_ig', platform: 'instagram' },
+			comment: {
+				id: 'zcmt_2',
+				text: '¡Claro!',
+				from: { isOwner: true }
+			}
+		});
+		expect(ownCommentEvt).toMatchObject({
+			type: 'comment.received',
+			isOwnAccount: true
+		});
+
+		const reviewEvt = normalizeZernioWebhookPayload('review.new', 'evt_rev_1', {
+			id: 'evt_rev_1',
+			event: 'review.new',
+			account: { id: 'acc_ws_gbp', platform: 'googlebusiness' },
+			review: {
+				id: 'zrev_1',
+				rating: 5,
+				text: 'Excelente servicio al cliente',
+				reviewer: { name: 'Carlos Pérez' }
+			}
+		});
+		expect(reviewEvt).toMatchObject({
+			type: 'review.new',
+			externalAccountId: 'acc_ws_gbp',
+			platform: 'googlebusiness',
+			externalReviewId: 'zrev_1',
+			rating: 5,
+			authorName: 'Carlos Pérez',
+			body: 'Excelente servicio al cliente'
+		});
+
+		const unknownEvt = normalizeZernioWebhookPayload('call.received', null, {
+			id: 'evt_other',
+			event: 'call.received',
 			account: { id: 'acc_ws_ig' }
 		});
 		expect(unknownEvt.type).toBe('ignored');
@@ -381,5 +443,422 @@ describe('Multi-tenant Zernio repository behaviors', () => {
 			idempotencyKey: 'idem_1'
 		});
 		expect(sent.externalMessageId).toContain('msg_mock_whatsapp_');
+	});
+
+	it('normalizes post, campaign, and referral webhooks from Zernio', () => {
+		const postPub = normalizeZernioWebhookPayload('post.published', null, {
+			id: 'evt_post_pub',
+			event: 'post.published',
+			post: {
+				id: 'zpost_123',
+				status: 'published',
+				publishedAt: '2026-11-30T15:00:00.000Z',
+				platforms: [{ platform: 'instagram', accountId: 'acc_ws_ig', status: 'published' }]
+			}
+		});
+		expect(postPub).toMatchObject({
+			type: 'post.status',
+			externalPostId: 'zpost_123',
+			postStatus: 'published',
+			externalAccountId: 'acc_ws_ig',
+			platform: 'instagram',
+			publishedAt: '2026-11-30T15:00:00.000Z'
+		});
+
+		const postFail = normalizeZernioWebhookPayload('post.failed', null, {
+			id: 'evt_post_fail',
+			event: 'post.failed',
+			post: {
+				id: 'zpost_456',
+				status: 'failed',
+				platforms: [
+					{
+						platform: 'facebook',
+						accountId: 'acc_ws_fb',
+						status: 'failed',
+						error: 'Token expired'
+					}
+				]
+			}
+		});
+		expect(postFail).toMatchObject({
+			type: 'post.status',
+			externalPostId: 'zpost_456',
+			postStatus: 'failed',
+			errorDetail: 'Token expired'
+		});
+
+		const campChanged = normalizeZernioWebhookPayload('campaign.status_changed', null, {
+			id: 'evt_camp_1',
+			event: 'campaign.status_changed',
+			account: { accountId: 'acc_ws_ig', platform: 'instagram' },
+			campaign: { platformCampaignId: 'camp_meta_77', name: 'Promo' },
+			status: { previous: 'ACTIVE', current: 'PAUSED' }
+		});
+		expect(campChanged).toMatchObject({
+			type: 'campaign.status',
+			externalCampaignId: 'camp_meta_77',
+			campaignStatus: 'paused'
+		});
+
+		const referral = normalizeZernioWebhookPayload('referral.received', null, {
+			id: 'evt_ref_1',
+			event: 'referral.received',
+			account: { accountId: 'acc_ws_ig', platform: 'instagram' },
+			conversation: { id: 'thr_ref_1' },
+			referral: {
+				ad_id: 'ad_meta_99',
+				ads_context_data: {
+					ad_title: 'Promo Otoño',
+					post_id: 'ig_post_1'
+				}
+			}
+		});
+		expect(referral).toMatchObject({
+			type: 'referral.received',
+			externalAccountId: 'acc_ws_ig',
+			externalThreadId: 'thr_ref_1',
+			referralAdId: 'ad_meta_99',
+			referralPostId: 'ig_post_1',
+			referralTitle: 'Promo Otoño'
+		});
+	});
+
+	it('supports Content and Ads lifecycle methods on MockChannelProvider', async () => {
+		const provider = new MockChannelProvider();
+
+		const presign = await provider.getMediaPresignedUrl({
+			filename: 'promo.png',
+			contentType: 'image/png',
+			size: 1024
+		});
+		expect(presign.uploadUrl).toContain('promo.png');
+		expect(presign.publicUrl).toContain('promo.png');
+
+		const createdPost = await provider.createPost({
+			title: 'Lanzamiento',
+			content: 'Hola mundo',
+			platform: 'instagram',
+			externalAccountId: 'acc_ws_ig',
+			mediaUrls: [presign.publicUrl],
+			status: 'scheduled',
+			scheduledAt: '2026-12-05T10:00:00.000Z'
+		});
+		expect(createdPost.externalPostId).toContain('post_mock_instagram_');
+		expect(createdPost.status).toBe('scheduled');
+
+		const updatedPost = await provider.updatePost({
+			externalPostId: createdPost.externalPostId,
+			status: 'published'
+		});
+		expect(updatedPost.status).toBe('published');
+		expect(updatedPost.publishedAt).not.toBeNull();
+
+		await expect(provider.deletePost(createdPost.externalPostId)).resolves.toBeUndefined();
+		expect(await provider.listPosts({ profileId: 'prof_1' })).toEqual([]);
+
+		const adAccounts = await provider.listAdAccounts({
+			externalAccountId: 'acc_ws_ig',
+			platform: 'instagram'
+		});
+		expect(adAccounts[0]?.adAccountId).toBe('act_mock_okeo');
+
+		const boosted = await provider.boostPost({
+			externalPostId: createdPost.externalPostId,
+			externalAccountId: 'acc_ws_ig',
+			adAccountId: 'act_mock_okeo',
+			name: 'Boost IG',
+			platform: 'instagram',
+			objective: 'messages',
+			dailyBudgetAmount: 150,
+			currency: 'MXN',
+			durationDays: 7,
+			status: 'active'
+		});
+		expect(boosted.externalCampaignId).toContain('camp_mock_');
+		expect(boosted.externalAdId).toContain('ad_mock_');
+
+		const standalone = await provider.createStandaloneAd({
+			externalAccountId: 'acc_ws_fb',
+			adAccountId: 'act_mock_okeo',
+			name: 'Ad FB',
+			headline: 'Título',
+			body: 'Texto',
+			imageUrl: presign.publicUrl,
+			platform: 'facebook',
+			objective: 'traffic',
+			dailyBudgetAmount: 200,
+			currency: 'MXN',
+			durationDays: 5,
+			linkUrl: 'https://okeo.ai',
+			status: 'paused'
+		});
+		expect(standalone.status).toBe('paused');
+
+		const toggled = await provider.updateAdCampaignStatus({
+			externalCampaignId: boosted.externalCampaignId,
+			platform: 'instagram',
+			status: 'paused'
+		});
+		expect(toggled.status).toBe('paused');
+		expect(await provider.listAdCampaigns({ externalAccountId: 'acc_ws_ig' })).toEqual([]);
+	});
+
+	it('maps ZernioChannelProvider payloads for createPost, boostPost, status toggle, and 404 deletePost', async () => {
+		const createPostSpy = vi.fn().mockResolvedValue({
+			data: {
+				post: {
+					_id: 'zpost_live_1',
+					status: 'published'
+				}
+			}
+		});
+		const deletePostSpy = vi.fn().mockRejectedValue(new ZernioApiError('Not found', 404));
+		const boostPostSpy = vi.fn().mockResolvedValue({
+			data: {
+				ad: {
+					_id: 'zad_live_1',
+					platformCampaignId: 'camp_meta_live_1',
+					platformAdId: 'ad_meta_live_1',
+					platformAdAccountId: 'act_999',
+					status: 'active'
+				}
+			}
+		});
+		const updateStatusSpy = vi.fn().mockResolvedValue({
+			data: { status: 'paused' }
+		});
+
+		const fakeSdk = {
+			posts: {
+				createPost: createPostSpy,
+				deletePost: deletePostSpy
+			},
+			adcampaigns: {
+				boostPost: boostPostSpy,
+				updateAdCampaignStatus: updateStatusSpy
+			}
+		} as unknown as Zernio;
+
+		const provider = new ZernioChannelProvider('zrn_test_key', fakeSdk);
+
+		const created = await provider.createPost({
+			title: 'Mi video',
+			content: 'Mira esto',
+			platform: 'instagram',
+			externalAccountId: 'acc_real_ig',
+			mediaUrls: ['https://cdn.example.com/reel.mp4'],
+			status: 'published',
+			timezone: 'America/Mexico_City',
+			idempotencyKey: 'idem_post_1'
+		});
+		expect(created.externalPostId).toBe('zpost_live_1');
+		expect(createPostSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				headers: { 'Idempotency-Key': 'idem_post_1' },
+				body: expect.objectContaining({
+					publishNow: true,
+					mediaItems: [{ type: 'video', url: 'https://cdn.example.com/reel.mp4' }],
+					platforms: [{ platform: 'instagram', accountId: 'acc_real_ig' }]
+				})
+			})
+		);
+
+		const igBoost = await provider.boostPost({
+			externalPostId: 'zpost_live_1',
+			externalAccountId: 'acc_real_ig',
+			adAccountId: 'act_999',
+			name: 'Promo Mensajes IG',
+			platform: 'instagram',
+			objective: 'messages',
+			dailyBudgetAmount: 250,
+			currency: 'MXN',
+			durationDays: 10,
+			countryCode: 'MX',
+			status: 'active',
+			idempotencyKey: 'idem_boost_ig'
+		});
+		expect(igBoost).toMatchObject({
+			externalCampaignId: 'camp_meta_live_1',
+			externalAdId: 'ad_meta_live_1',
+			externalAdAccountId: 'act_999',
+			status: 'active'
+		});
+		expect(boostPostSpy).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				body: expect.objectContaining({
+					goal: 'engagement',
+					callToAction: 'INSTAGRAM_MESSAGE',
+					destinationType: 'INSTAGRAM_DIRECT',
+					targeting: { countries: ['MX'] }
+				})
+			})
+		);
+
+		await provider.boostPost({
+			externalPostId: 'zpost_live_2',
+			externalAccountId: 'acc_real_fb',
+			adAccountId: 'act_999',
+			name: 'Promo Mensajes FB',
+			platform: 'facebook',
+			objective: 'messages',
+			dailyBudgetAmount: 180,
+			currency: 'MXN',
+			durationDays: 7,
+			status: 'paused'
+		});
+		expect(boostPostSpy).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				body: expect.objectContaining({
+					callToAction: 'MESSAGE_PAGE',
+					destinationType: 'MESSENGER',
+					status: 'PAUSED'
+				})
+			})
+		);
+
+		const statusRes = await provider.updateAdCampaignStatus({
+			externalCampaignId: 'camp_meta_live_1',
+			platform: 'instagram',
+			status: 'paused',
+			idempotencyKey: 'idem_toggle_1'
+		});
+		expect(statusRes).toEqual({ status: 'paused' });
+		expect(updateStatusSpy).toHaveBeenCalledWith({
+			path: { campaignId: 'camp_meta_live_1' },
+			headers: { 'Idempotency-Key': 'idem_toggle_1' },
+			body: { status: 'paused', platform: 'instagram' }
+		});
+
+		await expect(provider.deletePost('zpost_missing')).resolves.toBeUndefined();
+	});
+
+	it('maps ZernioChannelProvider and MockChannelProvider comment & review operations', async () => {
+		const mockProvider = new MockChannelProvider();
+		const mockReply = await mockProvider.replyToComment({
+			externalAccountId: 'acc_ws_ig',
+			externalPostId: 'zpost_1',
+			externalCommentId: 'zcmt_1',
+			message: 'Gracias por escribir'
+		});
+		expect(mockReply.replyCommentId).toContain('cmt_reply_mock');
+
+		const mockDm = await mockProvider.sendPrivateReplyToComment({
+			externalAccountId: 'acc_ws_ig',
+			externalPostId: 'zpost_1',
+			externalCommentId: 'zcmt_1',
+			message: 'Te escribo por DM'
+		});
+		expect(mockDm.externalMessageId).toContain('dm_cmt_mock');
+
+		const mockRev = await mockProvider.replyToReview({
+			externalAccountId: 'acc_ws_gbp',
+			externalReviewId: 'zrev_1',
+			message: '¡Muchas gracias!'
+		});
+		expect(mockRev.replyId).toContain('rev_reply_mock');
+		expect(await mockProvider.listComments({ profileId: 'prof_1' })).toEqual([]);
+		expect(await mockProvider.listReviews({ profileId: 'prof_1' })).toEqual([]);
+
+		const replyCommentSpy = vi.fn().mockResolvedValue({
+			data: { data: { commentId: 'zcmt_reply_live_1' } }
+		});
+		const privateReplySpy = vi.fn().mockResolvedValue({
+			data: { messageId: 'zdm_live_1' }
+		});
+		const listReviewsSpy = vi.fn().mockResolvedValue({
+			data: {
+				data: [
+					{
+						id: 'zrev_live_1',
+						accountId: 'acc_gbp_1',
+						platform: 'googlebusiness',
+						rating: 4,
+						text: 'Muy buen café',
+						reviewer: { name: 'Ana' },
+						created: '2026-12-01T10:00:00.000Z'
+					}
+				]
+			}
+		});
+		const replyReviewSpy = vi.fn().mockResolvedValue({
+			data: { reply: { id: 'zrev_reply_live_1' } }
+		});
+
+		const fakeSdk = {
+			comments: {
+				replyToInboxPost: replyCommentSpy,
+				sendPrivateReplyToComment: privateReplySpy,
+				listInboxComments: vi.fn().mockResolvedValue({ data: { data: [] } })
+			},
+			reviews: {
+				listInboxReviews: listReviewsSpy,
+				replyToInboxReview: replyReviewSpy
+			}
+		} as unknown as Zernio;
+
+		const liveProvider = new ZernioChannelProvider('zrn_test_key', fakeSdk);
+
+		const cmtRes = await liveProvider.replyToComment({
+			externalAccountId: 'acc_ig_1',
+			externalPostId: 'zpost_1',
+			externalCommentId: 'zcmt_1',
+			message: 'Con gusto te atendemos'
+		});
+		expect(cmtRes).toEqual({ replyCommentId: 'zcmt_reply_live_1' });
+		expect(replyCommentSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				path: { postId: 'zpost_1' },
+				body: { accountId: 'acc_ig_1', commentId: 'zcmt_1', message: 'Con gusto te atendemos' }
+			})
+		);
+
+		const dmRes = await liveProvider.sendPrivateReplyToComment({
+			externalAccountId: 'acc_ig_1',
+			externalPostId: 'zpost_1',
+			externalCommentId: 'zcmt_1',
+			message: 'Hola por privado'
+		});
+		expect(dmRes).toEqual({ externalMessageId: 'zdm_live_1' });
+
+		const reviews = await liveProvider.listReviews({ profileId: 'prof_1' });
+		expect(reviews).toHaveLength(1);
+		expect(reviews[0]).toMatchObject({
+			externalReviewId: 'zrev_live_1',
+			providerPlatform: 'google',
+			authorName: 'Ana',
+			rating: 4
+		});
+
+		const revReplyRes = await liveProvider.replyToReview({
+			externalAccountId: 'acc_gbp_1',
+			externalReviewId: 'zrev_live_1',
+			message: '¡Te esperamos pronto!'
+		});
+		expect(revReplyRes).toEqual({ replyId: 'zrev_reply_live_1' });
+	});
+
+	it('formats Zernio 429 rate-limit and 401 auth errors cleanly in Spanish', async () => {
+		const listPosts429 = vi
+			.fn()
+			.mockRejectedValue(new ZernioApiError('Too many requests', 429));
+		const provider429 = new ZernioChannelProvider('zrn_test_key', {
+			posts: { listPosts: listPosts429 }
+		} as unknown as Zernio);
+
+		await expect(provider429.listPosts({ profileId: 'prof_1' })).rejects.toThrow(
+			/límite de solicitudes \(429\)/
+		);
+
+		const listPosts401 = vi
+			.fn()
+			.mockRejectedValue(new ZernioApiError('Unauthorized', 401));
+		const provider401 = new ZernioChannelProvider('zrn_test_key', {
+			posts: { listPosts: listPosts401 }
+		} as unknown as Zernio);
+
+		await expect(provider401.listPosts({ profileId: 'prof_1' })).rejects.toThrow(
+			/Credenciales de Zernio inválidas/
+		);
 	});
 });

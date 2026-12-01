@@ -1,9 +1,11 @@
 import type {
+	AdCampaign,
 	AiSettings,
 	ConnectedChannel,
 	Contact,
 	ContactIdentity,
 	ContactNote,
+	ContentPost,
 	Conversation,
 	Deal,
 	KnowledgeDocument,
@@ -15,6 +17,8 @@ import type {
 	Pipeline,
 	PipelineStage,
 	Profile,
+	PublicComment,
+	Review,
 	RoleChangeRequest,
 	TimelineEvent
 } from '$lib/types/domain';
@@ -38,6 +42,10 @@ export interface SeedState {
 	usagePeriods: OrgUsagePeriod[];
 	roleChangeRequests: RoleChangeRequest[];
 	timelineEvents: TimelineEvent[];
+	contentPosts: ContentPost[];
+	adCampaigns: AdCampaign[];
+	publicComments: PublicComment[];
+	reviews: Review[];
 	nextMessageId: number;
 	nextNoteId: number;
 	processedWebhookEvents: Set<string>;
@@ -90,11 +98,13 @@ export function createInitialSeedState(): SeedState {
 
 	const orgWunderside: Organization = {
 		id: 'org_wunderside',
+		public_id: 'w7k9m2',
 		name: 'Wunderside',
 		slug: 'wunderside',
 		industry: 'Agencia de diseño y marca',
 		language: 'es',
 		currency: 'MXN',
+		timezone: 'America/Mexico_City',
 		zernio_profile_id: 'zernio_prof_wunderside',
 		subscription_status: 'active',
 		billing_mode: 'per_channel',
@@ -114,11 +124,13 @@ export function createInitialSeedState(): SeedState {
 
 	const orgCafeTerral: Organization = {
 		id: 'org_cafe_terral',
+		public_id: 'c4p8q3',
 		name: 'Café Terral',
 		slug: 'cafe-terral',
 		industry: 'Hospitalidad y café de especialidad',
 		language: 'es',
 		currency: 'MXN',
+		timezone: 'America/Mexico_City',
 		zernio_profile_id: 'zernio_prof_cafe_terral',
 		subscription_status: 'trialing',
 		billing_mode: 'trial',
@@ -138,11 +150,13 @@ export function createInitialSeedState(): SeedState {
 
 	const orgEstudioNorte: Organization = {
 		id: 'org_estudio_norte',
+		public_id: 'e9n5r6',
 		name: 'Estudio Norte',
 		slug: 'estudio-norte',
 		industry: 'Arquitectura',
 		language: 'es',
 		currency: 'MXN',
+		timezone: 'America/Mexico_City',
 		zernio_profile_id: 'zernio_prof_estudio_norte',
 		subscription_status: 'active',
 		billing_mode: 'per_channel',
@@ -448,6 +462,46 @@ export function createInitialSeedState(): SeedState {
 			created_at: hoursAgo(40),
 			updated_at: hoursAgo(20)
 		},
+		{
+			id: 'cnt_valeria_ruiz',
+			organization_id: orgWunderside.id,
+			name: 'Valeria Ruiz',
+			company: 'Café La Esquina',
+			role_title: 'Fundadora',
+			avatar_url: null,
+			email: 'valeria@cafelaesquina.example',
+			phone: '+52 55 8120 4490',
+			owner_user_id: arturo.id,
+			tags: ['Desde anuncio', 'Datos de ejemplo'],
+			lead_score: 90,
+			lead_summary: 'Respondió desde el anuncio de catálogo de temporada buscando paquete de identidad y sitio.',
+			ai_intent_label: 'Alta intención',
+			next_step_title: 'Enviar propuesta con tiempos',
+			next_step_at_label: 'Hoy, 18:00',
+			next_step_overdue: false,
+			created_at: hoursAgo(12),
+			updated_at: hoursAgo(0.5)
+		},
+		{
+			id: 'cnt_mateo_luna',
+			organization_id: orgWunderside.id,
+			name: 'Mateo Luna',
+			company: 'Estudio Tostado GDL',
+			role_title: 'Director comercial',
+			avatar_url: null,
+			email: null,
+			phone: null,
+			owner_user_id: maria.id,
+			tags: ['Comentario', 'Datos de ejemplo'],
+			lead_score: 64,
+			lead_summary: 'Consultó en comentario de Instagram por muestras de empaque en Guadalajara.',
+			ai_intent_label: 'Evaluando',
+			next_step_title: 'Escribir por DM',
+			next_step_at_label: 'Hoy',
+			next_step_overdue: false,
+			created_at: hoursAgo(6),
+			updated_at: hoursAgo(1.2)
+		},
 		// Café Terral (Workspace 2)
 		{
 			id: 'cnt_ct_mateo',
@@ -563,6 +617,24 @@ export function createInitialSeedState(): SeedState {
 			external_user_id: 'fb_sofia_vargas',
 			username_or_phone: 'Sofía Vargas',
 			created_at: hoursAgo(150)
+		},
+		{
+			id: 'id_valeria_ruiz_ig',
+			organization_id: orgWunderside.id,
+			contact_id: 'cnt_valeria_ruiz',
+			platform: 'instagram',
+			external_user_id: 'ig_valeriaruiz_mx',
+			username_or_phone: '@valeriaruiz.mx',
+			created_at: hoursAgo(12)
+		},
+		{
+			id: 'id_mateo_luna_ig',
+			organization_id: orgWunderside.id,
+			contact_id: 'cnt_mateo_luna',
+			platform: 'instagram',
+			external_user_id: 'ig_mateoluna_studio',
+			username_or_phone: '@mateoluna.studio',
+			created_at: hoursAgo(6)
 		},
 		{
 			id: 'id_ct_mateo_wa',
@@ -736,6 +808,34 @@ export function createInitialSeedState(): SeedState {
 			unread_count: 0,
 			created_at: hoursAgo(60),
 			updated_at: hoursAgo(26)
+		},
+		{
+			id: 'conv_valeria_ruiz',
+			organization_id: orgWunderside.id,
+			channel_id: 'ch_ws_ig',
+			contact_id: 'cnt_valeria_ruiz',
+			external_thread_id: 'thr_valeria_ruiz_ig',
+			platform: 'instagram',
+			status: 'open',
+			assigned_to: arturo.id,
+			needs_reply: true,
+			ai_paused: false,
+			ai_handoff_reason: null,
+			ai_reply_count: 1,
+			ai_processing_locked_until: null,
+			last_processed_inbound_message_id: 20,
+			last_inbound_at: hoursAgo(0.5),
+			last_message_preview: 'Vi el anuncio del catálogo, ¿cuánto tarda el paquete completo?',
+			last_message_at: hoursAgo(0.5),
+			display_time: '11:05',
+			unread_count: 1,
+			source_post_id: 'post_ws_otono',
+			source_ad_id: 'ad_ws_otono',
+			source_comment_id: 'cmt_ws_1',
+			origin_type: 'ad',
+			origin_label: 'Promo Catálogo de Temporada · @wunderside',
+			created_at: hoursAgo(12),
+			updated_at: hoursAgo(0.5)
 		},
 		// Café Terral conversations
 		{
@@ -1134,6 +1234,44 @@ export function createInitialSeedState(): SeedState {
 			day_group: 'Hoy',
 			display_time: '08:40',
 			created_at: hoursAgo(5)
+		},
+		{
+			id: 19,
+			organization_id: orgWunderside.id,
+			conversation_id: 'conv_valeria_ruiz',
+			channel_id: 'ch_ws_ig',
+			external_message_id: 'ext_ws_val_1',
+			direction: 'inbound',
+			sender_type: 'contact',
+			sender_user_id: null,
+			sender_label: 'Valeria Ruiz',
+			body: 'Hola, dejé un comentario en su publicación de catálogo y luego vi el anuncio. ¿Tienen disponibilidad este mes?',
+			attachments: [],
+			status: 'read',
+			error_code: null,
+			error_detail: null,
+			day_group: 'Hoy',
+			display_time: '10:58',
+			created_at: hoursAgo(0.7)
+		},
+		{
+			id: 20,
+			organization_id: orgWunderside.id,
+			conversation_id: 'conv_valeria_ruiz',
+			channel_id: 'ch_ws_ig',
+			external_message_id: 'ext_ws_val_2',
+			direction: 'inbound',
+			sender_type: 'contact',
+			sender_user_id: null,
+			sender_label: 'Valeria Ruiz',
+			body: 'Vi el anuncio del catálogo, ¿cuánto tarda el paquete completo?',
+			attachments: [],
+			status: 'read',
+			error_code: null,
+			error_detail: null,
+			day_group: 'Hoy',
+			display_time: '11:05',
+			created_at: hoursAgo(0.5)
 		}
 	];
 
@@ -1480,6 +1618,34 @@ export function createInitialSeedState(): SeedState {
 			created_at: hoursAgo(720),
 			updated_at: hoursAgo(500)
 		},
+		{
+			id: 'deal_valeria_ruiz',
+			organization_id: orgWunderside.id,
+			pipeline_id: 'pip_wunderside',
+			stage_id: 'stg_ws_conv',
+			contact_id: 'cnt_valeria_ruiz',
+			conversation_id: 'conv_valeria_ruiz',
+			owner_user_id: arturo.id,
+			title: 'Sitio + identidad Café La Esquina',
+			deal_type: 'Branding + Sitio',
+			value_cents: 2_850_000,
+			currency: 'MXN',
+			position: 2000,
+			last_moved_by: 'human',
+			ai_last_reason: 'Consultó disponibilidad y tiempos desde anuncio activo',
+			ai_updated_label: 'Hoy, 11:05',
+			next_step_title: 'Enviar propuesta con tiempos',
+			next_step_label: 'Propuesta · Hoy, 18:00',
+			next_step_overdue: false,
+			stage_age_label: 'Hoy',
+			created_age_label: 'Creada hoy',
+			qualification_data: { is_demo: true },
+			source_post_id: 'post_ws_otono',
+			source_ad_id: 'ad_ws_otono',
+			source_comment_id: 'cmt_ws_1',
+			created_at: hoursAgo(12),
+			updated_at: hoursAgo(0.5)
+		},
 		// Café Terral deals
 		{
 			id: 'deal_ct_mateo',
@@ -1747,6 +1913,266 @@ export function createInitialSeedState(): SeedState {
 		}
 	];
 
+	const contentPosts: ContentPost[] = [
+		{
+			id: 'post_ws_otono',
+			organization_id: orgWunderside.id,
+			title: 'Catálogo de temporada — Café de Origen',
+			caption: 'Presentamos la nueva identidad y empaque para Café La Esquina. Producción lista en 3 semanas.',
+			channel_ids: ['ch_ws_ig', 'ch_ws_fb'],
+			platform: 'instagram',
+			media_urls: ['/product/sample-media/sample-media-01.webp'],
+			status: 'published',
+			scheduled_at: null,
+			published_at: hoursAgo(36),
+			timezone: 'America/Mexico_City',
+			external_post_id: 'demo_post_otono',
+			publish_error: null,
+			is_demo: true,
+			created_by: arturo.id,
+			created_at: hoursAgo(40),
+			updated_at: hoursAgo(36)
+		},
+		{
+			id: 'post_ws_reel',
+			organization_id: orgWunderside.id,
+			title: 'Proceso de empaque y acabados',
+			caption: 'Detrás de cámaras del troquelado y prueba de color para marcas locales.',
+			channel_ids: ['ch_ws_ig'],
+			platform: 'instagram',
+			media_urls: ['/product/sample-media/sample-media-02.webp'],
+			status: 'scheduled',
+			scheduled_at: daysFromNow(1),
+			published_at: null,
+			timezone: 'America/Mexico_City',
+			external_post_id: null,
+			publish_error: null,
+			is_demo: true,
+			created_by: maria.id,
+			created_at: hoursAgo(14),
+			updated_at: hoursAgo(8)
+		},
+		{
+			id: 'post_ws_draft',
+			organization_id: orgWunderside.id,
+			title: 'Guía rápida para renovar tu menú digital',
+			caption: 'Tres ajustes simples para mejorar la conversión desde Instagram y WhatsApp.',
+			channel_ids: ['ch_ws_fb'],
+			platform: 'facebook',
+			media_urls: ['/product/sample-media/sample-media-03.webp'],
+			status: 'draft',
+			scheduled_at: null,
+			published_at: null,
+			timezone: 'America/Mexico_City',
+			external_post_id: null,
+			publish_error: null,
+			is_demo: true,
+			created_by: arturo.id,
+			created_at: hoursAgo(4),
+			updated_at: hoursAgo(4)
+		},
+		{
+			id: 'post_ws_crece',
+			organization_id: orgWunderside.id,
+			title: 'Crece a tu ritmo.',
+			caption: 'Todo empieza con una buena conversación. Conecta con tus clientes y haz espacio para lo que más importa.',
+			channel_ids: ['ch_ws_ig', 'ch_ws_fb'],
+			platform: 'instagram',
+			media_urls: ['/product/sample-media/sample-media-04.webp'],
+			status: 'scheduled',
+			scheduled_at: daysFromNow(2),
+			published_at: null,
+			timezone: 'America/Mexico_City',
+			external_post_id: null,
+			publish_error: null,
+			is_demo: true,
+			created_by: arturo.id,
+			created_at: hoursAgo(6),
+			updated_at: hoursAgo(2)
+		}
+	];
+
+	const adCampaigns: AdCampaign[] = [
+		{
+			id: 'ad_ws_otono',
+			organization_id: orgWunderside.id,
+			source_post_id: 'post_ws_otono',
+			name: 'Promo Catálogo de Temporada',
+			platform: 'instagram',
+			objective: 'messages',
+			currency: 'MXN',
+			daily_budget_cents: 15_000,
+			duration_days: 14,
+			status: 'active',
+			external_campaign_id: 'demo_ad_otono',
+			external_ad_id: null,
+			external_ad_account_id: null,
+			external_account_id: null,
+			metrics: {
+				conversations_started: 18,
+				cost_per_conversation_cents: 2100,
+				spend_cents: 37800,
+				audience: 'Ciudad de México · +10 km',
+				note: 'Datos de ejemplo'
+			},
+			starts_at: hoursAgo(30),
+			ends_at: daysFromNow(12),
+			is_demo: true,
+			created_by: arturo.id,
+			created_at: hoursAgo(30),
+			updated_at: hoursAgo(1)
+		},
+		{
+			id: 'ad_ws_ideas',
+			organization_id: orgWunderside.id,
+			source_post_id: 'post_ws_reel',
+			name: 'Ideas que conectan',
+			platform: 'instagram',
+			objective: 'messages',
+			currency: 'MXN',
+			daily_budget_cents: 12_000,
+			duration_days: 7,
+			status: 'draft',
+			external_campaign_id: null,
+			external_ad_id: null,
+			external_ad_account_id: null,
+			external_account_id: null,
+			metrics: {
+				audience: 'Ciudad de México · +10 km',
+				note: 'Datos de ejemplo'
+			},
+			starts_at: null,
+			ends_at: null,
+			is_demo: true,
+			created_by: maria.id,
+			created_at: hoursAgo(5),
+			updated_at: hoursAgo(5)
+		}
+	];
+
+	const publicComments: PublicComment[] = [
+		{
+			id: 'cmt_ws_1',
+			organization_id: orgWunderside.id,
+			channel_id: 'ch_ws_ig',
+			post_id: 'post_ws_otono',
+			contact_id: 'cnt_valeria_ruiz',
+			dm_conversation_id: 'conv_valeria_ruiz',
+			external_comment_id: 'demo_cmt_1',
+			external_post_id: null,
+			platform: 'instagram',
+			author_name: 'Valeria Ruiz',
+			author_handle: '@valeriaruiz.mx',
+			body: '¿En cuánto queda el paquete de identidad + empaque para cafetería?',
+			public_reply: null,
+			public_reply_status: 'none',
+			public_replied_at: null,
+			status: 'open',
+			assigned_to: arturo.id,
+			is_demo: true,
+			created_at: hoursAgo(3),
+			updated_at: hoursAgo(3)
+		},
+		{
+			id: 'cmt_ws_2',
+			organization_id: orgWunderside.id,
+			channel_id: 'ch_ws_ig',
+			post_id: 'post_ws_otono',
+			contact_id: 'cnt_mateo_luna',
+			dm_conversation_id: null,
+			external_comment_id: 'demo_cmt_2',
+			external_post_id: null,
+			platform: 'instagram',
+			author_name: 'Mateo Luna',
+			author_handle: '@mateoluna.studio',
+			body: '¿Hacen envíos de muestras de empaque a Guadalajara?',
+			public_reply: null,
+			public_reply_status: 'none',
+			public_replied_at: null,
+			status: 'open',
+			assigned_to: maria.id,
+			is_demo: true,
+			created_at: hoursAgo(1.2),
+			updated_at: hoursAgo(1.2)
+		},
+		{
+			id: 'cmt_ws_3',
+			organization_id: orgWunderside.id,
+			channel_id: 'ch_ws_ig',
+			post_id: 'post_ws_otono',
+			contact_id: null,
+			dm_conversation_id: null,
+			external_comment_id: 'demo_cmt_3',
+			external_post_id: null,
+			platform: 'instagram',
+			author_name: 'Sofía Méndez',
+			author_handle: '@sofiamendez',
+			body: 'Me encantó el acabado del empaque',
+			public_reply: '¡Muchas gracias, Sofía! Si quieres ver más ejemplos te escribimos por DM.',
+			public_reply_status: 'demo_local',
+			public_replied_at: hoursAgo(10),
+			status: 'resolved',
+			assigned_to: arturo.id,
+			is_demo: true,
+			created_at: hoursAgo(11),
+			updated_at: hoursAgo(10)
+		}
+	];
+
+	const reviews: Review[] = [
+		{
+			id: 'rev_ws_1',
+			organization_id: orgWunderside.id,
+			channel_id: 'ch_ws_fb',
+			external_review_id: 'demo_rev_1',
+			provider_platform: 'google',
+			author_name: 'Rosa Martínez',
+			rating: 5,
+			body: 'Excelente acompañamiento desde la primera reunión. Entregaron la identidad a tiempo y con mucha claridad.',
+			public_reply: null,
+			reply_status: 'unanswered',
+			replied_at: null,
+			replied_by: null,
+			is_demo: true,
+			created_at: hoursAgo(5),
+			updated_at: hoursAgo(5)
+		},
+		{
+			id: 'rev_ws_2',
+			organization_id: orgWunderside.id,
+			channel_id: 'ch_ws_fb',
+			external_review_id: 'demo_rev_2',
+			provider_platform: 'google',
+			author_name: 'Carlos Ibarra',
+			rating: 4,
+			body: 'Muy buena propuesta visual; el ajuste final del manual de marca quedó increíble.',
+			public_reply: null,
+			reply_status: 'unanswered',
+			replied_at: null,
+			replied_by: null,
+			is_demo: true,
+			created_at: hoursAgo(18),
+			updated_at: hoursAgo(18)
+		},
+		{
+			id: 'rev_ws_3',
+			organization_id: orgWunderside.id,
+			channel_id: 'ch_ws_fb',
+			external_review_id: 'demo_rev_3',
+			provider_platform: 'facebook',
+			author_name: 'Fernanda Cruz',
+			rating: 5,
+			body: 'Nos ayudaron a ordenar la comunicación de marca y las publicaciones de lanzamiento.',
+			public_reply: '¡Gracias, Fernanda! Qué gusto acompañar el crecimiento de tu marca.',
+			reply_status: 'demo_local',
+			replied_at: hoursAgo(40),
+			replied_by: arturo.id,
+			is_demo: true,
+			created_at: hoursAgo(48),
+			updated_at: hoursAgo(40)
+		}
+	];
+
 	return {
 		profiles: [arturo, maria, diegoMember, sofiaMember],
 		organizations: [orgWunderside, orgCafeTerral, orgEstudioNorte],
@@ -1766,7 +2192,11 @@ export function createInitialSeedState(): SeedState {
 		usagePeriods,
 		roleChangeRequests,
 		timelineEvents,
-		nextMessageId: 19,
+		contentPosts,
+		adCampaigns,
+		publicComments,
+		reviews,
+		nextMessageId: 21,
 		nextNoteId: 2,
 		processedWebhookEvents: new Set<string>()
 	};

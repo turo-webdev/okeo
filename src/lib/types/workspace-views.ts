@@ -1,9 +1,11 @@
 import type {
+	AdCampaign,
 	AiSettings,
 	ConnectedChannel,
 	Contact,
 	ContactIdentity,
 	ContactNote,
+	ContentPost,
 	Conversation,
 	Deal,
 	DemoLeadState,
@@ -14,6 +16,8 @@ import type {
 	OrganizationMember,
 	OrgRole,
 	PipelineStage,
+	PublicComment,
+	Review,
 	RoleChangeRequest,
 	TimelineEvent
 } from './domain';
@@ -45,6 +49,11 @@ export interface InboxViewPayload {
 	timelineEvents: TimelineEvent[];
 	channels: ConnectedChannel[];
 	members: OrganizationMember[];
+	comments: PublicComment[];
+	reviews: Review[];
+	posts: ContentPost[];
+	campaigns: AdCampaign[];
+	knowledgeDocsCount?: number;
 }
 
 export interface PipelineViewPayload {
@@ -54,6 +63,9 @@ export interface PipelineViewPayload {
 	notes: ContactNote[];
 	timelineEvents: TimelineEvent[];
 	members: OrganizationMember[];
+	posts: ContentPost[];
+	campaigns: AdCampaign[];
+	conversations: Conversation[];
 }
 
 export interface ContactsViewPayload {

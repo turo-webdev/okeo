@@ -1,25 +1,57 @@
 @import "tailwindcss";
 
+@font-face {
+	font-family: "Inter";
+	src: url("/fonts/Inter-Regular.ttf") format("truetype");
+	font-weight: 400;
+	font-style: normal;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Inter";
+	src: url("/fonts/Inter-Medium.ttf") format("truetype");
+	font-weight: 500;
+	font-style: normal;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Inter";
+	src: url("/fonts/Inter-SemiBold.ttf") format("truetype");
+	font-weight: 600;
+	font-style: normal;
+	font-display: swap;
+}
+
 @theme {
 	--font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
 
-	--color-canvas: #ffffff;
-	--color-sidebar: #f8f8f5;
-	--color-surface: #f4f4f0;
-	--color-sage-soft: #eef3eb;
-	--color-sage-bubble: #eef3e9;
-	--color-sage-ink: #3b6342;
-	--color-note-soft: #faf4e8;
-	--color-note-border: #e8d8bc;
-	--color-note-ink: #8a5a2b;
-	--color-border: #eaeae4;
-	--color-border-strong: #dcdcd4;
-	--color-ink: #1c1c1a;
-	--color-ink-secondary: #666660;
-	--color-ink-muted: #8e8e86;
-	--color-cta: #1e1e1c;
-	--color-cta-hover: #2e2e2b;
-	--color-amber-ink: #a05a34;
+	--color-canvas: #FFFCF3;
+	--color-card: #FFFFFF;
+	--color-sidebar: #F7F4EB;
+	--color-surface: #F7F4EB;
+	--color-accent: #0099FF;
+	--color-accent-hover: #0084DE;
+	--color-accent-soft: #DDF2FF;
+	--color-accent-ink: #0067B8;
+	--color-sage-soft: #DFF4E3;
+	--color-sage-bubble: #DDF2FF;
+	--color-sage-ink: #27623D;
+	--color-mint-soft: #DFF4E3;
+	--color-warm-soft: #F6E7C8;
+	--color-peach-soft: #FBE0D2;
+	--color-note-soft: #F6E7C8;
+	--color-note-border: #E8D5B0;
+	--color-note-ink: #7A541C;
+	--color-border: #ECEAE1;
+	--color-border-strong: #DDD9CD;
+	--color-ink: #30312E;
+	--color-ink-secondary: #6E6C65;
+	--color-ink-muted: #989792;
+	--color-cta: #30312E;
+	--color-cta-hover: #454641;
+	--color-amber-ink: #B4532A;
 }
 
 @layer base {
@@ -30,7 +62,7 @@
 	}
 
 	:focus-visible {
-		outline: 2px solid var(--color-sage-ink);
+		outline: 2px solid var(--color-accent);
 		outline-offset: 2px;
 	}
 
@@ -225,4 +257,16 @@ dialog::backdrop {
 		opacity: 1;
 		width: 100%;
 	}
+}
+
+.okeo-glass-pill {
+	background: rgb(255 255 255 / 0.88);
+	backdrop-filter: blur(18px);
+	-webkit-backdrop-filter: blur(18px);
+	border: 1px solid rgb(48 49 46 / 0.08);
+	box-shadow: 0 8px 28px rgb(48 49 46 / 0.08);
+}
+
+.okeo-dock-safe-area {
+	padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
 }

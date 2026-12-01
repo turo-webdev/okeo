@@ -84,6 +84,10 @@ describe('domains helper', () => {
 			'/invite/tok123',
 			'/auth/callback?code=1',
 			'/sportika-metepec/inbox?tab=open',
+			'/sportika-metepec/crm/inbox?view=comments',
+			'/sportika-metepec/content',
+			'/sportika-metepec/ads',
+			'/sportika-metepec/assistant',
 			'/sportika-metepec/settings/billing'
 		];
 

@@ -11,9 +11,8 @@ export async function requireMemberForAction(
 	if (!user) throw error(401, 'Sesión requerida');
 	const org = await getOrganizationBySlug(slug, locals);
 	if (!org) throw error(404, 'Workspace no encontrado');
-	const demoOverride = locals.authMode === 'supabase' ? undefined : locals.demoRole;
 	return {
 		user,
-		...(await requireOrgMembership(org.id, user.id, minRole, demoOverride, locals))
+		...(await requireOrgMembership(org.id, user.id, minRole, undefined, locals))
 	};
 }

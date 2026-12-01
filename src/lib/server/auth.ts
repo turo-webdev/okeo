@@ -35,14 +35,12 @@ export async function assertApiOrgMember(
 	userId: string,
 	minRole: OrgRole
 ) {
-	const demoOverride =
-		event.locals.authMode === 'supabase' ? undefined : event.locals.demoRole;
 	try {
 		return await requireOrgMembership(
 			organizationId,
 			userId,
 			minRole,
-			demoOverride,
+			undefined,
 			event.locals
 		);
 	} catch (err) {

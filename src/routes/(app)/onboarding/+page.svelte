@@ -6,7 +6,7 @@
 
 	let { data, form } = $props();
 
-	let businessName = $state('Wunderside');
+	let businessName = $state('');
 	let selectedPlatform = $state<Platform>('whatsapp');
 	let customizeOpen = $state(false);
 	let industry = $state('Servicios profesionales');
@@ -29,9 +29,6 @@
 <div class="flex min-h-dvh flex-col bg-canvas px-6 py-7 text-ink sm:px-10">
 	<header class="flex items-center justify-between">
 		<a href={data.marketingHomeUrl}><BrandLogo /></a>
-		<a href="/wunderside/inbox" class="text-xs text-ink-muted hover:text-ink">
-			Ir al demo existente
-		</a>
 	</header>
 
 	<main class="mx-auto flex w-full max-w-[440px] flex-1 flex-col justify-center py-12">
@@ -59,7 +56,8 @@
 					type="text"
 					required
 					bind:value={businessName}
-					class="mt-1.5 h-11 w-full rounded-lg border border-border px-3.5 text-sm text-ink"
+					placeholder="Ej. Tacos Fer"
+					class="mt-1.5 h-11 w-full rounded-lg border border-border px-3.5 text-sm text-ink placeholder:text-ink-muted"
 				/>
 			</div>
 

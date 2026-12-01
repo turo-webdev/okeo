@@ -210,7 +210,7 @@
 
 						<div class="mt-6 flex w-full flex-col gap-2.5 sm:flex-row">
 							<a
-								href="/{currentOrg.slug}/inbox"
+								href="/{currentOrg.slug}/crm/inbox"
 								class="inline-flex h-10 flex-1 items-center justify-center rounded-xl bg-cta px-4 text-xs font-medium text-white transition-colors hover:bg-cta-hover"
 							>
 								Ir al Inbox

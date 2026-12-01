@@ -1,12 +1,10 @@
 import { createServerClient } from '@supabase/ssr';
 import { env as publicEnv } from '$env/dynamic/public';
-import type { Handle } from '@sveltejs/kit';
-import { getDemoUser } from '$lib/server/crm/repository';
+import type { Handle, HandleServerError } from '@sveltejs/kit';
 import { resolveDomainContext, resolveDomainRedirect } from '$lib/server/domains';
+import { getRequestId, logEvent } from '$lib/server/observability';
 import type { Database } from '$lib/types/database.types';
-import type { OrgRole, Profile } from '$lib/types/domain';
-
-const VALID_ROLES = new Set<OrgRole>(['owner', 'admin', 'agent', 'viewer']);
+import type { Profile } from '$lib/types/domain';
 
 function computeInitials(name: string): string {
 	const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -17,6 +15,8 @@ function computeInitials(name: string): string {
 }
 
 export const handle: Handle = async ({ event, resolve }) => {
+	event.locals.requestId = getRequestId(event.request);
+
 	const domainRedirect = resolveDomainRedirect(event.url, event.request.method, publicEnv);
 	if (domainRedirect) {
 		return new Response(null, {
@@ -25,9 +25,6 @@ export const handle: Handle = async ({ event, resolve }) => {
 		});
 	}
 	const domainCtx = resolveDomainContext(event.url, publicEnv);
-
-	const roleCookie = event.cookies.get('okeo_demo_role') as OrgRole | undefined;
-	const demoRole: OrgRole = roleCookie && VALID_ROLES.has(roleCookie) ? roleCookie : 'owner';
 
 	const supabaseUrl = publicEnv.PUBLIC_SUPABASE_URL?.trim();
 	const publishableKey = publicEnv.PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim();
@@ -59,12 +56,11 @@ export const handle: Handle = async ({ event, resolve }) => {
 				})
 			: null;
 
-	event.locals.demoRole = demoRole;
-	event.locals.authMode = 'demo';
+	event.locals.authMode = 'none';
 	event.locals.sessionUser = null;
 	event.locals.requestCache = new Map();
 
-	let authPromise: Promise<{ userId: string; email: string; authMode: 'supabase' | 'demo' }> | null = null;
+	let authPromise: Promise<{ userId: string; email: string; authMode: 'supabase' | 'none' }> | null = null;
 	let sessionPromise: Promise<{ user: Profile | null }> | null = null;
 
 	event.locals.safeGetAuth = async () => {
@@ -84,9 +80,8 @@ export const handle: Handle = async ({ event, resolve }) => {
 				}
 			}
 
-			const demoUser = getDemoUser();
-			event.locals.authMode = 'demo';
-			return { userId: demoUser.id, email: demoUser.email, authMode: 'demo' as const };
+			event.locals.authMode = 'none';
+			return { userId: '', email: '', authMode: 'none' as const };
 		})();
 
 		return authPromise;
@@ -124,11 +119,9 @@ export const handle: Handle = async ({ event, resolve }) => {
 				return { user: profile };
 			}
 
-			// Fallback local para exploración del workspace demo mientras no exista sesión Auth activa
-			const demoUser = getDemoUser();
-			event.locals.authMode = 'demo';
-			event.locals.sessionUser = demoUser;
-			return { user: demoUser };
+			event.locals.authMode = 'none';
+			event.locals.sessionUser = null;
+			return { user: null };
 		})();
 
 		return sessionPromise;
@@ -140,19 +133,54 @@ export const handle: Handle = async ({ event, resolve }) => {
 		}
 	});
 
+	const securityHeaders: Array<[string, string]> = [
+		['X-Request-Id', event.locals.requestId],
+		['X-Content-Type-Options', 'nosniff'],
+		['Referrer-Policy', 'strict-origin-when-cross-origin'],
+		['Permissions-Policy', 'camera=(), microphone=(), geolocation=()'],
+		['X-Frame-Options', 'DENY']
+	];
+	if (isHttps) {
+		securityHeaders.push(['Strict-Transport-Security', 'max-age=31536000; includeSubDomains']);
+	}
 	if (domainCtx.isAppHost) {
-		try {
-			response.headers.set('X-Robots-Tag', 'noindex, nofollow');
-		} catch {
-			const headers = new Headers(response.headers);
-			headers.set('X-Robots-Tag', 'noindex, nofollow');
-			return new Response(response.body, {
-				status: response.status,
-				statusText: response.statusText,
-				headers
-			});
-		}
+		securityHeaders.push(['X-Robots-Tag', 'noindex, nofollow']);
 	}
 
-	return response;
+	try {
+		for (const [key, val] of securityHeaders) {
+			response.headers.set(key, val);
+		}
+		return response;
+	} catch {
+		const headers = new Headers(response.headers);
+		for (const [key, val] of securityHeaders) {
+			headers.set(key, val);
+		}
+		return new Response(response.body, {
+			status: response.status,
+			statusText: response.statusText,
+			headers
+		});
+	}
+};
+
+export const handleError: HandleServerError = ({ error, event, status, message }) => {
+	const requestId = event.locals?.requestId || getRequestId(event.request);
+	logEvent('error', 'http.unhandled_error', {
+		requestId,
+		method: event.request.method,
+		path: event.url.pathname,
+		status,
+		message,
+		error
+	});
+
+	return {
+		message:
+			status >= 500
+				? 'Ocurrió un error inesperado. Intenta nuevamente en unos momentos.'
+				: message,
+		errorId: requestId
+	};
 };

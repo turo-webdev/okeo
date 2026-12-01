@@ -175,6 +175,7 @@
 		if (platform === 'whatsapp') return 'WhatsApp';
 		if (platform === 'instagram') return 'Instagram';
 		if (platform === 'facebook') return 'Messenger';
+		if (platform === 'googlebusiness') return 'Google Business';
 		return platform;
 	}
 
@@ -251,24 +252,25 @@
 </svelte:head>
 
 {#if !data.denied}
-	<div class="flex min-h-0 flex-1 overflow-hidden">
-		<div class="flex-1 overflow-y-auto px-5 pt-7 pb-14 sm:px-9">
-			<div class="max-w-xl">
+	<div class="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 overflow-hidden px-4 pt-2 pb-4 sm:px-6">
+		<div class="flex-1 overflow-y-auto rounded-[24px] border border-border bg-card px-5 pt-7 pb-12 sm:px-9">
+			<div class="mx-auto max-w-xl">
 				<header>
-					<h1 class="text-[28px] font-semibold tracking-tight text-ink">Ajustes</h1>
-					<p class="mt-1 text-sm text-ink-muted">Lo esencial de tu espacio.</p>
+					<h1 class="text-[26px] font-semibold tracking-tight text-ink">Ajustes</h1>
+					<p class="mt-1 text-sm text-ink-secondary">Lo esencial de tu espacio.</p>
 				</header>
 
-				<!-- Lista limpia de ajustes (08_Ajustes.png) -->
-				<div class="mt-9 divide-y divide-border border-b border-border">
+				<div class="mt-8 divide-y divide-border border-b border-border">
 					<button
 						type="button"
 						onclick={() => (activePanel = 'workspace')}
-						class="flex w-full items-center justify-between py-5 text-left transition-colors hover:bg-sidebar/50"
+						class="flex w-full items-center justify-between py-5 text-left transition-colors hover:bg-surface/50"
 					>
 						<div>
 							<p class="text-sm font-semibold text-ink">Workspace</p>
-							<p class="mt-1 text-xs text-ink-muted">{data.org.name}</p>
+							<p class="mt-1 text-xs text-ink-secondary">
+								{data.org.name} · {data.org.timezone}
+							</p>
 						</div>
 						<ChevronRight class="size-4 text-ink-muted" aria-hidden="true" />
 					</button>
@@ -389,15 +391,58 @@
 							name="language"
 							disabled={!canManage}
 							value={data.org.language}
-							class="mt-1.5 h-10 w-full rounded-lg border border-border px-2.5 text-sm"
+							class="mt-1.5 h-10 w-full rounded-xl border border-border bg-canvas px-2.5 text-sm"
 						>
 							<option value="es">Español</option>
 							<option value="en">English</option>
 						</select>
 					</div>
 				</div>
+				<div>
+					<label for="ws-tz" class="block text-xs text-ink-muted">Zona horaria (IANA)</label>
+					<select
+						id="ws-tz"
+						name="timezone"
+						disabled={!canManage}
+						value={data.org.timezone || 'America/Mexico_City'}
+						class="mt-1.5 h-10 w-full rounded-xl border border-border bg-canvas px-2.5 text-sm"
+					>
+						{#each [
+							'America/Mexico_City',
+							'America/Monterrey',
+							'America/Cancun',
+							'America/Tijuana',
+							'America/Bogota',
+							'America/Lima',
+							'America/Santiago',
+							'America/Argentina/Buenos_Aires',
+							'America/New_York',
+							'America/Los_Angeles',
+							'Europe/Madrid',
+							'UTC'
+						] as tz (tz)}
+							<option value={tz}>{tz}</option>
+						{/each}
+						{#if data.org.timezone && ![
+							'America/Mexico_City',
+							'America/Monterrey',
+							'America/Cancun',
+							'America/Tijuana',
+							'America/Bogota',
+							'America/Lima',
+							'America/Santiago',
+							'America/Argentina/Buenos_Aires',
+							'America/New_York',
+							'America/Los_Angeles',
+							'Europe/Madrid',
+							'UTC'
+						].includes(data.org.timezone)}
+							<option value={data.org.timezone}>{data.org.timezone}</option>
+						{/if}
+					</select>
+				</div>
 				{#if canManage}
-					<button type="submit" class="h-10 w-full rounded-lg bg-cta text-sm font-medium text-white hover:bg-cta-hover">
+					<button type="submit" class="h-10 w-full rounded-full bg-cta text-sm font-medium text-white hover:bg-cta-hover">
 						Guardar workspace
 					</button>
 				{/if}
@@ -545,8 +590,8 @@
 					{#if activeChannelsCount < data.org.channel_slots}
 						<div class="mt-4 space-y-2 border-t border-border pt-4">
 							<p class="text-xs font-medium text-ink">Conectar nuevo canal</p>
-							<div class="grid grid-cols-3 gap-2">
-								{#each ['whatsapp', 'instagram', 'facebook'] as const as platform}
+							<div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+								{#each ['whatsapp', 'instagram', 'facebook', 'googlebusiness'] as const as platform}
 									<button
 										type="button"
 										disabled={connectingKey !== null}
@@ -554,7 +599,7 @@
 										class="flex items-center justify-center gap-1.5 rounded-lg border border-border px-2.5 py-2 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
 									>
 										<ChannelIcon {platform} class="size-3.5 text-ink-muted" />
-										<span>{connectingKey === platform ? '...' : platformLabel(platform)}</span>
+										<span class="truncate">{connectingKey === platform ? '...' : platformLabel(platform)}</span>
 									</button>
 								{/each}
 							</div>

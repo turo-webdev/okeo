@@ -265,8 +265,16 @@ export function revalidateWorkspaceViewNow(
 	revalidateViewInBackground(userId, orgSlug, view, loadNonce);
 }
 
-export function patchWorkspaceAiMode(orgSlug: string, autoReplyEnabled: boolean): void {
+export function patchWorkspaceAiMode(orgSlug: string, modeOrAutoReply: 'copilot' | 'auto' | 'paused' | boolean): void {
 	if (!browser) return;
+	const patch =
+		typeof modeOrAutoReply === 'boolean'
+			? { enabled: true, auto_reply_enabled: modeOrAutoReply }
+			: modeOrAutoReply === 'paused'
+				? { enabled: false, auto_reply_enabled: false }
+				: modeOrAutoReply === 'auto'
+					? { enabled: true, auto_reply_enabled: true }
+					: { enabled: true, auto_reply_enabled: false };
 	for (const [k, entry] of viewCache.entries()) {
 		const parts = k.split(':');
 		if (parts.length < 3 || parts[1] !== orgSlug || parts[2] !== 'ai') continue;
@@ -276,7 +284,7 @@ export function patchWorkspaceAiMode(orgSlug: string, autoReplyEnabled: boolean)
 			...payload,
 			aiSettings: {
 				...payload.aiSettings,
-				auto_reply_enabled: autoReplyEnabled
+				...patch
 			}
 		};
 		entry.data = nextPayload;

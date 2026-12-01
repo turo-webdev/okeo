@@ -60,7 +60,12 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 			stages: snapshot.stages,
 			timelineEvents: snapshot.timelineEvents,
 			channels: snapshot.channels,
-			members: snapshot.members
+			members: snapshot.members,
+			comments: snapshot.publicComments,
+			reviews: snapshot.reviews,
+			posts: snapshot.contentPosts,
+			campaigns: snapshot.adCampaigns,
+			knowledgeDocsCount: snapshot.knowledgeDocuments.length
 		},
 		pipeline: {
 			stages: snapshot.stages,
@@ -68,7 +73,10 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 			contacts: snapshot.contacts,
 			notes: snapshot.notes,
 			timelineEvents: snapshot.timelineEvents,
-			members: snapshot.members
+			members: snapshot.members,
+			posts: snapshot.contentPosts,
+			campaigns: snapshot.adCampaigns,
+			conversations: snapshot.conversations
 		},
 		contacts: {
 			contacts: snapshot.contacts,

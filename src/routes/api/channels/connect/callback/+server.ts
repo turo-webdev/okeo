@@ -26,6 +26,7 @@ import type { Platform } from '$lib/types/domain';
 function defaultDisplayName(platform: Platform): string {
 	if (platform === 'whatsapp') return 'WhatsApp';
 	if (platform === 'instagram') return 'Instagram';
+	if (platform === 'googlebusiness') return 'Google Business';
 	return 'Messenger';
 }
 

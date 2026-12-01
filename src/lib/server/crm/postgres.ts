@@ -18,16 +18,20 @@ import {
 	TRIAL_KB_DOCUMENT_LIMIT
 } from '$lib/server/billing/plans';
 import { getChannelProvider } from '$lib/server/channels/zernio';
+import { buildCanonicalOrgSlug, extractOrgPublicId, generateOrgPublicId } from './org-slug';
 import { deletePrivateStorageFile } from '$lib/server/storage';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { Database, Json } from '$lib/types/database.types';
 import {
 	hasMinRole,
+	type AdCampaign,
+	type AiMode,
 	type AiSettings,
 	type ConnectedChannel,
 	type Contact,
 	type ContactIdentity,
 	type ContactNote,
+	type ContentPost,
 	type Conversation,
 	type Deal,
 	type DemoLeadState,
@@ -43,6 +47,8 @@ import {
 	type PipelineStage,
 	type Platform,
 	type Profile,
+	type PublicComment,
+	type Review,
 	type RoleChangeRequest,
 	type TimelineEvent
 } from '$lib/types/domain';
@@ -169,11 +175,13 @@ function mapProfile(row: Tables['profiles']['Row']): Profile {
 function mapOrganization(row: Tables['organizations']['Row']): Organization {
 	return {
 		id: row.id,
+		public_id: row.public_id,
 		name: row.name,
 		slug: row.slug,
 		industry: row.industry,
 		language: row.language,
 		currency: row.currency,
+		timezone: row.timezone ?? 'America/Mexico_City',
 		zernio_profile_id: row.zernio_profile_id ?? '',
 		subscription_status: row.subscription_status as Organization['subscription_status'],
 		billing_mode: row.billing_mode as Organization['billing_mode'],
@@ -268,6 +276,11 @@ function mapConversation(row: Tables['conversations']['Row']): Conversation {
 		last_message_at: row.last_message_at,
 		display_time: formatDisplayTime(row.last_message_at),
 		unread_count: row.unread_count,
+		source_post_id: row.source_post_id ?? null,
+		source_ad_id: row.source_ad_id ?? null,
+		source_comment_id: row.source_comment_id ?? null,
+		origin_type: (row.origin_type as Conversation['origin_type']) ?? 'direct',
+		origin_label: row.origin_label ?? null,
 		created_at: row.created_at,
 		updated_at: row.updated_at
 	};
@@ -327,6 +340,107 @@ function mapDeal(row: Tables['deals']['Row']): Deal {
 			!Array.isArray(row.qualification_data)
 				? (row.qualification_data as Record<string, unknown>)
 				: {},
+		source_post_id: row.source_post_id ?? null,
+		source_ad_id: row.source_ad_id ?? null,
+		source_comment_id: row.source_comment_id ?? null,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+function mapContentPost(row: Tables['content_posts']['Row']): ContentPost {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		title: row.title,
+		caption: row.caption,
+		channel_ids: row.channel_ids ?? [],
+		platform: row.platform as ContentPost['platform'],
+		media_urls: Array.isArray(row.media_urls)
+			? row.media_urls.filter((u): u is string => typeof u === 'string')
+			: [],
+		status: row.status as ContentPost['status'],
+		scheduled_at: row.scheduled_at,
+		published_at: row.published_at,
+		timezone: row.timezone,
+		external_post_id: row.external_post_id,
+		publish_error: row.publish_error,
+		is_demo: row.is_demo,
+		created_by: row.created_by,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+function mapAdCampaign(row: Tables['ad_campaigns']['Row']): AdCampaign {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		source_post_id: row.source_post_id,
+		name: row.name,
+		platform: row.platform as AdCampaign['platform'],
+		objective: row.objective as AdCampaign['objective'],
+		currency: row.currency,
+		daily_budget_cents: row.daily_budget_cents,
+		duration_days: row.duration_days,
+		status: row.status as AdCampaign['status'],
+		external_campaign_id: row.external_campaign_id,
+		external_ad_id: row.external_ad_id,
+		external_ad_account_id: row.external_ad_account_id,
+		external_account_id: row.external_account_id,
+		metrics:
+			typeof row.metrics === 'object' && row.metrics !== null && !Array.isArray(row.metrics)
+				? (row.metrics as Record<string, unknown>)
+				: {},
+		starts_at: row.starts_at,
+		ends_at: row.ends_at,
+		is_demo: row.is_demo,
+		created_by: row.created_by,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+function mapPublicComment(row: Tables['public_comments']['Row']): PublicComment {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		channel_id: row.channel_id,
+		post_id: row.post_id,
+		contact_id: row.contact_id,
+		dm_conversation_id: row.dm_conversation_id,
+		external_comment_id: row.external_comment_id,
+		external_post_id: row.external_post_id,
+		platform: row.platform as PublicComment['platform'],
+		author_name: row.author_name,
+		author_handle: row.author_handle,
+		body: row.body,
+		public_reply: row.public_reply,
+		public_reply_status: row.public_reply_status as PublicComment['public_reply_status'],
+		public_replied_at: row.public_replied_at,
+		status: row.status as PublicComment['status'],
+		assigned_to: row.assigned_to,
+		is_demo: row.is_demo,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+function mapReview(row: Tables['reviews']['Row']): Review {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		channel_id: row.channel_id,
+		external_review_id: row.external_review_id,
+		provider_platform: row.provider_platform as Review['provider_platform'],
+		author_name: row.author_name,
+		rating: row.rating,
+		body: row.body,
+		public_reply: row.public_reply,
+		reply_status: row.reply_status as Review['reply_status'],
+		replied_at: row.replied_at,
+		replied_by: row.replied_by,
+		is_demo: row.is_demo,
 		created_at: row.created_at,
 		updated_at: row.updated_at
 	};
@@ -479,7 +593,7 @@ function buildTimelineEvents(
 		organization_id: organizationId,
 		contact_id: c.contact_id,
 		deal_id: deals.find((d) => d.contact_id === c.contact_id)?.id ?? null,
-		title: `Conversación por ${c.platform === 'whatsapp' ? 'WhatsApp' : c.platform === 'instagram' ? 'Instagram' : 'Messenger'}`,
+		title: `Conversación por ${c.platform === 'whatsapp' ? 'WhatsApp' : c.platform === 'instagram' ? 'Instagram' : c.platform === 'googlebusiness' ? 'Google Business' : 'Messenger'}`,
 		detail: c.last_message_preview || 'Conversación activa',
 		timestamp_label: `${formatDayGroup(c.last_message_at)}, ${c.display_time}`,
 		created_at: c.created_at
@@ -503,8 +617,17 @@ export async function pgGetOrganizationBySlug(
 		.select('*')
 		.eq('slug', slug)
 		.maybeSingle();
-	if (error || !data) return null;
-	return mapOrganization(data);
+	if (!error && data) return mapOrganization(data);
+
+	const pubId = extractOrgPublicId(slug);
+	if (!pubId) return null;
+	const { data: byPublicId, error: pubErr } = await supabase
+		.from('organizations')
+		.select('*')
+		.eq('public_id', pubId)
+		.maybeSingle();
+	if (pubErr || !byPublicId) return null;
+	return mapOrganization(byPublicId);
 }
 
 export async function pgGetOrganizationById(
@@ -621,15 +744,33 @@ export async function pgGetWorkspaceAccessBySlug(
 		.eq('organizations.slug', slug)
 		.maybeSingle();
 
-	const orgRow = !error && data ? unwrapSingle(data.organizations) : null;
-	if (!data || !orgRow) {
+	let row = !error ? data : null;
+	let orgRow = row ? unwrapSingle(row.organizations) : null;
+
+	if (!row || !orgRow) {
+		const pubId = extractOrgPublicId(slug);
+		if (pubId) {
+			const { data: pubData, error: pubErr } = await supabase
+				.from('organization_members')
+				.select('role, organizations!inner(*)')
+				.eq('user_id', userId)
+				.eq('organizations.public_id', pubId)
+				.maybeSingle();
+			if (!pubErr && pubData) {
+				row = pubData;
+				orgRow = unwrapSingle(pubData.organizations);
+			}
+		}
+	}
+
+	if (!row || !orgRow) {
 		return { authorized: false, deniedOrgName: slug };
 	}
 
 	return {
 		authorized: true,
 		org: mapOrganization(orgRow),
-		role: data.role as OrgRole
+		role: row.role as OrgRole
 	};
 }
 
@@ -703,7 +844,12 @@ export async function pgGetInboxPageData(
 		msgsRes,
 		notesRes,
 		dealsRes,
-		stagesRes
+		stagesRes,
+		commentsRes,
+		reviewsRes,
+		postsRes,
+		campaignsRes,
+		kbCountRes
 	] = await Promise.all([
 		membersPromise,
 		channelsPromise,
@@ -740,7 +886,35 @@ export async function pgGetInboxPageData(
 			.from('pipeline_stages')
 			.select('*')
 			.eq('organization_id', organizationId)
-			.order('position', { ascending: true })
+			.order('position', { ascending: true }),
+		supabase
+			.from('public_comments')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: false })
+			.limit(50),
+		supabase
+			.from('reviews')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: false })
+			.limit(50),
+		supabase
+			.from('content_posts')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: false })
+			.limit(50),
+		supabase
+			.from('ad_campaigns')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: false })
+			.limit(50),
+		supabase
+			.from('knowledge_documents')
+			.select('id', { count: 'exact', head: true })
+			.eq('organization_id', organizationId)
 	]);
 
 	const profileNames = buildProfileNameMap(members);
@@ -751,6 +925,10 @@ export async function pgGetInboxPageData(
 	const notes = (notesRes.data ?? []).map((n) => mapNoteRow(n, profileNames));
 	const deals = (dealsRes.data ?? []).map(mapDeal);
 	const stages = (stagesRes.data ?? []).map(mapStage);
+	const comments = (commentsRes.data ?? []).map(mapPublicComment);
+	const reviews = (reviewsRes.data ?? []).map(mapReview);
+	const posts = (postsRes.data ?? []).map(mapContentPost);
+	const campaigns = (campaignsRes.data ?? []).map(mapAdCampaign);
 	const timelineEvents = buildTimelineEvents(organizationId, conversations, deals);
 
 	return {
@@ -763,7 +941,12 @@ export async function pgGetInboxPageData(
 		notes,
 		deals,
 		stages,
-		timelineEvents
+		timelineEvents,
+		comments,
+		reviews,
+		posts,
+		campaigns,
+		knowledgeDocsCount: kbCountRes.count ?? 0
 	};
 }
 
@@ -772,35 +955,48 @@ export async function pgGetPipelinePageData(
 	organizationId: string,
 	membersPromise: Promise<OrganizationMember[]>
 ) {
-	const [members, stagesRes, dealsRes, contactsRes, notesRes, convsRes] = await Promise.all([
-		membersPromise,
-		supabase
-			.from('pipeline_stages')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.order('position', { ascending: true }),
-		supabase
-			.from('deals')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.order('position', { ascending: true }),
-		supabase
-			.from('contacts')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.order('created_at', { ascending: false }),
-		supabase
-			.from('contact_notes')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.order('created_at', { ascending: false }),
-		supabase
-			.from('conversations')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.order('last_message_at', { ascending: false })
-			.limit(20)
-	]);
+	const [members, stagesRes, dealsRes, contactsRes, notesRes, convsRes, postsRes, campaignsRes] =
+		await Promise.all([
+			membersPromise,
+			supabase
+				.from('pipeline_stages')
+				.select('*')
+				.eq('organization_id', organizationId)
+				.order('position', { ascending: true }),
+			supabase
+				.from('deals')
+				.select('*')
+				.eq('organization_id', organizationId)
+				.order('position', { ascending: true }),
+			supabase
+				.from('contacts')
+				.select('*')
+				.eq('organization_id', organizationId)
+				.order('created_at', { ascending: false }),
+			supabase
+				.from('contact_notes')
+				.select('*')
+				.eq('organization_id', organizationId)
+				.order('created_at', { ascending: false }),
+			supabase
+				.from('conversations')
+				.select('*')
+				.eq('organization_id', organizationId)
+				.order('last_message_at', { ascending: false })
+				.limit(50),
+			supabase
+				.from('content_posts')
+				.select('*')
+				.eq('organization_id', organizationId)
+				.order('created_at', { ascending: false })
+				.limit(50),
+			supabase
+				.from('ad_campaigns')
+				.select('*')
+				.eq('organization_id', organizationId)
+				.order('created_at', { ascending: false })
+				.limit(50)
+		]);
 
 	const profileNames = buildProfileNameMap(members);
 	const stages = (stagesRes.data ?? []).map(mapStage);
@@ -808,9 +1004,11 @@ export async function pgGetPipelinePageData(
 	const contacts = (contactsRes.data ?? []).map(mapContact);
 	const notes = (notesRes.data ?? []).map((n) => mapNoteRow(n, profileNames));
 	const conversations = (convsRes.data ?? []).map(mapConversation);
+	const posts = (postsRes.data ?? []).map(mapContentPost);
+	const campaigns = (campaignsRes.data ?? []).map(mapAdCampaign);
 	const timelineEvents = buildTimelineEvents(organizationId, conversations, deals);
 
-	return { members, stages, deals, contacts, notes, timelineEvents };
+	return { members, stages, deals, contacts, notes, timelineEvents, posts, campaigns, conversations };
 }
 
 export async function pgGetContactsPageData(
@@ -1175,7 +1373,11 @@ export async function pgGetWorkspaceSnapshot(
 		aiRes,
 		kbRes,
 		usageRes,
-		invitesRes
+		invitesRes,
+		postsRes,
+		campaignsRes,
+		commentsRes,
+		reviewsRes
 	] = await Promise.all([
 		pgListWorkspaceMembers(supabase, organizationId),
 		pgListWorkspaceChannels(supabase, organizationId),
@@ -1234,7 +1436,31 @@ export async function pgGetWorkspaceSnapshot(
 			.from('organization_invitations')
 			.select('*')
 			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: false }),
+		supabase
+			.from('content_posts')
+			.select('*')
+			.eq('organization_id', organizationId)
 			.order('created_at', { ascending: false })
+			.limit(50),
+		supabase
+			.from('ad_campaigns')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: false })
+			.limit(50),
+		supabase
+			.from('public_comments')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: false })
+			.limit(50),
+		supabase
+			.from('reviews')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: false })
+			.limit(50)
 	]);
 
 	const profileNames = buildProfileNameMap(members);
@@ -1260,6 +1486,10 @@ export async function pgGetWorkspaceSnapshot(
 	const invitations: OrganizationInvitation[] = (invitesRes.data ?? []).map((inv) =>
 		mapInvitationRow(inv, org, profileNames)
 	);
+	const contentPosts: ContentPost[] = (postsRes.data ?? []).map(mapContentPost);
+	const adCampaigns: AdCampaign[] = (campaignsRes.data ?? []).map(mapAdCampaign);
+	const publicComments: PublicComment[] = (commentsRes.data ?? []).map(mapPublicComment);
+	const reviews: Review[] = (reviewsRes.data ?? []).map(mapReview);
 	const roleChangeRequests: RoleChangeRequest[] = [];
 	const timelineEvents: TimelineEvent[] = buildTimelineEvents(organizationId, conversations, deals);
 	const activeChannelsCount = channels.filter((c) => c.status === 'active').length;
@@ -1283,7 +1513,11 @@ export async function pgGetWorkspaceSnapshot(
 		usageSummary,
 		invitations,
 		roleChangeRequests,
-		timelineEvents
+		timelineEvents,
+		contentPosts,
+		adCampaigns,
+		publicComments,
+		reviews
 	};
 }
 
@@ -1313,54 +1547,50 @@ export async function pgCreateWorkspace(params: {
 		{ onConflict: 'id', ignoreDuplicates: true }
 	);
 
-	const baseSlug =
-		params.name
-			.toLowerCase()
-			.normalize('NFD')
-			.replace(/[\u0300-\u036f]/g, '')
-			.replace(/[^a-z0-9]+/g, '-')
-			.replace(/(^-|-$)/g, '') || 'mi-espacio';
-
-	let slug = baseSlug;
-	let suffix = 2;
-	while (true) {
-		const { data: existing } = await admin
-			.from('organizations')
-			.select('id')
-			.eq('slug', slug)
-			.maybeSingle();
-		if (!existing) break;
-		slug = `${baseSlug}-${suffix++}`;
-	}
-
 	const { profileId } = await getChannelProvider().createProfile(params.name);
 	const nowIso = new Date().toISOString();
 	const trialEnd = new Date(Date.now() + TRIAL_DAYS * 86400_000).toISOString();
 
-	const { data: orgRow, error: orgError } = await admin
-		.from('organizations')
-		.insert({
-			name: params.name,
-			slug,
-			industry: params.industry || 'Servicios profesionales',
-			language: params.language,
-			currency: 'MXN',
-			zernio_profile_id: profileId,
-			subscription_status: 'trialing',
-			billing_mode: 'trial',
-			channel_slots: 1,
-			included_ai_replies_per_channel: 1000,
-			ai_overage_enabled: false,
-			kb_document_limit: TRIAL_KB_DOCUMENT_LIMIT,
-			trial_ends_at: trialEnd,
-			current_period_start: nowIso,
-			current_period_end: trialEnd
-		})
-		.select('*')
-		.single();
+	let orgRow: Tables['organizations']['Row'] | null = null;
+	let lastError: string | undefined;
+	for (let attempt = 0; attempt < 5; attempt++) {
+		const publicId = generateOrgPublicId();
+		const slug = buildCanonicalOrgSlug(params.name, publicId);
+		const { data, error: orgError } = await admin
+			.from('organizations')
+			.insert({
+				public_id: publicId,
+				name: params.name,
+				slug,
+				industry: params.industry || 'Servicios profesionales',
+				language: params.language,
+				currency: 'MXN',
+				zernio_profile_id: profileId,
+				subscription_status: 'trialing',
+				billing_mode: 'trial',
+				channel_slots: 1,
+				included_ai_replies_per_channel: 1000,
+				ai_overage_enabled: false,
+				kb_document_limit: TRIAL_KB_DOCUMENT_LIMIT,
+				trial_ends_at: trialEnd,
+				current_period_start: nowIso,
+				current_period_end: trialEnd
+			})
+			.select('*')
+			.single();
 
-	if (orgError || !orgRow) {
-		throw new Error(orgError?.message ?? 'No se pudo crear el workspace en Supabase');
+		if (!orgError && data) {
+			orgRow = data;
+			break;
+		}
+		lastError = orgError?.message;
+		if (orgError?.code !== '23505') {
+			break;
+		}
+	}
+
+	if (!orgRow) {
+		throw new Error(lastError ?? 'No se pudo crear el workspace en Supabase');
 	}
 
 	await admin.from('organization_members').insert({
@@ -1671,6 +1901,10 @@ export async function pgCreateDeal(
 		dealType: string;
 		valueAmount: number;
 		ownerUserId: string | null;
+		conversationId?: string | null;
+		sourcePostId?: string | null;
+		sourceAdId?: string | null;
+		sourceCommentId?: string | null;
 	}
 ): Promise<Deal> {
 	const [{ data: stage }, { data: contact }, { data: org }] = await Promise.all([
@@ -1703,13 +1937,13 @@ export async function pgCreateDeal(
 		.limit(1)
 		.maybeSingle();
 
-	const { data: conv } = await supabase
+	const convQuery = supabase
 		.from('conversations')
-		.select('id')
-		.eq('organization_id', params.organizationId)
-		.eq('contact_id', contact.id)
-		.limit(1)
-		.maybeSingle();
+		.select('id, source_post_id, source_ad_id, source_comment_id')
+		.eq('organization_id', params.organizationId);
+	const { data: conv } = params.conversationId
+		? await convQuery.eq('id', params.conversationId).maybeSingle()
+		: await convQuery.eq('contact_id', contact.id).limit(1).maybeSingle();
 
 	const { data: inserted, error } = await supabase
 		.from('deals')
@@ -1727,7 +1961,10 @@ export async function pgCreateDeal(
 			position: (topDeal?.position ?? 0) + 1000,
 			last_moved_by: 'human',
 			next_step_title: 'Definir siguiente paso',
-			next_step_at: new Date().toISOString()
+			next_step_at: new Date().toISOString(),
+			source_post_id: params.sourcePostId ?? conv?.source_post_id ?? null,
+			source_ad_id: params.sourceAdId ?? conv?.source_ad_id ?? null,
+			source_comment_id: params.sourceCommentId ?? conv?.source_comment_id ?? null
 		})
 		.select('*')
 		.single();
@@ -1841,11 +2078,20 @@ export async function pgUpdateContact(
 export async function pgUpdateAiMode(
 	supabase: DbClient,
 	organizationId: string,
-	autoReplyEnabled: boolean
+	modeOrAutoReply: AiMode | boolean
 ): Promise<AiSettings> {
+	const patch =
+		typeof modeOrAutoReply === 'boolean'
+			? { enabled: true, auto_reply_enabled: modeOrAutoReply }
+			: modeOrAutoReply === 'paused'
+				? { enabled: false, auto_reply_enabled: false }
+				: modeOrAutoReply === 'auto'
+					? { enabled: true, auto_reply_enabled: true }
+					: { enabled: true, auto_reply_enabled: false };
+
 	const { data, error } = await supabase
 		.from('ai_settings')
-		.update({ auto_reply_enabled: autoReplyEnabled })
+		.update(patch)
 		.eq('organization_id', organizationId)
 		.select('*')
 		.single();
@@ -2500,16 +2746,39 @@ export async function pgUpdateWorkspaceInfo(
 		industry: string;
 		currency: 'MXN' | 'USD';
 		language: 'es' | 'en';
+		timezone?: string;
 	}
 ): Promise<Organization> {
+	const { data: currentOrg, error: findErr } = await supabase
+		.from('organizations')
+		.select('public_id, slug')
+		.eq('id', params.organizationId)
+		.maybeSingle();
+	if (findErr || !currentOrg) {
+		throw new Error(findErr?.message ?? 'Organización no encontrada');
+	}
+
+	const nextSlug = buildCanonicalOrgSlug(params.name, currentOrg.public_id);
+	const patch: {
+		name: string;
+		slug: string;
+		industry: string;
+		currency: 'MXN' | 'USD';
+		language: 'es' | 'en';
+		timezone?: string;
+	} = {
+		name: params.name,
+		slug: nextSlug,
+		industry: params.industry,
+		currency: params.currency,
+		language: params.language
+	};
+	if (params.timezone) {
+		patch.timezone = params.timezone;
+	}
 	const { data, error } = await supabase
 		.from('organizations')
-		.update({
-			name: params.name,
-			industry: params.industry,
-			currency: params.currency,
-			language: params.language
-		})
+		.update(patch)
 		.eq('id', params.organizationId)
 		.select('*')
 		.single();
@@ -2808,6 +3077,14 @@ export async function pgTryClaimZernioWebhookEvent(
 	}
 	console.warn('[webhook/zernio] No se pudo registrar event_id en zernio_webhook_events:', error.message);
 	return true;
+}
+
+export async function pgReleaseZernioWebhookEvent(eventId: string): Promise<void> {
+	const cleanId = eventId.trim();
+	if (!cleanId) return;
+
+	const admin = requireAdminDb();
+	await admin.from('zernio_webhook_events').delete().eq('event_id', cleanId);
 }
 
 export async function pgIngestInboundWebhookMessage(params: {
@@ -3267,4 +3544,1153 @@ export async function pgSyncDemoLeadStageFromAi(
 		stageName: targetStage.name,
 		stageSlug: targetStage.slug
 	};
+}
+
+export async function pgReplyToPublicComment(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		commentId: string;
+		replyText: string;
+		replyStatus?: PublicComment['public_reply_status'];
+	}
+): Promise<PublicComment> {
+	const { data: existing, error: findErr } = await supabase
+		.from('public_comments')
+		.select('*')
+		.eq('id', params.commentId)
+		.eq('organization_id', params.organizationId)
+		.maybeSingle();
+	if (findErr || !existing) throw new Error('Comentario no encontrado');
+
+	const nowIso = new Date().toISOString();
+	const replyStatus =
+		params.replyStatus ?? (existing.is_demo ? 'demo_local' : 'published');
+	const { data, error } = await supabase
+		.from('public_comments')
+		.update({
+			public_reply: params.replyText,
+			public_reply_status: replyStatus,
+			public_replied_at: nowIso,
+			updated_at: nowIso
+		})
+		.eq('id', params.commentId)
+		.eq('organization_id', params.organizationId)
+		.select('*')
+		.single();
+	if (error || !data) throw new Error(error?.message ?? 'No se pudo responder el comentario');
+	return mapPublicComment(data);
+}
+
+export async function pgResolvePublicComment(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		commentId: string;
+		status: PublicComment['status'];
+	}
+): Promise<PublicComment> {
+	const { data, error } = await supabase
+		.from('public_comments')
+		.update({
+			status: params.status,
+			updated_at: new Date().toISOString()
+		})
+		.eq('id', params.commentId)
+		.eq('organization_id', params.organizationId)
+		.select('*')
+		.single();
+	if (error || !data) throw new Error(error?.message ?? 'Comentario no encontrado');
+	return mapPublicComment(data);
+}
+
+export async function pgSendDmFromComment(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		commentId: string;
+		userId: string;
+		userName: string;
+		messageBody: string;
+		externalMessageId?: string | null;
+		messageStatus?: Message['status'];
+	}
+): Promise<{
+	comment: PublicComment;
+	conversation: Conversation;
+	message: Message;
+	contact: Contact;
+}> {
+	const { data: commentRow, error: commentErr } = await supabase
+		.from('public_comments')
+		.select('*')
+		.eq('id', params.commentId)
+		.eq('organization_id', params.organizationId)
+		.maybeSingle();
+	if (commentErr || !commentRow) throw new Error('Comentario no encontrado');
+
+	const nowIso = new Date().toISOString();
+	let contactRow: Tables['contacts']['Row'] | null = null;
+
+	if (commentRow.contact_id) {
+		const { data } = await supabase
+			.from('contacts')
+			.select('*')
+			.eq('id', commentRow.contact_id)
+			.eq('organization_id', params.organizationId)
+			.maybeSingle();
+		contactRow = data;
+	}
+
+	if (!contactRow) {
+		const { data: createdContact, error: contactErr } = await supabase
+			.from('contacts')
+			.insert({
+				organization_id: params.organizationId,
+				name: commentRow.author_name,
+				company: '',
+				role_title: '',
+				owner_user_id: isUuid(params.userId) ? params.userId : null,
+				tags: ['Comentario'],
+				lead_score: 55,
+				lead_summary: `Contacto creado desde comentario en ${commentRow.platform}.`,
+				ai_intent_label: 'Explorando',
+				next_step_title: 'Seguimiento DM'
+			})
+			.select('*')
+			.single();
+		if (contactErr || !createdContact) {
+			throw new Error(contactErr?.message ?? 'No se pudo crear el contacto');
+		}
+		contactRow = createdContact;
+
+		if (commentRow.author_handle) {
+			await supabase.from('contact_identities').insert({
+				organization_id: params.organizationId,
+				contact_id: contactRow.id,
+				platform: commentRow.platform,
+				external_user_id: `${commentRow.platform}_${commentRow.author_handle.replace(/^@/, '')}`,
+				username_or_phone: commentRow.author_handle
+			});
+		}
+	}
+
+	let channelId = commentRow.channel_id;
+	if (channelId) {
+		const { data: ch } = await supabase
+			.from('connected_channels')
+			.select('id')
+			.eq('id', channelId)
+			.eq('organization_id', params.organizationId)
+			.maybeSingle();
+		if (!ch) channelId = null;
+	}
+	if (!channelId) {
+		const { data: platCh } = await supabase
+			.from('connected_channels')
+			.select('id')
+			.eq('organization_id', params.organizationId)
+			.eq('platform', commentRow.platform)
+			.limit(1)
+			.maybeSingle();
+		channelId = platCh?.id ?? null;
+	}
+	if (!channelId) {
+		const { data: anyCh } = await supabase
+			.from('connected_channels')
+			.select('id')
+			.eq('organization_id', params.organizationId)
+			.limit(1)
+			.maybeSingle();
+		channelId = anyCh?.id ?? null;
+	}
+	if (!channelId) throw new Error('No hay canal conectado para enviar DM');
+
+	let convRow: Tables['conversations']['Row'] | null = null;
+	if (commentRow.dm_conversation_id) {
+		const { data } = await supabase
+			.from('conversations')
+			.select('*')
+			.eq('id', commentRow.dm_conversation_id)
+			.eq('organization_id', params.organizationId)
+			.maybeSingle();
+		convRow = data;
+	}
+
+	if (!convRow) {
+		let postTitle: string | null = null;
+		if (commentRow.post_id) {
+			const { data: postRow } = await supabase
+				.from('content_posts')
+				.select('title')
+				.eq('id', commentRow.post_id)
+				.eq('organization_id', params.organizationId)
+				.maybeSingle();
+			postTitle = postRow?.title ?? null;
+		}
+		const { data: createdConv, error: convErr } = await supabase
+			.from('conversations')
+			.insert({
+				organization_id: params.organizationId,
+				channel_id: channelId,
+				contact_id: contactRow.id,
+				external_thread_id: `thr_cmt_${commentRow.id}`,
+				platform: commentRow.platform,
+				status: 'open',
+				assigned_to: isUuid(params.userId) ? params.userId : null,
+				needs_reply: false,
+				ai_paused: true,
+				ai_handoff_reason: 'DM iniciado desde comentario',
+				last_inbound_at: nowIso,
+				last_message_preview: params.messageBody.slice(0, 140),
+				last_message_at: nowIso,
+				unread_count: 0,
+				source_post_id: commentRow.post_id,
+				source_comment_id: commentRow.id,
+				origin_type: 'comment',
+				origin_label: postTitle
+					? `Comentario en «${postTitle}»`
+					: `Comentario de ${commentRow.author_handle || commentRow.author_name}`
+			})
+			.select('*')
+			.single();
+		if (convErr || !createdConv) {
+			throw new Error(convErr?.message ?? 'No se pudo iniciar la conversación');
+		}
+		convRow = createdConv;
+	} else {
+		const { data: updatedConv, error: convErr } = await supabase
+			.from('conversations')
+			.update({
+				ai_paused: true,
+				needs_reply: false,
+				last_message_preview: params.messageBody.slice(0, 140),
+				last_message_at: nowIso,
+				updated_at: nowIso
+			})
+			.eq('id', convRow.id)
+			.eq('organization_id', params.organizationId)
+			.select('*')
+			.single();
+		if (convErr || !updatedConv) {
+			throw new Error(convErr?.message ?? 'No se pudo actualizar la conversación');
+		}
+		convRow = updatedConv;
+	}
+
+	const { data: updatedComment, error: updCmtErr } = await supabase
+		.from('public_comments')
+		.update({
+			contact_id: contactRow.id,
+			dm_conversation_id: convRow.id,
+			updated_at: nowIso
+		})
+		.eq('id', commentRow.id)
+		.eq('organization_id', params.organizationId)
+		.select('*')
+		.single();
+	if (updCmtErr || !updatedComment) {
+		throw new Error(updCmtErr?.message ?? 'No se pudo vincular el comentario');
+	}
+
+	const { data: msgRow, error: msgErr } = await supabase
+		.from('messages')
+		.insert({
+			organization_id: params.organizationId,
+			conversation_id: convRow.id,
+			channel_id: channelId,
+			external_message_id: params.externalMessageId ?? null,
+			direction: 'outbound',
+			sender_type: 'agent',
+			sender_user_id: isUuid(params.userId) ? params.userId : null,
+			sender_label: params.userName,
+			body: params.messageBody,
+			attachments: [],
+			status: params.messageStatus ?? 'sent'
+		})
+		.select('*')
+		.single();
+	if (msgErr || !msgRow) {
+		throw new Error(msgErr?.message ?? 'No se pudo guardar el mensaje enviado');
+	}
+
+	return {
+		comment: mapPublicComment(updatedComment),
+		conversation: mapConversation(convRow),
+		message: mapMessage(msgRow),
+		contact: mapContact(contactRow)
+	};
+}
+
+export async function pgReplyToReview(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		reviewId: string;
+		userId: string;
+		replyText: string;
+		replyStatus?: Review['reply_status'];
+	}
+): Promise<Review> {
+	const { data: existing, error: findErr } = await supabase
+		.from('reviews')
+		.select('*')
+		.eq('id', params.reviewId)
+		.eq('organization_id', params.organizationId)
+		.maybeSingle();
+	if (findErr || !existing) throw new Error('Reseña no encontrada');
+
+	const nowIso = new Date().toISOString();
+	const replyStatus =
+		params.replyStatus ?? (existing.is_demo ? 'demo_local' : 'published');
+	const { data, error } = await supabase
+		.from('reviews')
+		.update({
+			public_reply: params.replyText,
+			reply_status: replyStatus,
+			replied_at: nowIso,
+			replied_by: isUuid(params.userId) ? params.userId : null,
+			updated_at: nowIso
+		})
+		.eq('id', params.reviewId)
+		.eq('organization_id', params.organizationId)
+		.select('*')
+		.single();
+	if (error || !data) throw new Error(error?.message ?? 'No se pudo guardar la respuesta');
+	return mapReview(data);
+}
+
+export async function pgGetContentPostById(
+	supabase: DbClient,
+	organizationId: string,
+	postId: string
+): Promise<ContentPost | null> {
+	const { data, error } = await supabase
+		.from('content_posts')
+		.select('*')
+		.eq('id', postId)
+		.eq('organization_id', organizationId)
+		.maybeSingle();
+	if (error || !data) return null;
+	return mapContentPost(data);
+}
+
+export async function pgGetAdCampaignById(
+	supabase: DbClient,
+	organizationId: string,
+	campaignId: string
+): Promise<AdCampaign | null> {
+	const { data, error } = await supabase
+		.from('ad_campaigns')
+		.select('*')
+		.eq('id', campaignId)
+		.eq('organization_id', organizationId)
+		.maybeSingle();
+	if (error || !data) return null;
+	return mapAdCampaign(data);
+}
+
+export async function pgCreateContentPost(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		userId: string;
+		title: string;
+		caption: string;
+		platform: ContentPost['platform'];
+		channelIds?: string[];
+		mediaUrls?: string[];
+		status: ContentPost['status'];
+		scheduledAt?: string | null;
+		timezone?: string;
+		externalPostId?: string | null;
+		publishError?: string | null;
+	}
+): Promise<ContentPost> {
+	const nowIso = new Date().toISOString();
+	const { data, error } = await supabase
+		.from('content_posts')
+		.insert({
+			organization_id: params.organizationId,
+			title: params.title,
+			caption: params.caption,
+			channel_ids: (params.channelIds ?? []).filter(isUuid),
+			platform: params.platform,
+			media_urls: (params.mediaUrls ?? []) as unknown as Json,
+			status: params.status,
+			scheduled_at: params.status === 'scheduled' ? (params.scheduledAt ?? null) : null,
+			published_at: params.status === 'published' ? nowIso : null,
+			timezone: params.timezone ?? 'America/Mexico_City',
+			external_post_id: params.externalPostId ?? null,
+			publish_error: params.publishError ?? null,
+			is_demo: false,
+			created_by: isUuid(params.userId) ? params.userId : null
+		})
+		.select('*')
+		.single();
+	if (error || !data) throw new Error(error?.message ?? 'No se pudo crear la publicación');
+	return mapContentPost(data);
+}
+
+export async function pgUpdateContentPost(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		postId: string;
+		title?: string;
+		caption?: string;
+		platform?: ContentPost['platform'];
+		channelIds?: string[];
+		mediaUrls?: string[];
+		status?: ContentPost['status'];
+		scheduledAt?: string | null;
+		timezone?: string;
+		externalPostId?: string | null;
+		publishError?: string | null;
+	}
+): Promise<ContentPost> {
+	const { data: existing, error: findErr } = await supabase
+		.from('content_posts')
+		.select('*')
+		.eq('id', params.postId)
+		.eq('organization_id', params.organizationId)
+		.maybeSingle();
+	if (findErr || !existing) throw new Error('Publicación no encontrada');
+
+	const nowIso = new Date().toISOString();
+	const patch: Tables['content_posts']['Update'] = { updated_at: nowIso };
+	if (params.title !== undefined) patch.title = params.title;
+	if (params.caption !== undefined) patch.caption = params.caption;
+	if (params.platform !== undefined) patch.platform = params.platform;
+	if (params.channelIds !== undefined) patch.channel_ids = params.channelIds.filter(isUuid);
+	if (params.mediaUrls !== undefined) patch.media_urls = params.mediaUrls as unknown as Json;
+	if (params.timezone !== undefined) patch.timezone = params.timezone;
+	if (params.externalPostId !== undefined) patch.external_post_id = params.externalPostId;
+	if (params.publishError !== undefined) patch.publish_error = params.publishError;
+	if (params.status !== undefined) {
+		patch.status = params.status;
+		if (params.status === 'published' && !existing.published_at) {
+			patch.published_at = nowIso;
+		}
+		if (params.status === 'draft') {
+			patch.scheduled_at = null;
+		}
+	}
+	if (params.scheduledAt !== undefined) {
+		patch.scheduled_at = params.scheduledAt;
+	}
+
+	const { data, error } = await supabase
+		.from('content_posts')
+		.update(patch)
+		.eq('id', params.postId)
+		.eq('organization_id', params.organizationId)
+		.select('*')
+		.single();
+	if (error || !data) throw new Error(error?.message ?? 'No se pudo actualizar la publicación');
+	return mapContentPost(data);
+}
+
+export async function pgDeleteContentPost(
+	supabase: DbClient,
+	params: { organizationId: string; postId: string }
+): Promise<void> {
+	const { error } = await supabase
+		.from('content_posts')
+		.delete()
+		.eq('id', params.postId)
+		.eq('organization_id', params.organizationId);
+	if (error) throw new Error(error.message ?? 'No se pudo eliminar la publicación');
+}
+
+export async function pgCreateAdCampaign(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		userId: string;
+		sourcePostId?: string | null;
+		name: string;
+		platform: AdCampaign['platform'];
+		objective: AdCampaign['objective'];
+		currency: 'MXN' | 'USD';
+		dailyBudgetAmount: number;
+		durationDays: number;
+		audienceLabel?: string;
+		status: AdCampaign['status'];
+		externalCampaignId?: string | null;
+		externalAdId?: string | null;
+		externalAdAccountId?: string | null;
+		externalAccountId?: string | null;
+		extraMetrics?: Record<string, unknown>;
+	}
+): Promise<AdCampaign> {
+	if (params.sourcePostId) {
+		const { data: post } = await supabase
+			.from('content_posts')
+			.select('id')
+			.eq('id', params.sourcePostId)
+			.eq('organization_id', params.organizationId)
+			.maybeSingle();
+		if (!post) throw new Error('La publicación de origen no pertenece a este workspace');
+	}
+
+	const nowMs = Date.now();
+	const nowIso = new Date(nowMs).toISOString();
+	const dailyBudgetCents = Math.round(params.dailyBudgetAmount * 100);
+	const { data, error } = await supabase
+		.from('ad_campaigns')
+		.insert({
+			organization_id: params.organizationId,
+			source_post_id: params.sourcePostId ?? null,
+			name: params.name,
+			platform: params.platform,
+			objective: params.objective,
+			currency: params.currency,
+			daily_budget_cents: dailyBudgetCents,
+			duration_days: params.durationDays,
+			status: params.status,
+			external_campaign_id: params.externalCampaignId ?? null,
+			external_ad_id: params.externalAdId ?? null,
+			external_ad_account_id: params.externalAdAccountId ?? null,
+			external_account_id: params.externalAccountId ?? null,
+			metrics: {
+				audience: params.audienceLabel || 'Ciudad de México · +10 km',
+				max_spend_cents: dailyBudgetCents * params.durationDays,
+				conversations_started: 0,
+				spend_cents: 0,
+				...(params.extraMetrics ?? {})
+			} as unknown as Json,
+			starts_at: params.status === 'active' ? nowIso : null,
+			ends_at:
+				params.status === 'active'
+					? new Date(nowMs + params.durationDays * 86400_000).toISOString()
+					: null,
+			is_demo: false,
+			created_by: isUuid(params.userId) ? params.userId : null
+		})
+		.select('*')
+		.single();
+	if (error || !data) throw new Error(error?.message ?? 'No se pudo crear la campaña');
+	return mapAdCampaign(data);
+}
+
+export async function pgUpdateAdCampaignStatus(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		campaignId: string;
+		status: Extract<AdCampaign['status'], 'draft' | 'active' | 'paused' | 'completed'>;
+		extraMetrics?: Record<string, unknown>;
+	}
+): Promise<AdCampaign> {
+	const { data: existing, error: findErr } = await supabase
+		.from('ad_campaigns')
+		.select('*')
+		.eq('id', params.campaignId)
+		.eq('organization_id', params.organizationId)
+		.maybeSingle();
+	if (findErr || !existing) throw new Error('Campaña no encontrada');
+
+	const nowMs = Date.now();
+	const nowIso = new Date(nowMs).toISOString();
+	const patch: Tables['ad_campaigns']['Update'] = {
+		status: params.status,
+		updated_at: nowIso
+	};
+	if (params.status === 'active' && !existing.starts_at) {
+		patch.starts_at = nowIso;
+		patch.ends_at = new Date(nowMs + existing.duration_days * 86400_000).toISOString();
+	}
+	if (params.extraMetrics) {
+		const prevMetrics =
+			typeof existing.metrics === 'object' &&
+			existing.metrics !== null &&
+			!Array.isArray(existing.metrics)
+				? (existing.metrics as Record<string, unknown>)
+				: {};
+		patch.metrics = { ...prevMetrics, ...params.extraMetrics } as unknown as Json;
+	}
+
+	const { data, error } = await supabase
+		.from('ad_campaigns')
+		.update(patch)
+		.eq('id', params.campaignId)
+		.eq('organization_id', params.organizationId)
+		.select('*')
+		.single();
+	if (error || !data) throw new Error(error?.message ?? 'No se pudo actualizar la campaña');
+	return mapAdCampaign(data);
+}
+
+export async function pgUpsertSyncedContentPosts(
+	supabase: DbClient,
+	organizationId: string,
+	userId: string,
+	posts: Array<{
+		externalPostId: string;
+		title: string;
+		content: string;
+		platform: 'instagram' | 'facebook';
+		externalAccountId: string | null;
+		mediaUrls: string[];
+		status: ContentPost['status'];
+		scheduledAt: string | null;
+		publishedAt: string | null;
+		timezone: string;
+	}>
+): Promise<number> {
+	if (posts.length === 0) return 0;
+	const { data: orgChannels } = await supabase
+		.from('connected_channels')
+		.select('id, external_account_id')
+		.eq('organization_id', organizationId);
+	const channelByExtId = new Map<string, string>();
+	for (const ch of orgChannels ?? []) {
+		channelByExtId.set(ch.external_account_id, ch.id);
+	}
+
+	const nowIso = new Date().toISOString();
+	let synced = 0;
+
+	for (const item of posts) {
+		const { data: existing } = await supabase
+			.from('content_posts')
+			.select('id, published_at, channel_ids')
+			.eq('organization_id', organizationId)
+			.eq('external_post_id', item.externalPostId)
+			.maybeSingle();
+
+		const matchedChannelId = item.externalAccountId
+			? channelByExtId.get(item.externalAccountId)
+			: undefined;
+		const nextChannelIds = matchedChannelId ? [matchedChannelId] : [];
+
+		if (existing) {
+			await supabase
+				.from('content_posts')
+				.update({
+					title: item.title,
+					caption: item.content,
+					platform: item.platform,
+					media_urls: item.mediaUrls as unknown as Json,
+					status: item.status,
+					scheduled_at: item.scheduledAt,
+					published_at: item.publishedAt ?? existing.published_at,
+					timezone: item.timezone,
+					publish_error: item.status === 'failed' ? 'Error al publicar en plataforma' : null,
+					...(nextChannelIds.length > 0 && (!existing.channel_ids || existing.channel_ids.length === 0)
+						? { channel_ids: nextChannelIds }
+						: {}),
+					updated_at: nowIso
+				})
+				.eq('id', existing.id)
+				.eq('organization_id', organizationId);
+			synced++;
+		} else {
+			await supabase.from('content_posts').insert({
+				organization_id: organizationId,
+				title: item.title,
+				caption: item.content,
+				channel_ids: nextChannelIds,
+				platform: item.platform,
+				media_urls: item.mediaUrls as unknown as Json,
+				status: item.status,
+				scheduled_at: item.scheduledAt,
+				published_at: item.publishedAt,
+				timezone: item.timezone,
+				external_post_id: item.externalPostId,
+				publish_error: null,
+				is_demo: false,
+				created_by: isUuid(userId) ? userId : null
+			});
+			synced++;
+		}
+	}
+
+	return synced;
+}
+
+export async function pgUpsertSyncedAdCampaigns(
+	supabase: DbClient,
+	organizationId: string,
+	userId: string,
+	campaigns: Array<{
+		externalCampaignId: string;
+		externalAccountId: string;
+		adAccountId: string | null;
+		name: string;
+		platform: 'instagram' | 'facebook';
+		status: AdCampaign['status'];
+		currency: string;
+		dailyBudgetCents: number;
+		metrics: Record<string, unknown>;
+	}>
+): Promise<number> {
+	if (campaigns.length === 0) return 0;
+	const nowIso = new Date().toISOString();
+	let synced = 0;
+
+	for (const item of campaigns) {
+		const { data: existing } = await supabase
+			.from('ad_campaigns')
+			.select('id, metrics, daily_budget_cents')
+			.eq('organization_id', organizationId)
+			.eq('external_campaign_id', item.externalCampaignId)
+			.maybeSingle();
+
+		if (existing) {
+			const prevMetrics =
+				typeof existing.metrics === 'object' &&
+				existing.metrics !== null &&
+				!Array.isArray(existing.metrics)
+					? (existing.metrics as Record<string, unknown>)
+					: {};
+			await supabase
+				.from('ad_campaigns')
+				.update({
+					name: item.name,
+					status: item.status,
+					...(item.dailyBudgetCents > 0 ? { daily_budget_cents: item.dailyBudgetCents } : {}),
+					...(item.adAccountId ? { external_ad_account_id: item.adAccountId } : {}),
+					external_account_id: item.externalAccountId,
+					metrics: { ...prevMetrics, ...item.metrics } as unknown as Json,
+					updated_at: nowIso
+				})
+				.eq('id', existing.id)
+				.eq('organization_id', organizationId);
+			synced++;
+		} else {
+			await supabase.from('ad_campaigns').insert({
+				organization_id: organizationId,
+				source_post_id: null,
+				name: item.name,
+				platform: item.platform,
+				objective: 'messages',
+				currency: item.currency === 'USD' ? 'USD' : 'MXN',
+				daily_budget_cents: item.dailyBudgetCents,
+				duration_days: 7,
+				status: item.status,
+				external_campaign_id: item.externalCampaignId,
+				external_ad_id: null,
+				external_ad_account_id: item.adAccountId,
+				external_account_id: item.externalAccountId,
+				metrics: item.metrics as unknown as Json,
+				starts_at: item.status === 'active' ? nowIso : null,
+				ends_at: null,
+				is_demo: false,
+				created_by: isUuid(userId) ? userId : null
+			});
+			synced++;
+		}
+	}
+
+	return synced;
+}
+
+export async function pgUpdateContentPostByExternalId(params: {
+	externalPostId: string;
+	status: ContentPost['status'];
+	publishedAt?: string;
+	publishError?: string | null;
+}): Promise<boolean> {
+	const admin = requireAdminDb();
+	const { data: existing } = await admin
+		.from('content_posts')
+		.select('id, published_at')
+		.eq('external_post_id', params.externalPostId)
+		.maybeSingle();
+	if (!existing) return false;
+
+	await admin
+		.from('content_posts')
+		.update({
+			status: params.status,
+			published_at:
+				params.publishedAt ??
+				(params.status === 'published'
+					? (existing.published_at ?? new Date().toISOString())
+					: existing.published_at),
+			publish_error:
+				params.status === 'failed'
+					? (params.publishError ?? 'Error al publicar en plataforma')
+					: null,
+			updated_at: new Date().toISOString()
+		})
+		.eq('id', existing.id);
+	return true;
+}
+
+export async function pgUpdateAdCampaignStatusByExternalId(params: {
+	externalCampaignId: string;
+	status: AdCampaign['status'];
+}): Promise<boolean> {
+	const admin = requireAdminDb();
+	const { data: existing } = await admin
+		.from('ad_campaigns')
+		.select('id')
+		.eq('external_campaign_id', params.externalCampaignId)
+		.maybeSingle();
+	if (!existing) return false;
+
+	await admin
+		.from('ad_campaigns')
+		.update({
+			status: params.status,
+			updated_at: new Date().toISOString()
+		})
+		.eq('id', existing.id);
+	return true;
+}
+
+export async function pgAttributeConversationFromReferral(params: {
+	externalAccountId: string;
+	externalThreadId?: string;
+	referralAdId?: string;
+	referralPostId?: string;
+	referralTitle?: string;
+}): Promise<boolean> {
+	if (!params.externalThreadId || !params.referralAdId) return false;
+	const channel = await pgFindChannelByExternalAccountId(params.externalAccountId);
+	if (!channel) return false;
+
+	const admin = requireAdminDb();
+	const { data: conv } = await admin
+		.from('conversations')
+		.select('id, source_ad_id')
+		.eq('organization_id', channel.organization_id)
+		.eq('channel_id', channel.id)
+		.eq('external_thread_id', params.externalThreadId)
+		.maybeSingle();
+	if (!conv || conv.source_ad_id) return false;
+
+	const { data: campaign } = await admin
+		.from('ad_campaigns')
+		.select('id, name, source_post_id')
+		.eq('organization_id', channel.organization_id)
+		.or(
+			`external_ad_id.eq.${params.referralAdId},external_campaign_id.eq.${params.referralAdId}`
+		)
+		.limit(1)
+		.maybeSingle();
+	if (!campaign) return false;
+
+	await admin
+		.from('conversations')
+		.update({
+			source_ad_id: campaign.id,
+			source_post_id: campaign.source_post_id,
+			origin_type: 'ad',
+			origin_label: campaign.name || params.referralTitle || 'Anuncio',
+			updated_at: new Date().toISOString()
+		})
+		.eq('id', conv.id)
+		.eq('organization_id', channel.organization_id);
+
+	return true;
+}
+
+export async function pgGetPublicCommentById(
+	supabase: DbClient,
+	organizationId: string,
+	commentId: string
+): Promise<PublicComment | null> {
+	const { data, error } = await supabase
+		.from('public_comments')
+		.select('*')
+		.eq('id', commentId)
+		.eq('organization_id', organizationId)
+		.maybeSingle();
+	if (error || !data) return null;
+	return mapPublicComment(data);
+}
+
+export async function pgGetReviewById(
+	supabase: DbClient,
+	organizationId: string,
+	reviewId: string
+): Promise<Review | null> {
+	const { data, error } = await supabase
+		.from('reviews')
+		.select('*')
+		.eq('id', reviewId)
+		.eq('organization_id', organizationId)
+		.maybeSingle();
+	if (error || !data) return null;
+	return mapReview(data);
+}
+
+export async function pgDeleteAdCampaign(
+	supabase: DbClient,
+	params: { organizationId: string; campaignId: string }
+): Promise<void> {
+	const { data: existing, error: findErr } = await supabase
+		.from('ad_campaigns')
+		.select('id, status, external_campaign_id')
+		.eq('id', params.campaignId)
+		.eq('organization_id', params.organizationId)
+		.maybeSingle();
+	if (findErr || !existing) throw new Error('Campaña no encontrada');
+	if (existing.status !== 'draft' || existing.external_campaign_id) {
+		throw new Error('Solo puedes eliminar borradores locales que aún no se han lanzado.');
+	}
+
+	const { error } = await supabase
+		.from('ad_campaigns')
+		.delete()
+		.eq('id', params.campaignId)
+		.eq('organization_id', params.organizationId);
+	if (error) throw new Error(error.message ?? 'No se pudo eliminar el borrador');
+}
+
+export async function pgIngestInboundComment(params: {
+	externalAccountId: string;
+	externalCommentId: string;
+	externalPostId?: string;
+	platform: 'instagram' | 'facebook';
+	authorName: string;
+	authorHandle: string;
+	body: string;
+}): Promise<{ id: string; organizationId: string; deduplicated: boolean } | null> {
+	const channel = await pgFindChannelByExternalAccountId(params.externalAccountId);
+	if (!channel) return null;
+
+	const admin = requireAdminDb();
+	const { data: existing } = await admin
+		.from('public_comments')
+		.select('id')
+		.eq('organization_id', channel.organization_id)
+		.eq('external_comment_id', params.externalCommentId)
+		.maybeSingle();
+	if (existing) {
+		return { id: existing.id, organizationId: channel.organization_id, deduplicated: true };
+	}
+
+	let postId: string | null = null;
+	if (params.externalPostId) {
+		const { data: linkedPost } = await admin
+			.from('content_posts')
+			.select('id')
+			.eq('organization_id', channel.organization_id)
+			.eq('external_post_id', params.externalPostId)
+			.limit(1)
+			.maybeSingle();
+		postId = linkedPost?.id ?? null;
+	}
+
+	const { data: inserted, error } = await admin
+		.from('public_comments')
+		.insert({
+			organization_id: channel.organization_id,
+			channel_id: channel.id,
+			post_id: postId,
+			external_comment_id: params.externalCommentId,
+			external_post_id: params.externalPostId ?? null,
+			platform: params.platform,
+			author_name: params.authorName.trim() || 'Cliente',
+			author_handle: params.authorHandle.trim(),
+			body: params.body,
+			public_reply_status: 'none',
+			status: 'open',
+			is_demo: false
+		})
+		.select('id')
+		.single();
+	if (error || !inserted) return null;
+	return { id: inserted.id, organizationId: channel.organization_id, deduplicated: false };
+}
+
+export async function pgIngestInboundReview(params: {
+	externalAccountId: string;
+	externalReviewId: string;
+	providerPlatform: 'google' | 'facebook';
+	authorName: string;
+	rating: number;
+	body: string;
+}): Promise<{ id: string; organizationId: string; deduplicated: boolean } | null> {
+	const channel = await pgFindChannelByExternalAccountId(params.externalAccountId);
+	if (!channel) return null;
+
+	const admin = requireAdminDb();
+	const { data: existing } = await admin
+		.from('reviews')
+		.select('id')
+		.eq('organization_id', channel.organization_id)
+		.eq('external_review_id', params.externalReviewId)
+		.maybeSingle();
+	if (existing) {
+		return { id: existing.id, organizationId: channel.organization_id, deduplicated: true };
+	}
+
+	const { data: inserted, error } = await admin
+		.from('reviews')
+		.insert({
+			organization_id: channel.organization_id,
+			channel_id: channel.id,
+			external_review_id: params.externalReviewId,
+			provider_platform: params.providerPlatform,
+			author_name: params.authorName.trim() || 'Cliente',
+			rating: Math.min(5, Math.max(1, Math.round(params.rating))),
+			body: params.body,
+			reply_status: 'unanswered',
+			is_demo: false
+		})
+		.select('id')
+		.single();
+	if (error || !inserted) return null;
+	return { id: inserted.id, organizationId: channel.organization_id, deduplicated: false };
+}
+
+export async function pgUpsertSyncedComments(
+	supabase: DbClient,
+	organizationId: string,
+	comments: Array<{
+		externalCommentId: string;
+		externalPostId: string;
+		externalAccountId: string;
+		platform: 'instagram' | 'facebook';
+		authorName: string;
+		authorHandle: string;
+		body: string;
+		createdAt: string;
+	}>
+): Promise<number> {
+	if (comments.length === 0) return 0;
+	const { data: channels } = await supabase
+		.from('connected_channels')
+		.select('id, external_account_id')
+		.eq('organization_id', organizationId);
+	const channelByExt = new Map<string, string>();
+	for (const ch of channels ?? []) {
+		channelByExt.set(ch.external_account_id, ch.id);
+	}
+
+	const { data: posts } = await supabase
+		.from('content_posts')
+		.select('id, external_post_id')
+		.eq('organization_id', organizationId)
+		.not('external_post_id', 'is', null);
+	const postByExt = new Map<string, string>();
+	for (const p of posts ?? []) {
+		if (p.external_post_id) postByExt.set(p.external_post_id, p.id);
+	}
+
+	let synced = 0;
+	for (const item of comments) {
+		const { data: existing } = await supabase
+			.from('public_comments')
+			.select('id')
+			.eq('organization_id', organizationId)
+			.eq('external_comment_id', item.externalCommentId)
+			.maybeSingle();
+
+		const channelId = channelByExt.get(item.externalAccountId) ?? null;
+		const postId = postByExt.get(item.externalPostId) ?? null;
+
+		if (existing) {
+			await supabase
+				.from('public_comments')
+				.update({
+					body: item.body,
+					...(postId ? { post_id: postId } : {}),
+					...(item.externalPostId ? { external_post_id: item.externalPostId } : {}),
+					updated_at: new Date().toISOString()
+				})
+				.eq('id', existing.id)
+				.eq('organization_id', organizationId);
+			synced++;
+		} else {
+			await supabase.from('public_comments').insert({
+				organization_id: organizationId,
+				channel_id: channelId,
+				post_id: postId,
+				external_comment_id: item.externalCommentId,
+				external_post_id: item.externalPostId || null,
+				platform: item.platform,
+				author_name: item.authorName || 'Cliente',
+				author_handle: item.authorHandle || '',
+				body: item.body,
+				public_reply_status: 'none',
+				status: 'open',
+				is_demo: false,
+				created_at: item.createdAt
+			});
+			synced++;
+		}
+	}
+	return synced;
+}
+
+export async function pgUpsertSyncedReviews(
+	supabase: DbClient,
+	organizationId: string,
+	reviews: Array<{
+		externalReviewId: string;
+		externalAccountId: string;
+		providerPlatform: 'google' | 'facebook';
+		authorName: string;
+		rating: number;
+		body: string;
+		publicReply: string | null;
+		repliedAt: string | null;
+		createdAt: string;
+	}>
+): Promise<number> {
+	if (reviews.length === 0) return 0;
+	const { data: channels } = await supabase
+		.from('connected_channels')
+		.select('id, external_account_id')
+		.eq('organization_id', organizationId);
+	const channelByExt = new Map<string, string>();
+	for (const ch of channels ?? []) {
+		channelByExt.set(ch.external_account_id, ch.id);
+	}
+
+	let synced = 0;
+	for (const item of reviews) {
+		const { data: existing } = await supabase
+			.from('reviews')
+			.select('id, public_reply')
+			.eq('organization_id', organizationId)
+			.eq('external_review_id', item.externalReviewId)
+			.maybeSingle();
+
+		const channelId = channelByExt.get(item.externalAccountId) ?? null;
+
+		if (existing) {
+			await supabase
+				.from('reviews')
+				.update({
+					body: item.body,
+					rating: item.rating,
+					...(item.publicReply && !existing.public_reply
+						? {
+								public_reply: item.publicReply,
+								reply_status: 'published',
+								replied_at: item.repliedAt ?? new Date().toISOString()
+							}
+						: {}),
+					updated_at: new Date().toISOString()
+				})
+				.eq('id', existing.id)
+				.eq('organization_id', organizationId);
+			synced++;
+		} else {
+			await supabase.from('reviews').insert({
+				organization_id: organizationId,
+				channel_id: channelId,
+				external_review_id: item.externalReviewId,
+				provider_platform: item.providerPlatform,
+				author_name: item.authorName || 'Cliente',
+				rating: Math.min(5, Math.max(1, Math.round(item.rating))),
+				body: item.body,
+				public_reply: item.publicReply,
+				reply_status: item.publicReply ? 'published' : 'unanswered',
+				replied_at: item.repliedAt,
+				is_demo: false,
+				created_at: item.createdAt
+			});
+			synced++;
+		}
+	}
+	return synced;
 }

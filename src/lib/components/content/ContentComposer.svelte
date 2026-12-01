@@ -1,0 +1,462 @@
+<script lang="ts">
+	import { enhance } from '$app/forms';
+	import type { ConnectedChannel, ContentPost } from '$lib/types/domain';
+	import { Image as ImageIcon, Check, X, Trash2, Upload } from 'lucide-svelte';
+
+	interface Props {
+		orgId: string;
+		orgSlug: string;
+		timezone: string;
+		zernioLive?: boolean;
+		connectedSocialChannels?: ConnectedChannel[];
+		availableMedia: string[];
+		editingPost?: ContentPost | null;
+		initialMediaUrl?: string | null;
+		initialDay?: string | null;
+		onCancel: () => void;
+		onSaved: (post: ContentPost) => void;
+		onDeleted?: () => void;
+	}
+
+	let {
+		orgId,
+		orgSlug,
+		timezone,
+		zernioLive = false,
+		connectedSocialChannels = [],
+		availableMedia,
+		editingPost = null,
+		initialMediaUrl = null,
+		initialDay = null,
+		onCancel,
+		onSaved,
+		onDeleted
+	}: Props = $props();
+
+	let title = $state('');
+	let caption = $state('');
+	let platform = $state<ContentPost['platform']>('instagram');
+	let selectedMedia = $state('');
+	let customMediaUrl = $state('');
+	let scheduledDate = $state('');
+	let scheduledTime = $state('10:00');
+	let submitStatus = $state<'draft' | 'scheduled' | 'published'>('scheduled');
+	let errorMsg = $state('');
+	let submitting = $state(false);
+	let uploadingMedia = $state(false);
+	let uploadError = $state('');
+	let fileInputEl = $state<HTMLInputElement | null>(null);
+
+	$effect(() => {
+		if (editingPost) {
+			title = editingPost.title;
+			caption = editingPost.caption;
+			platform = editingPost.platform;
+			selectedMedia = editingPost.media_urls[0] ?? '';
+			const refIso = editingPost.scheduled_at ?? editingPost.published_at;
+			if (refIso) {
+				const dt = new Date(refIso);
+				scheduledDate = Number.isNaN(dt.getTime()) ? '' : dt.toISOString().slice(0, 10);
+				scheduledTime = Number.isNaN(dt.getTime()) ? '10:00' : dt.toISOString().slice(11, 16);
+			} else {
+				const tomorrow = new Date(Date.now() + 86400_000);
+				scheduledDate = tomorrow.toISOString().slice(0, 10);
+				scheduledTime = '10:00';
+			}
+		} else {
+			title = '';
+			caption = '';
+			platform = 'instagram';
+			selectedMedia = initialMediaUrl ?? availableMedia[0] ?? '';
+			const defaultDate = initialDay || new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
+			scheduledDate = defaultDate;
+			scheduledTime = '10:00';
+		}
+		customMediaUrl = '';
+		errorMsg = '';
+	});
+
+	let activeMedia = $derived(customMediaUrl.trim() || selectedMedia);
+	let matchedLiveChannel = $derived(
+		connectedSocialChannels.find((c) => c.platform === platform) ?? null
+	);
+
+	async function handleFileSelected(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		uploadingMedia = true;
+		uploadError = '';
+		try {
+			const fd = new FormData();
+			fd.set('organizationId', orgId);
+			fd.set('file', file);
+			const res = await fetch('/api/content/media-upload', {
+				method: 'POST',
+				body: fd
+			});
+			const payload = (await res.json().catch(() => ({}))) as {
+				publicUrl?: string;
+				error?: string;
+			};
+			if (!res.ok || !payload.publicUrl) {
+				uploadError = payload.error || 'No se pudo subir el archivo.';
+				return;
+			}
+			customMediaUrl = payload.publicUrl;
+			selectedMedia = '';
+		} catch {
+			uploadError = 'Error de red al subir el archivo.';
+		} finally {
+			uploadingMedia = false;
+			input.value = '';
+		}
+	}
+
+	let mediaChoices = $derived.by(() => {
+		const set = new Set<string>(availableMedia);
+		if (initialMediaUrl) set.add(initialMediaUrl);
+		return Array.from(set);
+	});
+
+	let computedScheduledAt = $derived.by(() => {
+		if (!scheduledDate) return '';
+		const timePart = scheduledTime || '10:00';
+		const isoCandidate = `${scheduledDate}T${timePart}:00`;
+		const dt = new Date(isoCandidate);
+		return Number.isNaN(dt.getTime()) ? '' : dt.toISOString();
+	});
+</script>
+
+<div class="space-y-5">
+	<div class="flex flex-wrap items-start justify-between gap-3">
+		<div>
+			<h1 class="text-2xl font-semibold tracking-tight text-ink">
+				{editingPost ? 'Editar publicación' : 'Nueva publicación'}
+			</h1>
+			<p class="mt-1 text-sm text-ink-secondary">
+				Un mensaje, a tu manera. Conserva el vínculo directo hacia campañas y CRM.
+			</p>
+		</div>
+		<button
+			type="button"
+			onclick={onCancel}
+			class="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-xs font-medium text-ink hover:bg-surface"
+		>
+			<X class="size-3.5" aria-hidden="true" />
+			<span>Cerrar</span>
+		</button>
+	</div>
+
+	<div class="grid gap-6 lg:grid-cols-[1.25fr_0.9fr]">
+		<!-- Editor card (Frame 25) -->
+		<form
+			method="POST"
+			action={editingPost ? '?/updatePost' : '?/createPost'}
+			use:enhance={() => {
+				submitting = true;
+				errorMsg = '';
+				return async ({ result }) => {
+					submitting = false;
+					if (result.type === 'success') {
+						const payload = result.data as { post?: ContentPost } | undefined;
+						if (payload?.post) {
+							onSaved(payload.post);
+						}
+					} else if (result.type === 'failure') {
+						errorMsg =
+							(result.data as { error?: string } | undefined)?.error ??
+							'No se pudo guardar la publicación.';
+					}
+				};
+			}}
+			class="space-y-5 rounded-[24px] border border-border bg-card p-6"
+		>
+			<input type="hidden" name="organizationId" value={orgId} />
+			{#if editingPost}
+				<input type="hidden" name="postId" value={editingPost.id} />
+			{/if}
+			<input type="hidden" name="platform" value={platform} />
+			{#if matchedLiveChannel}
+				<input type="hidden" name="channelId" value={matchedLiveChannel.id} />
+			{/if}
+			<input type="hidden" name="mediaUrl" value={activeMedia} />
+			<input type="hidden" name="status" value={submitStatus} />
+			<input type="hidden" name="scheduledAt" value={computedScheduledAt} />
+			<input type="hidden" name="timezone" value={timezone} />
+
+			<!-- Platform pills -->
+			<div>
+				<span class="block text-xs font-medium text-ink-secondary">Canal</span>
+				<div class="mt-2 flex flex-wrap gap-2">
+					{#each [
+						{ id: 'instagram', label: 'Instagram' },
+						{ id: 'facebook', label: 'Facebook' },
+						{ id: 'whatsapp', label: 'WhatsApp' }
+					] as ch (ch.id)}
+						<button
+							type="button"
+							onclick={() => (platform = ch.id as ContentPost['platform'])}
+							class="inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors {platform === ch.id
+								? 'bg-mint-soft text-sage-ink'
+								: 'border border-border bg-canvas text-ink-secondary hover:text-ink'}"
+						>
+							{#if platform === ch.id}
+								<Check class="size-3" aria-hidden="true" />
+							{/if}
+							<span>{ch.label}</span>
+						</button>
+					{/each}
+				</div>
+				{#if zernioLive}
+					<div class="mt-2 text-[11px]">
+						{#if platform === 'whatsapp'}
+							<p class="text-ink-secondary">
+								WhatsApp es mensajería directa; elige Instagram o Facebook para publicar desde aquí.
+							</p>
+						{:else if matchedLiveChannel}
+							<span class="inline-flex items-center gap-1.5 rounded-full bg-mint-soft/70 px-2.5 py-0.5 font-medium text-sage-ink">
+								<Check class="size-3" aria-hidden="true" />
+								<span>{platform === 'instagram' ? 'Instagram' : 'Facebook'} conectado · {matchedLiveChannel.display_name}</span>
+							</span>
+						{:else}
+							<p class="text-amber-ink">
+								Sin cuenta de {platform === 'instagram' ? 'Instagram' : 'Facebook'} conectada.
+								<a href="/{orgSlug}/settings/channels" class="font-semibold underline">
+									Conectar canal →
+								</a>
+							</p>
+						{/if}
+					</div>
+				{/if}
+			</div>
+
+			<div>
+				<label for="post-title" class="block text-xs font-medium text-ink-secondary">
+					Título
+				</label>
+				<input
+					id="post-title"
+					name="title"
+					type="text"
+					required
+					bind:value={title}
+					placeholder="Ej. Crece a tu ritmo."
+					class="mt-1.5 h-10 w-full rounded-xl border border-border bg-canvas px-3.5 text-sm font-medium text-ink placeholder:text-ink-muted focus:outline-none"
+				/>
+			</div>
+
+			<div>
+				<label for="post-caption" class="block text-xs font-medium text-ink-secondary">
+					Texto de la publicación
+				</label>
+				<textarea
+					id="post-caption"
+					name="caption"
+					rows="4"
+					bind:value={caption}
+					placeholder="Escribe un mensaje claro y cercano..."
+					class="mt-1.5 w-full rounded-xl border border-border bg-canvas p-3.5 text-sm leading-relaxed text-ink placeholder:text-ink-muted focus:outline-none"
+				></textarea>
+			</div>
+
+			<!-- Media selector -->
+			<div>
+				<span class="block text-xs font-medium text-ink-secondary">Imagen o medio</span>
+				{#if mediaChoices.length > 0}
+					<div class="mt-2 flex flex-wrap gap-2.5">
+						{#each mediaChoices as mediaUrl (mediaUrl)}
+							<button
+								type="button"
+								onclick={() => {
+									selectedMedia = mediaUrl;
+									customMediaUrl = '';
+								}}
+								aria-label="Seleccionar imagen"
+								class="overflow-hidden rounded-xl border-2 transition-all {activeMedia === mediaUrl
+									? 'border-accent ring-2 ring-accent/20'
+									: 'border-border hover:border-border-strong'}"
+							>
+								<img
+									src={mediaUrl}
+									alt=""
+									width="64"
+									height="64"
+									class="size-16 object-cover"
+								/>
+							</button>
+						{/each}
+						{#if selectedMedia}
+							<button
+								type="button"
+								onclick={() => {
+									selectedMedia = '';
+									customMediaUrl = '';
+								}}
+								class="inline-flex h-16 items-center rounded-xl border border-dashed border-border px-3 text-xs text-ink-muted hover:text-ink"
+							>
+								Sin imagen
+							</button>
+						{/if}
+					</div>
+				{/if}
+				<div class="mt-2.5 flex flex-wrap items-center gap-2">
+					{#if zernioLive}
+						<input
+							bind:this={fileInputEl}
+							type="file"
+							accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime"
+							onchange={handleFileSelected}
+							class="hidden"
+						/>
+						<button
+							type="button"
+							disabled={uploadingMedia}
+							onclick={() => fileInputEl?.click()}
+							class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-border bg-canvas px-3 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+						>
+							<Upload class="size-3.5" aria-hidden="true" />
+							<span>{uploadingMedia ? 'Subiendo...' : 'Subir archivo'}</span>
+						</button>
+					{/if}
+					<label for="post-media-url" class="visually-hidden">URL externa de imagen (https)</label>
+					<input
+						id="post-media-url"
+						type="url"
+						bind:value={customMediaUrl}
+						placeholder="O pega una URL segura https://..."
+						class="h-9 min-w-[200px] flex-1 rounded-xl border border-border bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted focus:outline-none"
+					/>
+				</div>
+				{#if uploadError}
+					<p role="alert" class="mt-1.5 text-[11px] font-medium text-amber-ink">
+						{uploadError}
+					</p>
+				{/if}
+			</div>
+
+			<!-- Schedule Date & Time -->
+			<div class="grid gap-3 sm:grid-cols-2">
+				<div>
+					<label for="post-date" class="block text-xs font-medium text-ink-secondary">
+						Fecha
+					</label>
+					<input
+						id="post-date"
+						type="date"
+						bind:value={scheduledDate}
+						class="mt-1.5 h-10 w-full rounded-xl border border-border bg-canvas px-3 text-xs font-medium text-ink"
+					/>
+				</div>
+				<div>
+					<label for="post-time" class="block text-xs font-medium text-ink-secondary">
+						Hora ({timezone})
+					</label>
+					<input
+						id="post-time"
+						type="time"
+						bind:value={scheduledTime}
+						class="mt-1.5 h-10 w-full rounded-xl border border-border bg-canvas px-3 text-xs font-medium text-ink"
+					/>
+				</div>
+			</div>
+
+			<p class="rounded-xl bg-surface px-3.5 py-2.5 text-[11px] text-ink-secondary">
+				Se guarda en el calendario de Okeo respetando la zona horaria <strong>{timezone}</strong>. Podrás promoverla como anuncio apenas quede guardada.
+			</p>
+
+			{#if errorMsg}
+				<p role="alert" class="rounded-xl bg-peach-soft px-3.5 py-2 text-xs font-medium text-amber-ink">
+					{errorMsg}
+				</p>
+			{/if}
+
+			<div class="flex flex-wrap items-center justify-between gap-2.5 pt-2">
+				<div class="flex flex-wrap items-center gap-2">
+					<button
+						type="submit"
+						disabled={submitting}
+						onclick={() => (submitStatus = 'draft')}
+						class="h-10 rounded-full border border-border bg-canvas px-4 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+					>
+						Guardar borrador
+					</button>
+					<button
+						type="submit"
+						disabled={submitting}
+						onclick={() => (submitStatus = 'published')}
+						class="h-10 rounded-full border border-border bg-canvas px-4 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+					>
+						Publicar ahora
+					</button>
+				</div>
+
+				<button
+					type="submit"
+					disabled={submitting}
+					onclick={() => (submitStatus = 'scheduled')}
+					class="h-10 rounded-full bg-accent px-5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+				>
+					{submitting ? 'Guardando...' : 'Programar publicación'}
+				</button>
+			</div>
+		</form>
+
+		<!-- Live Preview card + delete option -->
+		<div class="space-y-4">
+			<div class="rounded-[24px] border border-border bg-card p-6">
+				<p class="text-[11px] font-medium uppercase tracking-wide text-ink-muted">
+					Vista previa · {platform}
+				</p>
+				<div class="mt-3 flex items-center gap-2.5">
+					<span class="inline-flex size-7 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent-ink">
+						{orgSlug.slice(0, 1).toUpperCase()}
+					</span>
+					<span class="text-xs font-semibold text-ink">{orgSlug}</span>
+				</div>
+
+				{#if activeMedia}
+					<img
+						src={activeMedia}
+						alt={title || 'Vista previa'}
+						width="400"
+						height="320"
+						class="mt-4 aspect-[4/3] w-full rounded-2xl object-cover"
+					/>
+				{:else}
+					<div class="mt-4 flex aspect-[4/3] w-full items-center justify-center rounded-2xl bg-surface text-ink-muted">
+						<ImageIcon class="size-7" aria-hidden="true" />
+					</div>
+				{/if}
+
+				<p class="mt-4 text-sm font-semibold text-ink">{title || 'Título de tu publicación'}</p>
+				<p class="mt-1 whitespace-pre-line text-xs leading-relaxed text-ink-secondary">
+					{caption || 'Tu texto aparecerá aquí.'}
+				</p>
+			</div>
+
+			{#if editingPost && onDeleted}
+				<form
+					method="POST"
+					action="?/deletePost"
+					use:enhance={() => {
+						return async ({ result }) => {
+							if (result.type === 'success') onDeleted?.();
+						};
+					}}
+					class="flex justify-end"
+				>
+					<input type="hidden" name="organizationId" value={orgId} />
+					<input type="hidden" name="postId" value={editingPost.id} />
+					<button
+						type="submit"
+						class="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-amber-ink hover:bg-peach-soft/40"
+					>
+						<Trash2 class="size-3.5" aria-hidden="true" />
+						<span>Eliminar publicación</span>
+					</button>
+				</form>
+			{/if}
+		</div>
+	</div>
+</div>

@@ -68,6 +68,14 @@ export function getChannelConnectOptions(platform: Platform): ChannelConnectOpti
 		};
 	}
 
+	if (platform === 'googlebusiness') {
+		return {
+			headless: false,
+			oauthAppId: undefined,
+			signupHosted: false
+		};
+	}
+
 	const signupHosted = isWhatsAppHostedSignupEnabled();
 	if (signupHosted) {
 		return {

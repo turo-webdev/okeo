@@ -19,7 +19,12 @@ function pickString(...values: unknown[]): string | undefined {
 export function toSupportedPlatform(value: unknown): Platform | undefined {
 	if (typeof value !== 'string') return undefined;
 	const lower = value.toLowerCase();
-	if (lower === 'whatsapp' || lower === 'instagram' || lower === 'facebook') {
+	if (
+		lower === 'whatsapp' ||
+		lower === 'instagram' ||
+		lower === 'facebook' ||
+		lower === 'googlebusiness'
+	) {
 		return lower;
 	}
 	return undefined;
@@ -56,6 +61,33 @@ export async function verifyZernioHmacSignature(
 		sigBytes.buffer as ArrayBuffer,
 		encoder.encode(rawBody)
 	);
+}
+
+export const ZERNIO_REQUIRED_WEBHOOK_EVENTS = [
+	'message.received',
+	'message.sent',
+	'message.delivered',
+	'message.read',
+	'message.played',
+	'message.failed',
+	'account.disconnected',
+	'post.published',
+	'post.failed',
+	'post.partial',
+	'post.scheduled',
+	'post.cancelled',
+	'campaign.status_changed',
+	'referral.received',
+	'comment.received',
+	'review.new',
+	'webhook.test'
+] as const;
+
+/**
+ * Lee la firma HMAC de Zernio soportando `X-Zernio-Signature` y el alias legado `X-Late-Signature`.
+ */
+export function extractZernioSignatureHeader(headers: Headers): string | null {
+	return headers.get('x-zernio-signature') ?? headers.get('x-late-signature');
 }
 
 /**
@@ -99,6 +131,14 @@ export function normalizeZernioWebhookPayload(
 		rawPayload.externalThreadId
 	);
 
+	if (eventName === 'webhook.test') {
+		return {
+			eventId,
+			type: 'webhook.test',
+			externalAccountId
+		};
+	}
+
 	if (eventName === 'account.disconnected') {
 		return {
 			eventId,
@@ -109,6 +149,146 @@ export function normalizeZernioWebhookPayload(
 			disconnectionType: pickString(accountObj?.disconnectionType, rawPayload.disconnectionType),
 			disconnectionReason: pickString(accountObj?.reason, rawPayload.reason),
 			gracePeriodEndsAt: pickString(rawPayload.gracePeriodEndsAt)
+		};
+	}
+
+	if (
+		eventName === 'post.published' ||
+		eventName === 'post.failed' ||
+		eventName === 'post.partial' ||
+		eventName === 'post.scheduled' ||
+		eventName === 'post.cancelled'
+	) {
+		const postObj = isRecord(rawPayload.post) ? rawPayload.post : null;
+		const postPlatforms = Array.isArray(postObj?.platforms)
+			? postObj.platforms.filter((item): item is Record<string, unknown> => isRecord(item))
+			: [];
+		const firstTarget = postPlatforms[0] ?? null;
+		const rawPostStatus = (pickString(postObj?.status) ?? eventName.split('.')[1] ?? '').toLowerCase();
+		const postStatus: NormalizedWebhookEvent['postStatus'] =
+			rawPostStatus === 'published' || eventName === 'post.published'
+				? 'published'
+				: rawPostStatus === 'failed' || eventName === 'post.failed'
+					? 'failed'
+					: rawPostStatus === 'scheduled' || eventName === 'post.scheduled'
+						? 'scheduled'
+						: rawPostStatus === 'cancelled' || eventName === 'post.cancelled'
+							? 'draft'
+							: 'published';
+		const failedTarget = postPlatforms.find((t) => typeof t.error === 'string' && t.error.trim());
+
+		return {
+			eventId,
+			type: 'post.status',
+			externalAccountId:
+				pickString(firstTarget?.accountId, externalAccountId) ?? externalAccountId,
+			profileId,
+			platform: toSupportedPlatform(pickString(firstTarget?.platform)) ?? platform,
+			externalPostId: pickString(postObj?.id, rawPayload.postId),
+			postStatus,
+			publishedAt: pickString(postObj?.publishedAt),
+			errorDetail: pickString(failedTarget?.error, firstTarget?.error)
+		};
+	}
+
+	if (eventName === 'campaign.status_changed') {
+		const campaignObj = isRecord(rawPayload.campaign) ? rawPayload.campaign : null;
+		const statusObj = isRecord(rawPayload.status) ? rawPayload.status : null;
+		const rawCurrent = (pickString(statusObj?.current, rawPayload.status) ?? '').toLowerCase();
+		const campaignStatus: NormalizedWebhookEvent['campaignStatus'] =
+			rawCurrent === 'active' || rawCurrent === 'enabled'
+				? 'active'
+				: rawCurrent === 'paused' || rawCurrent === 'disabled'
+					? 'paused'
+					: rawCurrent === 'completed' || rawCurrent === 'ended'
+						? 'completed'
+						: rawCurrent === 'error' || rawCurrent === 'disapproved'
+							? 'error'
+							: 'paused';
+
+		return {
+			eventId,
+			type: 'campaign.status',
+			externalAccountId,
+			profileId,
+			platform,
+			externalCampaignId: pickString(campaignObj?.platformCampaignId, rawPayload.campaignId),
+			campaignStatus
+		};
+	}
+
+	if (eventName === 'referral.received') {
+		const refObj = isRecord(rawPayload.referral) ? rawPayload.referral : null;
+		const adsCtxObj =
+			refObj && isRecord(refObj.ads_context_data) ? refObj.ads_context_data : null;
+
+		return {
+			eventId,
+			type: 'referral.received',
+			externalAccountId,
+			profileId,
+			platform,
+			externalThreadId,
+			referralAdId: pickString(refObj?.ad_id, rawPayload.adId),
+			referralPostId: pickString(adsCtxObj?.post_id),
+			referralTitle: pickString(adsCtxObj?.ad_title, refObj?.ref)
+		};
+	}
+
+	if (eventName === 'comment.received') {
+		const commentObj = isRecord(rawPayload.comment) ? rawPayload.comment : null;
+		const postObj = isRecord(rawPayload.post) ? rawPayload.post : null;
+		const authorObj =
+			commentObj && isRecord(commentObj.author)
+				? commentObj.author
+				: commentObj && isRecord(commentObj.from)
+					? commentObj.from
+					: null;
+		const commentPlatform =
+			toSupportedPlatform(pickString(commentObj?.platform)) ?? platform;
+
+		return {
+			eventId,
+			type: 'comment.received',
+			externalAccountId,
+			profileId,
+			platform: commentPlatform,
+			externalCommentId: pickString(commentObj?.id, rawPayload.commentId),
+			externalPostId: pickString(
+				commentObj?.platformPostId,
+				commentObj?.postId,
+				postObj?.platformPostId,
+				postObj?.id
+			),
+			authorName: pickString(authorObj?.name, authorObj?.username) ?? 'Cliente',
+			authorHandle: pickString(authorObj?.username) ?? '',
+			body: pickString(commentObj?.text, rawPayload.text) ?? '',
+			isOwnAccount:
+				authorObj?.isOwnAccount === true ||
+				authorObj?.isOwner === true ||
+				commentObj?.isOwnAccount === true
+		};
+	}
+
+	if (eventName === 'review.new') {
+		const reviewObj = isRecord(rawPayload.review) ? rawPayload.review : null;
+		const reviewerObj =
+			reviewObj && isRecord(reviewObj.reviewer) ? reviewObj.reviewer : null;
+		const reviewPlatform =
+			toSupportedPlatform(pickString(reviewObj?.platform)) ?? platform;
+		const rawRating = typeof reviewObj?.rating === 'number' ? reviewObj.rating : 5;
+		const rating = Math.min(5, Math.max(1, Math.round(rawRating)));
+
+		return {
+			eventId,
+			type: 'review.new',
+			externalAccountId,
+			profileId,
+			platform: reviewPlatform,
+			externalReviewId: pickString(reviewObj?.id, rawPayload.reviewId),
+			authorName: pickString(reviewerObj?.name) ?? 'Cliente',
+			rating,
+			body: pickString(reviewObj?.text, rawPayload.text) ?? ''
 		};
 	}
 

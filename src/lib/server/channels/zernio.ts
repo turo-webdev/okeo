@@ -4,26 +4,46 @@ import type { Platform } from '$lib/types/domain';
 import { MockChannelProvider } from './mock';
 import {
 	WebhookSignatureError,
+	type BoostPostInput,
 	type ChannelProvider,
+	type CreateExternalPostInput,
+	type CreateStandaloneAdInput,
+	type ExternalAdAccount,
+	type ExternalAdCampaignResult,
+	type ExternalAdCampaignSummary,
 	type ExternalChannelAccount,
+	type ExternalCommentSummary,
 	type ExternalFacebookPage,
+	type ExternalPostResult,
+	type ExternalPostSummary,
+	type ExternalReviewSummary,
 	type GetConnectUrlInput,
+	type MediaPresignInput,
+	type MediaPresignResult,
 	type NormalizedWebhookEvent,
 	type SelectedChannelAccount,
-	type SendMessageInput
+	type SendMessageInput,
+	type UpdateExternalPostInput
 } from './provider';
 import {
+	extractZernioSignatureHeader,
 	isRecord,
 	normalizeZernioWebhookPayload,
 	toSupportedPlatform,
 	verifyZernioHmacSignature
 } from './webhook';
 
-export { verifyZernioHmacSignature, normalizeZernioWebhookPayload } from './webhook';
+export {
+	extractZernioSignatureHeader,
+	normalizeZernioWebhookPayload,
+	verifyZernioHmacSignature,
+	ZERNIO_REQUIRED_WEBHOOK_EVENTS
+} from './webhook';
 
 function defaultPlatformLabel(platform: Platform): string {
 	if (platform === 'whatsapp') return 'WhatsApp';
 	if (platform === 'instagram') return 'Instagram';
+	if (platform === 'googlebusiness') return 'Google Business';
 	return 'Messenger';
 }
 
@@ -35,11 +55,121 @@ export function getZernioWebhookSecret(): string | null {
 	return env.ZERNIO_WEBHOOK_SECRET?.trim() || null;
 }
 
+type ZernioAdGoal = 'engagement' | 'traffic';
+type ZernioCallToAction = 'INSTAGRAM_MESSAGE' | 'MESSAGE_PAGE' | 'LEARN_MORE';
+type ZernioDestinationType = 'INSTAGRAM_DIRECT' | 'MESSENGER' | 'WEBSITE' | 'ON_AD';
+
+function mapObjectiveToZernioAds(
+	objective: 'messages' | 'traffic' | 'engagement',
+	platform: 'instagram' | 'facebook'
+): {
+	goal: ZernioAdGoal;
+	callToAction?: ZernioCallToAction;
+	destinationType: ZernioDestinationType;
+} {
+	if (objective === 'traffic') {
+		return {
+			goal: 'traffic',
+			callToAction: 'LEARN_MORE',
+			destinationType: 'WEBSITE'
+		};
+	}
+	if (objective === 'engagement') {
+		return {
+			goal: 'engagement',
+			destinationType: 'ON_AD'
+		};
+	}
+	return platform === 'instagram'
+		? {
+				goal: 'engagement',
+				callToAction: 'INSTAGRAM_MESSAGE',
+				destinationType: 'INSTAGRAM_DIRECT'
+			}
+		: {
+				goal: 'engagement',
+				callToAction: 'MESSAGE_PAGE',
+				destinationType: 'MESSENGER'
+			};
+}
+
+function formatZernioError(err: unknown, fallback: string): string {
+	if (err instanceof ZernioApiError) {
+		if (err.isRateLimited()) {
+			const resetAt = (err as { resetAt?: unknown }).resetAt;
+			const waitSeconds =
+				resetAt instanceof Date
+					? Math.max(1, Math.ceil((resetAt.getTime() - Date.now()) / 1000))
+					: null;
+			return waitSeconds !== null
+				? `Zernio alcanzó temporalmente el límite de solicitudes (429). Intenta de nuevo en ${waitSeconds}s.`
+				: 'Zernio alcanzó temporalmente el límite de solicitudes (429). Intenta de nuevo en unos segundos.';
+		}
+		if (err.isAuthError()) {
+			return 'Credenciales de Zernio inválidas o expiradas. Revisa ZERNIO_API_KEY.';
+		}
+		const platformMsg =
+			isRecord(err.platformError) && typeof err.platformError.message === 'string'
+				? err.platformError.message
+				: undefined;
+		const bodyMsg =
+			typeof err.body?.error === 'string'
+				? err.body.error
+				: typeof err.body?.message === 'string'
+					? err.body.message
+					: undefined;
+		return platformMsg || bodyMsg || err.message || fallback;
+	}
+	if (isRecord(err)) {
+		if (typeof err.error === 'string' && err.error.trim()) return err.error.trim();
+		if (typeof err.message === 'string' && err.message.trim()) return err.message.trim();
+	}
+	if (err instanceof Error && err.message.trim()) return err.message;
+	return fallback;
+}
+
+function mapZernioPostStatus(
+	raw: unknown
+): 'draft' | 'scheduled' | 'published' | 'failed' {
+	const s = typeof raw === 'string' ? raw.toLowerCase() : '';
+	if (s === 'published' || s === 'partial') return 'published';
+	if (s === 'scheduled' || s === 'publishing' || s === 'pending_approval') return 'scheduled';
+	if (s === 'failed') return 'failed';
+	return 'draft';
+}
+
+function mapZernioAdStatus(
+	raw: unknown
+): 'draft' | 'active' | 'paused' | 'completed' | 'error' {
+	const s = typeof raw === 'string' ? raw.toLowerCase() : '';
+	if (s === 'active') return 'active';
+	if (s === 'paused' || s === 'archived') return 'paused';
+	if (s === 'completed') return 'completed';
+	if (s === 'error' || s === 'rejected' || s === 'disapproved') return 'error';
+	return 'draft';
+}
+
+function inferMediaItem(url: string): { type: 'image' | 'video'; url: string } {
+	return {
+		type: /\.(mp4|mov|m4v|webm|avi)(\?|$)/i.test(url) ? 'video' : 'image',
+		url
+	};
+}
+
+function buildAdDateWindow(durationDays: number): { startDate: string; endDate: string } {
+	const start = new Date();
+	const end = new Date(start.getTime() + Math.max(1, durationDays) * 86400_000);
+	return {
+		startDate: start.toISOString(),
+		endDate: end.toISOString()
+	};
+}
+
 export class ZernioChannelProvider implements ChannelProvider {
 	private client: Zernio;
 
-	constructor(apiKey: string) {
-		this.client = new Zernio({ apiKey });
+	constructor(apiKey: string, clientOverride?: Zernio) {
+		this.client = clientOverride ?? new Zernio({ apiKey, timeout: 20_000 });
 	}
 
 	async createProfile(orgName: string): Promise<{ profileId: string }> {
@@ -241,7 +371,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 		rawBody: string,
 		secret: string
 	): Promise<NormalizedWebhookEvent> {
-		const signature = request.headers.get('x-zernio-signature');
+		const signature = extractZernioSignatureHeader(request.headers);
 		const valid = await verifyZernioHmacSignature(rawBody, signature, secret);
 		if (!valid) {
 			throw new WebhookSignatureError('Firma X-Zernio-Signature inválida');
@@ -262,6 +392,644 @@ export class ZernioChannelProvider implements ChannelProvider {
 			request.headers.get('x-zernio-event-id'),
 			parsed
 		);
+	}
+
+	async getMediaPresignedUrl(params: MediaPresignInput): Promise<MediaPresignResult> {
+		try {
+			const res = await this.client.media.getMediaPresignedUrl({
+				body: {
+					filename: params.filename,
+					contentType: params.contentType as never,
+					...(params.size !== undefined ? { size: params.size } : {})
+				}
+			});
+			const data = res.data;
+			if (!data?.uploadUrl || !data?.publicUrl) {
+				throw new Error(formatZernioError(res.error, 'Zernio no devolvió URLs para subir el archivo'));
+			}
+			return {
+				uploadUrl: data.uploadUrl,
+				publicUrl: data.publicUrl,
+				key: data.key,
+				expiresIn: data.expiresIn
+			};
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo obtener la URL de subida en Zernio'));
+		}
+	}
+
+	async createPost(params: CreateExternalPostInput): Promise<ExternalPostResult> {
+		const mediaItems = (params.mediaUrls ?? []).map(inferMediaItem);
+		const scheduleFields =
+			params.status === 'published'
+				? { publishNow: true }
+				: params.status === 'scheduled' && params.scheduledAt
+					? { scheduledFor: params.scheduledAt }
+					: { isDraft: true };
+
+		try {
+			const res = await this.client.posts.createPost({
+				headers: params.idempotencyKey
+					? { 'Idempotency-Key': params.idempotencyKey }
+					: undefined,
+				body: {
+					...(params.title ? { title: params.title } : {}),
+					content: params.content,
+					...(mediaItems.length > 0 ? { mediaItems } : {}),
+					platforms: [
+						{
+							platform: params.platform,
+							accountId: params.externalAccountId
+						}
+					],
+					...scheduleFields,
+					...(params.timezone ? { timezone: params.timezone } : {})
+				}
+			});
+			const payload = res.data as
+				| {
+						post?: {
+							_id?: string;
+							status?: string;
+							scheduledFor?: string;
+						};
+						error?: string;
+						warnings?: string[];
+				  }
+				| undefined;
+			const post = payload?.post;
+			if (!post?._id) {
+				throw new Error(formatZernioError(res.error ?? payload, 'Zernio no creó la publicación'));
+			}
+			const mappedStatus = mapZernioPostStatus(post.status ?? params.status);
+			if (mappedStatus === 'failed' && params.status !== 'draft') {
+				throw new Error(payload?.error || 'La plataforma rechazó la publicación en Zernio');
+			}
+			return {
+				externalPostId: post._id,
+				status: mappedStatus,
+				scheduledAt: post.scheduledFor ?? (params.status === 'scheduled' ? (params.scheduledAt ?? null) : null),
+				publishedAt: mappedStatus === 'published' ? new Date().toISOString() : null,
+				warnings: payload?.warnings
+			};
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo crear la publicación en Zernio'));
+		}
+	}
+
+	async updatePost(params: UpdateExternalPostInput): Promise<ExternalPostResult> {
+		const mediaItems =
+			params.mediaUrls !== undefined ? params.mediaUrls.map(inferMediaItem) : undefined;
+		const scheduleFields =
+			params.status === 'published'
+				? { publishNow: true }
+				: params.status === 'scheduled' && params.scheduledAt
+					? { scheduledFor: params.scheduledAt }
+					: params.status === 'draft'
+						? { isDraft: true }
+						: params.scheduledAt !== undefined && params.scheduledAt !== null
+							? { scheduledFor: params.scheduledAt }
+							: {};
+
+		try {
+			const res = await this.client.posts.updatePost({
+				path: { postId: params.externalPostId },
+				body: {
+					...(params.title !== undefined ? { title: params.title } : {}),
+					...(params.content !== undefined ? { content: params.content } : {}),
+					...(mediaItems !== undefined ? { mediaItems } : {}),
+					...(params.platform && params.externalAccountId
+						? { platforms: [{ platform: params.platform, accountId: params.externalAccountId }] }
+						: {}),
+					...scheduleFields,
+					...(params.timezone ? { timezone: params.timezone } : {})
+				}
+			});
+			const payload = res.data as
+				| {
+						post?: {
+							_id?: string;
+							status?: string;
+							scheduledFor?: string;
+						};
+						error?: string;
+						warnings?: string[];
+				  }
+				| undefined;
+			const post = payload?.post;
+			if (!post?._id) {
+				throw new Error(formatZernioError(res.error ?? payload, 'Zernio no actualizó la publicación'));
+			}
+			const mappedStatus = mapZernioPostStatus(post.status ?? params.status);
+			return {
+				externalPostId: post._id,
+				status: mappedStatus,
+				scheduledAt: post.scheduledFor ?? (params.scheduledAt ?? null),
+				publishedAt: mappedStatus === 'published' ? new Date().toISOString() : null,
+				warnings: payload?.warnings
+			};
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo actualizar la publicación en Zernio'));
+		}
+	}
+
+	async deletePost(externalPostId: string): Promise<void> {
+		if (
+			!externalPostId ||
+			externalPostId.startsWith('post_mock_') ||
+			externalPostId.startsWith('demo_post_')
+		) {
+			return;
+		}
+		try {
+			await this.client.posts.deletePost({
+				path: { postId: externalPostId }
+			});
+		} catch (err) {
+			if (err instanceof ZernioApiError && err.isNotFound()) {
+				return;
+			}
+			throw new Error(formatZernioError(err, 'No se pudo eliminar la publicación en Zernio'));
+		}
+	}
+
+	async listPosts(params: {
+		profileId?: string;
+		accountId?: string;
+		limit?: number;
+	}): Promise<ExternalPostSummary[]> {
+		try {
+			const res = await this.client.posts.listPosts({
+				query: {
+					...(params.profileId ? { profileId: params.profileId } : {}),
+					...(params.accountId ? { accountId: params.accountId } : {}),
+					limit: params.limit ?? 50
+				}
+			});
+			const posts = (res.data?.posts ?? []) as Array<{
+				_id?: string;
+				title?: string | null;
+				content?: string | null;
+				status?: string;
+				scheduledFor?: string;
+				updatedAt?: string;
+				createdAt?: string;
+				timezone?: string;
+				platforms?: Array<{ platform?: string; accountId?: unknown }>;
+				mediaItems?: Array<{ url?: string }>;
+			}>;
+			const out: ExternalPostSummary[] = [];
+			for (const post of posts) {
+				if (!post._id) continue;
+				const socialTarget = (post.platforms ?? []).find(
+					(t) => t.platform === 'instagram' || t.platform === 'facebook'
+				);
+				if (!socialTarget || (socialTarget.platform !== 'instagram' && socialTarget.platform !== 'facebook')) {
+					continue;
+				}
+				const accountRef = socialTarget.accountId;
+				const externalAccountId =
+					typeof accountRef === 'string'
+						? accountRef
+						: isRecord(accountRef) && typeof accountRef._id === 'string'
+							? accountRef._id
+							: null;
+				const mediaUrls = (post.mediaItems ?? [])
+					.map((item) => item.url)
+					.filter((u): u is string => typeof u === 'string' && u.length > 0);
+				const status = mapZernioPostStatus(post.status);
+				const titleText =
+					post.title?.trim() ||
+					post.content?.trim().split('\n')[0]?.slice(0, 80) ||
+					'Publicación sincronizada';
+				out.push({
+					externalPostId: post._id,
+					title: titleText,
+					content: post.content ?? '',
+					platform: socialTarget.platform,
+					externalAccountId,
+					mediaUrls,
+					status,
+					scheduledAt: post.scheduledFor ?? null,
+					publishedAt: status === 'published' ? (post.updatedAt ?? post.createdAt ?? null) : null,
+					timezone: post.timezone ?? 'America/Mexico_City'
+				});
+			}
+			return out;
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudieron consultar las publicaciones en Zernio'));
+		}
+	}
+
+	async listAdAccounts(params: {
+		externalAccountId: string;
+		platform: 'instagram' | 'facebook';
+	}): Promise<ExternalAdAccount[]> {
+		try {
+			const res = await this.client.adaccounts.listAdAccounts({
+				query: {
+					accountId: params.externalAccountId,
+					inScopeOnly: true
+				}
+			});
+			const accounts = res.data?.accounts ?? [];
+			const out: ExternalAdAccount[] = [];
+			for (const acc of accounts) {
+				if (!acc.id) continue;
+				out.push({
+					adAccountId: acc.id,
+					name: acc.name?.trim() || acc.id,
+					currency: acc.currency?.trim() || 'MXN',
+					...(acc.businessName ? { businessName: acc.businessName } : {}),
+					...(acc.accountStatus !== undefined ? { status: String(acc.accountStatus) } : {}),
+					externalAccountId: params.externalAccountId,
+					platform: params.platform
+				});
+			}
+			return out;
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudieron consultar las cuentas publicitarias en Zernio'));
+		}
+	}
+
+	async boostPost(params: BoostPostInput): Promise<ExternalAdCampaignResult> {
+		const mapped = mapObjectiveToZernioAds(params.objective, params.platform);
+		const { startDate, endDate } = buildAdDateWindow(params.durationDays);
+		try {
+			const res = await this.client.adcampaigns.boostPost({
+				headers: params.idempotencyKey
+					? { 'Idempotency-Key': params.idempotencyKey }
+					: undefined,
+				body: {
+					postId: params.externalPostId,
+					accountId: params.externalAccountId,
+					adAccountId: params.adAccountId,
+					name: params.name,
+					campaignName: params.name,
+					goal: mapped.goal,
+					destinationType: mapped.destinationType,
+					...(mapped.callToAction ? { callToAction: mapped.callToAction } : {}),
+					...(params.linkUrl ? { linkUrl: params.linkUrl } : {}),
+					budgetAmount: params.dailyBudgetAmount,
+					budgetType: 'daily',
+					currency: params.currency,
+					startDate,
+					endDate,
+					targeting: {
+						countries: [params.countryCode || 'MX']
+					},
+					status: params.status === 'active' ? 'ACTIVE' : 'PAUSED'
+				}
+			});
+			const payload = res.data as
+				| {
+						ad?: {
+							_id?: string;
+							platformCampaignId?: string;
+							platformAdId?: string;
+							platformAdAccountId?: string;
+							status?: string;
+							reviewStatus?: string | null;
+						};
+						warnings?: string[];
+				  }
+				| undefined;
+			const ad = payload?.ad;
+			const externalCampaignId = ad?.platformCampaignId || ad?._id;
+			if (!externalCampaignId) {
+				throw new Error(formatZernioError(res.error ?? payload, 'Zernio no devolvió el ID de la campaña'));
+			}
+			return {
+				externalCampaignId,
+				externalAdId: ad?.platformAdId || ad?._id || null,
+				externalAdAccountId: ad?.platformAdAccountId || params.adAccountId,
+				status: mapZernioAdStatus(ad?.status ?? params.status),
+				reviewStatus: ad?.reviewStatus ?? null,
+				warnings: payload?.warnings
+			};
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo lanzar la campaña desde la publicación en Zernio'));
+		}
+	}
+
+	async createStandaloneAd(params: CreateStandaloneAdInput): Promise<ExternalAdCampaignResult> {
+		const mapped = mapObjectiveToZernioAds(params.objective, params.platform);
+		const { startDate, endDate } = buildAdDateWindow(params.durationDays);
+		try {
+			const res = await this.client.adcampaigns.createStandaloneAd({
+				headers: params.idempotencyKey
+					? { 'Idempotency-Key': params.idempotencyKey }
+					: undefined,
+				body: {
+					accountId: params.externalAccountId,
+					adAccountId: params.adAccountId,
+					name: params.name,
+					campaignName: params.name,
+					headline: params.headline,
+					body: params.body,
+					...(params.imageUrl ? { imageUrl: params.imageUrl } : {}),
+					goal: mapped.goal,
+					...(mapped.callToAction ? { callToAction: mapped.callToAction } : {}),
+					...(params.linkUrl ? { linkUrl: params.linkUrl } : {}),
+					budgetAmount: params.dailyBudgetAmount,
+					budgetType: 'daily',
+					currency: params.currency,
+					startDate,
+					endDate,
+					countries: [params.countryCode || 'MX'],
+					status: params.status === 'active' ? 'ACTIVE' : 'PAUSED'
+				}
+			});
+			const payload = res.data as
+				| {
+						ad?: {
+							_id?: string;
+							platformCampaignId?: string;
+							platformAdId?: string;
+							platformAdAccountId?: string;
+							status?: string;
+							reviewStatus?: string | null;
+						};
+						message?: string;
+				  }
+				| undefined;
+			const ad = payload?.ad;
+			const externalCampaignId = ad?.platformCampaignId || ad?._id;
+			if (!externalCampaignId) {
+				throw new Error(formatZernioError(res.error ?? payload, 'Zernio no devolvió el ID de la campaña'));
+			}
+			return {
+				externalCampaignId,
+				externalAdId: ad?.platformAdId || ad?._id || null,
+				externalAdAccountId: ad?.platformAdAccountId || params.adAccountId,
+				status: mapZernioAdStatus(ad?.status ?? params.status),
+				reviewStatus: ad?.reviewStatus ?? null
+			};
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo crear la campaña en Zernio'));
+		}
+	}
+
+	async updateAdCampaignStatus(params: {
+		externalCampaignId: string;
+		platform: 'instagram' | 'facebook';
+		status: 'active' | 'paused';
+		idempotencyKey?: string;
+	}): Promise<{ status: 'active' | 'paused' }> {
+		try {
+			const res = await this.client.adcampaigns.updateAdCampaignStatus({
+				path: { campaignId: params.externalCampaignId },
+				headers: params.idempotencyKey
+					? { 'Idempotency-Key': params.idempotencyKey }
+					: undefined,
+				body: {
+					status: params.status,
+					platform: params.platform
+				}
+			});
+			const nextStatus = res.data?.status === 'paused' ? 'paused' : 'active';
+			return { status: nextStatus };
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo actualizar el estado de la campaña en Zernio'));
+		}
+	}
+
+	async listAdCampaigns(params: {
+		externalAccountId: string;
+		adAccountId?: string;
+		liveStatus?: boolean;
+	}): Promise<ExternalAdCampaignSummary[]> {
+		try {
+			const res = await this.client.adcampaigns.listAdCampaigns({
+				query: {
+					accountId: params.externalAccountId,
+					...(params.adAccountId ? { adAccountId: params.adAccountId } : {}),
+					liveStatus: params.liveStatus ?? true,
+					limit: 50
+				}
+			});
+			const campaigns = res.data?.campaigns ?? [];
+			const out: ExternalAdCampaignSummary[] = [];
+			for (const camp of campaigns) {
+				if (!camp.platformCampaignId) continue;
+				const platform =
+					camp.platform === 'facebook' || camp.platform === 'instagram'
+						? camp.platform
+						: 'instagram';
+				const rawBudget = camp.budget?.daily ?? camp.budget?.amount ?? 0;
+				const dailyBudgetCents = Math.max(0, Math.round(Number(rawBudget || 0) * 100));
+				out.push({
+					externalCampaignId: camp.platformCampaignId,
+					externalAccountId: camp.accountId || params.externalAccountId,
+					adAccountId: camp.platformAdAccountId ?? params.adAccountId ?? null,
+					name: camp.campaignName?.trim() || camp.platformCampaignId,
+					platform,
+					status: mapZernioAdStatus(camp.status),
+					currency: camp.currency || 'MXN',
+					dailyBudgetCents,
+					metrics: {
+						...(camp.metrics?.spend !== undefined ? { spend: camp.metrics.spend } : {}),
+						...(camp.metrics?.impressions !== undefined
+							? { impressions: camp.metrics.impressions }
+							: {}),
+						...(camp.metrics?.reach !== undefined ? { reach: camp.metrics.reach } : {}),
+						...(camp.metrics?.clicks !== undefined ? { clicks: camp.metrics.clicks } : {}),
+						...(camp.metrics?.ctr !== undefined ? { ctr: camp.metrics.ctr } : {}),
+						...(camp.metrics?.cpc !== undefined ? { cpc: camp.metrics.cpc } : {}),
+						...(camp.metrics?.conversions !== undefined
+							? { conversions: camp.metrics.conversions }
+							: {}),
+						lastSyncedAt: camp.metrics?.lastSyncedAt ?? new Date().toISOString()
+					}
+				});
+			}
+			return out;
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudieron consultar las campañas de Zernio'));
+		}
+	}
+
+	async replyToComment(params: {
+		externalAccountId: string;
+		externalPostId: string;
+		externalCommentId: string;
+		message: string;
+		idempotencyKey?: string;
+	}): Promise<{ replyCommentId: string }> {
+		try {
+			const res = await this.client.comments.replyToInboxPost({
+				path: { postId: params.externalPostId },
+				headers: params.idempotencyKey
+					? { 'Idempotency-Key': params.idempotencyKey }
+					: undefined,
+				body: {
+					accountId: params.externalAccountId,
+					commentId: params.externalCommentId,
+					message: params.message.trim()
+				}
+			});
+			const replyCommentId =
+				res.data?.data?.commentId ?? `cmt_reply_${Date.now()}`;
+			return { replyCommentId };
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo publicar la respuesta al comentario en Zernio'));
+		}
+	}
+
+	async sendPrivateReplyToComment(params: {
+		externalAccountId: string;
+		externalPostId: string;
+		externalCommentId: string;
+		message: string;
+	}): Promise<{ externalMessageId: string }> {
+		try {
+			const res = await this.client.comments.sendPrivateReplyToComment({
+				path: {
+					postId: params.externalPostId,
+					commentId: params.externalCommentId
+				},
+				body: {
+					accountId: params.externalAccountId,
+					message: params.message.trim()
+				}
+			});
+			const externalMessageId =
+				res.data?.messageId ?? `dm_cmt_${Date.now()}`;
+			return { externalMessageId };
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo enviar el mensaje privado desde el comentario'));
+		}
+	}
+
+	async listComments(params: {
+		profileId?: string;
+		accountId?: string;
+		limit?: number;
+	}): Promise<ExternalCommentSummary[]> {
+		try {
+			const postRes = await this.client.comments.listInboxComments({
+				query: {
+					...(params.profileId ? { profileId: params.profileId } : {}),
+					...(params.accountId ? { accountId: params.accountId } : {}),
+					limit: Math.min(params.limit ?? 10, 10)
+				}
+			});
+			const rawPosts = (postRes.data?.data ?? []) as Array<{
+				id?: string;
+				accountId?: string;
+				platform?: string;
+			}>;
+			const posts = rawPosts.filter(
+				(p) =>
+					Boolean(p.id) &&
+					Boolean(p.accountId) &&
+					(p.platform === 'instagram' || p.platform === 'facebook')
+			);
+			if (posts.length === 0) return [];
+
+			const settled = await Promise.allSettled(
+				posts.slice(0, 10).map(async (postItem) => {
+					const postId = postItem.id!;
+					const accountId = postItem.accountId!;
+					const platform = postItem.platform as 'instagram' | 'facebook';
+					const commentsRes = await this.client.comments.getInboxPostComments({
+						path: { postId },
+						query: {
+							accountId,
+							limit: 20
+						}
+					});
+					const out: ExternalCommentSummary[] = [];
+					for (const c of commentsRes.data?.comments ?? []) {
+						if (!c.id || c.from?.isOwner) continue;
+						out.push({
+							externalCommentId: c.id,
+							externalPostId: postId,
+							externalAccountId: accountId,
+							platform,
+							authorName: c.from?.name?.trim() || c.from?.username?.trim() || 'Cliente',
+							authorHandle: c.from?.username?.trim() || '',
+							body: c.message ?? '',
+							createdAt: c.createdTime ?? new Date().toISOString(),
+							isOwnAccount: Boolean(c.from?.isOwner)
+						});
+					}
+					return out;
+				})
+			);
+
+			const merged: ExternalCommentSummary[] = [];
+			for (const res of settled) {
+				if (res.status === 'fulfilled') {
+					merged.push(...res.value);
+				}
+			}
+			return merged;
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudieron consultar los comentarios en Zernio'));
+		}
+	}
+
+	async listReviews(params: {
+		profileId?: string;
+		accountId?: string;
+		limit?: number;
+	}): Promise<ExternalReviewSummary[]> {
+		try {
+			const res = await this.client.reviews.listInboxReviews({
+				query: {
+					...(params.profileId ? { profileId: params.profileId } : {}),
+					...(params.accountId ? { accountId: params.accountId } : {}),
+					limit: params.limit ?? 50
+				}
+			});
+			const items = res.data?.data ?? [];
+			const out: ExternalReviewSummary[] = [];
+			for (const item of items) {
+				if (!item.id || !item.accountId) continue;
+				const providerPlatform: 'google' | 'facebook' =
+					item.platform === 'facebook' ? 'facebook' : 'google';
+				const rawRating = typeof item.rating === 'number' ? item.rating : 5;
+				out.push({
+					externalReviewId: item.id,
+					externalAccountId: item.accountId,
+					providerPlatform,
+					authorName: item.reviewer?.name?.trim() || 'Cliente',
+					rating: Math.min(5, Math.max(1, Math.round(rawRating))),
+					body: item.text ?? '',
+					publicReply: item.reply?.text ?? null,
+					repliedAt: item.reply?.created ?? null,
+					createdAt: item.created ?? new Date().toISOString()
+				});
+			}
+			return out;
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudieron consultar los reviews en Zernio'));
+		}
+	}
+
+	async replyToReview(params: {
+		externalAccountId: string;
+		externalReviewId: string;
+		message: string;
+		idempotencyKey?: string;
+	}): Promise<{ replyId: string }> {
+		try {
+			const res = await this.client.reviews.replyToInboxReview({
+				path: { reviewId: params.externalReviewId },
+				headers: params.idempotencyKey
+					? { 'Idempotency-Key': params.idempotencyKey }
+					: undefined,
+				body: {
+					accountId: params.externalAccountId,
+					message: params.message.trim()
+				}
+			});
+			const replyId = res.data?.reply?.id ?? `rev_reply_${Date.now()}`;
+			return { replyId };
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo publicar la respuesta al review en Zernio'));
+		}
 	}
 }
 

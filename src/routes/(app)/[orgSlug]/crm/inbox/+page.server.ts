@@ -1,0 +1,513 @@
+import { fail } from '@sveltejs/kit';
+import type { Actions } from './$types';
+import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
+import { requireMemberForAction } from '$lib/server/crm/actions';
+import { deliverManualMessage } from '$lib/server/crm/outbound';
+import {
+	addInternalNote,
+	createDeal,
+	createRoleChangeRequest,
+	getContactById,
+	getContentPostById,
+	getPublicCommentById,
+	getReviewById,
+	isUuid,
+	listWorkspaceChannels,
+	replyToPublicComment,
+	replyToReview,
+	resolvePublicComment,
+	sendDmFromComment,
+	updateContact,
+	updateConversationState,
+	updateDeal,
+	upsertSyncedComments,
+	upsertSyncedReviews
+} from '$lib/server/crm/repository';
+import type { ConnectedChannel } from '$lib/types/domain';
+import {
+	createDealSchema,
+	messageAttachmentSchema,
+	replyPublicCommentSchema,
+	replyReviewSchema,
+	requestRoleChangeSchema,
+	resolvePublicCommentSchema,
+	saveNoteSchema,
+	sendCommentDmSchema,
+	sendMessageSchema,
+	updateConversationSchema
+} from '$lib/validation/schemas';
+
+function isZernioLiveForOrg(orgId: string, locals: App.Locals): boolean {
+	return isZernioConfigured() && locals.authMode === 'supabase' && isUuid(orgId);
+}
+
+function isLiveChannel(ch: ConnectedChannel): boolean {
+	return (
+		ch.status === 'active' &&
+		Boolean(ch.external_account_id) &&
+		!ch.external_account_id.startsWith('acc_mock_') &&
+		!ch.external_account_id.startsWith('acc_ws_') &&
+		!ch.external_account_id.startsWith('acc_ct_')
+	);
+}
+
+export const actions: Actions = {
+	sendMessage: async ({ request, params, locals }) => {
+		const { user, org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		const fd = await request.formData();
+
+		let parsedAttachment: ReturnType<typeof messageAttachmentSchema.safeParse>['data'] | undefined;
+		const rawAtt = fd.get('attachmentJson');
+		if (typeof rawAtt === 'string' && rawAtt.trim()) {
+			try {
+				const attResult = messageAttachmentSchema.safeParse(JSON.parse(rawAtt));
+				if (attResult.success) parsedAttachment = attResult.data;
+			} catch {
+				return fail(400, { error: 'Adjunto inválido' });
+			}
+		}
+
+		const parsed = sendMessageSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			conversationId: fd.get('conversationId'),
+			body: fd.get('body') ?? '',
+			retryMessageId: fd.get('retryMessageId') || undefined,
+			attachment: parsedAttachment
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, {
+				error: parsed.success ? 'Organización inválida' : parsed.error.issues[0]?.message
+			});
+		}
+		try {
+			await deliverManualMessage(
+				{
+					organizationId: org.id,
+					conversationId: parsed.data.conversationId,
+					userId: user.id,
+					body: parsed.data.body,
+					retryMessageId: parsed.data.retryMessageId,
+					attachment: parsed.data.attachment
+				},
+				locals
+			);
+			return { ok: true, action: 'sendMessage' };
+		} catch (err) {
+			return fail(400, { error: err instanceof Error ? err.message : 'No se pudo enviar' });
+		}
+	},
+
+	saveNote: async ({ request, params, locals }) => {
+		const { user, org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		const fd = await request.formData();
+		const parsed = saveNoteSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			contactId: fd.get('contactId'),
+			conversationId: fd.get('conversationId') || null,
+			body: fd.get('body')
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, { error: 'Nota inválida' });
+		}
+		await addInternalNote(
+			{
+				organizationId: org.id,
+				contactId: parsed.data.contactId,
+				conversationId: parsed.data.conversationId ?? null,
+				userId: user.id,
+				body: parsed.data.body
+			},
+			locals
+		);
+		return { ok: true, action: 'saveNote' };
+	},
+
+	updateConversation: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		const fd = await request.formData();
+		const rawAssigned = fd.get('assignedTo');
+		const rawAiPaused = fd.get('aiPaused');
+		const rawStatus = fd.get('status');
+
+		const parsed = updateConversationSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			conversationId: fd.get('conversationId'),
+			assignedTo:
+				rawAssigned === null ? undefined : rawAssigned === '' ? null : String(rawAssigned),
+			status: rawStatus ? String(rawStatus) : undefined,
+			aiPaused: rawAiPaused === null ? undefined : rawAiPaused === 'true'
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, { error: 'Actualización inválida' });
+		}
+		await updateConversationState(parsed.data, locals);
+		return { ok: true, action: 'updateConversation' };
+	},
+
+	createDeal: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		const fd = await request.formData();
+		const parsed = createDealSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			title: fd.get('title'),
+			contactId: fd.get('contactId'),
+			stageId: fd.get('stageId'),
+			dealType: fd.get('dealType') || 'Servicio',
+			valueAmount: fd.get('valueAmount'),
+			ownerUserId: fd.get('ownerUserId') || null,
+			conversationId: fd.get('conversationId') || null,
+			sourcePostId: fd.get('sourcePostId') || null,
+			sourceAdId: fd.get('sourceAdId') || null,
+			sourceCommentId: fd.get('sourceCommentId') || null
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, {
+				error: parsed.success ? 'Organización inválida' : parsed.error.issues[0]?.message
+			});
+		}
+		const deal = await createDeal(
+			{
+				...parsed.data,
+				ownerUserId: parsed.data.ownerUserId ?? null
+			},
+			locals
+		);
+		return { ok: true, action: 'createDeal', deal };
+	},
+
+	updateDealStage: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		const fd = await request.formData();
+		const dealId = String(fd.get('dealId') ?? '');
+		const stageId = String(fd.get('stageId') ?? '');
+		if (!dealId || !stageId) return fail(400, { error: 'Datos incompletos' });
+		await updateDeal({ organizationId: org.id, dealId, stageId }, locals);
+		return { ok: true, action: 'updateDealStage' };
+	},
+
+	updateClientMeta: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		const fd = await request.formData();
+		const contactId = String(fd.get('contactId') ?? '');
+		const existing = await getContactById(org.id, contactId, locals);
+		if (!existing) return fail(404, { error: 'Contacto no encontrado' });
+
+		const ownerVal = fd.get('ownerUserId');
+		const nextTitle = fd.get('nextStepTitle');
+		const nextAt = fd.get('nextStepAtLabel');
+
+		await updateContact(
+			{
+				organizationId: org.id,
+				contactId: existing.id,
+				name: existing.name,
+				company: existing.company ?? '',
+				roleTitle: existing.role_title ?? '',
+				email: existing.email ?? '',
+				phone: existing.phone ?? '',
+				ownerUserId:
+					ownerVal !== null
+						? ownerVal === ''
+							? null
+							: String(ownerVal)
+						: existing.owner_user_id,
+				nextStepTitle:
+					nextTitle !== null ? String(nextTitle) : existing.next_step_title ?? '',
+				nextStepAtLabel:
+					nextAt !== null ? String(nextAt) : existing.next_step_at_label ?? ''
+			},
+			locals
+		);
+		return { ok: true, action: 'updateClientMeta' };
+	},
+
+	replyComment: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		const fd = await request.formData();
+		const parsed = replyPublicCommentSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			commentId: fd.get('commentId'),
+			replyText: fd.get('replyText')
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, {
+				error: parsed.success ? 'Organización inválida' : parsed.error.issues[0]?.message
+			});
+		}
+
+		if (isZernioLiveForOrg(org.id, locals)) {
+			const comment = await getPublicCommentById(org.id, parsed.data.commentId, locals);
+			if (!comment) {
+				return fail(404, { error: 'Comentario no encontrado' });
+			}
+			const channels = await listWorkspaceChannels(org.id, locals);
+			const channel =
+				channels.find((c) => c.id === comment.channel_id && isLiveChannel(c)) ??
+				channels.find((c) => c.platform === comment.platform && isLiveChannel(c)) ??
+				null;
+			const externalPostId =
+				comment.external_post_id ||
+				(comment.post_id
+					? (await getContentPostById(org.id, comment.post_id, locals))?.external_post_id
+					: null);
+
+			if (channel && comment.external_comment_id && externalPostId) {
+				try {
+					await getChannelProvider().replyToComment({
+						externalAccountId: channel.external_account_id,
+						externalPostId,
+						externalCommentId: comment.external_comment_id,
+						message: parsed.data.replyText,
+						idempotencyKey: crypto.randomUUID()
+					});
+				} catch (err) {
+					return fail(502, {
+						error:
+							err instanceof Error
+								? err.message
+								: 'No se pudo publicar la respuesta al comentario en Zernio'
+					});
+				}
+			}
+		}
+
+		try {
+			const comment = await replyToPublicComment(parsed.data, locals);
+			return { ok: true, action: 'replyComment', comment };
+		} catch (err) {
+			return fail(400, {
+				error: err instanceof Error ? err.message : 'No se pudo publicar la respuesta'
+			});
+		}
+	},
+
+	resolveComment: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		const fd = await request.formData();
+		const parsed = resolvePublicCommentSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			commentId: fd.get('commentId'),
+			status: fd.get('status') || 'resolved'
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, { error: 'Comentario inválido' });
+		}
+		try {
+			const comment = await resolvePublicComment(parsed.data, locals);
+			return { ok: true, action: 'resolveComment', comment };
+		} catch (err) {
+			return fail(400, {
+				error: err instanceof Error ? err.message : 'No se pudo actualizar el comentario'
+			});
+		}
+	},
+
+	sendCommentDm: async ({ request, params, locals }) => {
+		const { user, org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		const fd = await request.formData();
+		const parsed = sendCommentDmSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			commentId: fd.get('commentId'),
+			messageBody: fd.get('messageBody')
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, {
+				error: parsed.success ? 'Organización inválida' : parsed.error.issues[0]?.message
+			});
+		}
+
+		let externalMessageId: string | null = null;
+		if (isZernioLiveForOrg(org.id, locals)) {
+			const comment = await getPublicCommentById(org.id, parsed.data.commentId, locals);
+			if (!comment) {
+				return fail(404, { error: 'Comentario no encontrado' });
+			}
+			const channels = await listWorkspaceChannels(org.id, locals);
+			const channel =
+				channels.find((c) => c.id === comment.channel_id && isLiveChannel(c)) ??
+				channels.find((c) => c.platform === comment.platform && isLiveChannel(c)) ??
+				null;
+			const externalPostId =
+				comment.external_post_id ||
+				(comment.post_id
+					? (await getContentPostById(org.id, comment.post_id, locals))?.external_post_id
+					: null);
+
+			if (channel && comment.external_comment_id && externalPostId) {
+				try {
+					const sent = await getChannelProvider().sendPrivateReplyToComment({
+						externalAccountId: channel.external_account_id,
+						externalPostId,
+						externalCommentId: comment.external_comment_id,
+						message: parsed.data.messageBody
+					});
+					externalMessageId = sent.externalMessageId;
+				} catch (err) {
+					return fail(502, {
+						error:
+							err instanceof Error
+								? err.message
+								: 'No se pudo enviar el DM desde el comentario en Zernio'
+					});
+				}
+			}
+		}
+
+		try {
+			const result = await sendDmFromComment(
+				{
+					organizationId: org.id,
+					commentId: parsed.data.commentId,
+					userId: user.id,
+					userName: user.full_name,
+					messageBody: parsed.data.messageBody,
+					externalMessageId
+				},
+				locals
+			);
+			return {
+				ok: true,
+				action: 'sendCommentDm',
+				commentId: result.comment.id,
+				conversationId: result.conversation.id
+			};
+		} catch (err) {
+			return fail(400, {
+				error: err instanceof Error ? err.message : 'No se pudo enviar el DM'
+			});
+		}
+	},
+
+	replyReview: async ({ request, params, locals }) => {
+		const { user, org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		const fd = await request.formData();
+		const parsed = replyReviewSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			reviewId: fd.get('reviewId'),
+			replyText: fd.get('replyText')
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, {
+				error: parsed.success ? 'Organización inválida' : parsed.error.issues[0]?.message
+			});
+		}
+
+		if (isZernioLiveForOrg(org.id, locals)) {
+			const review = await getReviewById(org.id, parsed.data.reviewId, locals);
+			if (!review) {
+				return fail(404, { error: 'Reseña no encontrada' });
+			}
+			const channels = await listWorkspaceChannels(org.id, locals);
+			const targetPlatform =
+				review.provider_platform === 'google' ? 'googlebusiness' : 'facebook';
+			const channel =
+				channels.find((c) => c.id === review.channel_id && isLiveChannel(c)) ??
+				channels.find((c) => c.platform === targetPlatform && isLiveChannel(c)) ??
+				null;
+
+			if (channel && review.external_review_id) {
+				try {
+					await getChannelProvider().replyToReview({
+						externalAccountId: channel.external_account_id,
+						externalReviewId: review.external_review_id,
+						message: parsed.data.replyText,
+						idempotencyKey: crypto.randomUUID()
+					});
+				} catch (err) {
+					return fail(502, {
+						error:
+							err instanceof Error
+								? err.message
+								: 'No se pudo publicar la respuesta del review en Zernio'
+					});
+				}
+			}
+		}
+
+		try {
+			const review = await replyToReview(
+				{
+					organizationId: org.id,
+					reviewId: parsed.data.reviewId,
+					userId: user.id,
+					replyText: parsed.data.replyText
+				},
+				locals
+			);
+			return { ok: true, action: 'replyReview', review };
+		} catch (err) {
+			return fail(400, {
+				error: err instanceof Error ? err.message : 'No se pudo guardar la respuesta'
+			});
+		}
+	},
+
+	syncComments: async ({ params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		if (!isZernioLiveForOrg(org.id, locals) || !org.zernio_profile_id) {
+			return fail(422, {
+				error: 'Conecta un canal de Instagram o Facebook en Ajustes → Canales para sincronizar comentarios.'
+			});
+		}
+		try {
+			const remote = await getChannelProvider().listComments({
+				profileId: org.zernio_profile_id,
+				limit: 10
+			});
+			const syncedCount = await upsertSyncedComments(org.id, remote, locals);
+			return { ok: true, action: 'syncComments', syncedCount };
+		} catch (err) {
+			return fail(502, {
+				error:
+					err instanceof Error
+						? err.message
+						: 'No se pudieron sincronizar comentarios desde Zernio'
+			});
+		}
+	},
+
+	syncReviews: async ({ params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		if (!isZernioLiveForOrg(org.id, locals) || !org.zernio_profile_id) {
+			return fail(422, {
+				error: 'Conecta Google Business o Facebook en Ajustes → Canales para sincronizar reseñas.'
+			});
+		}
+		try {
+			const remote = await getChannelProvider().listReviews({
+				profileId: org.zernio_profile_id,
+				limit: 50
+			});
+			const syncedCount = await upsertSyncedReviews(org.id, remote, locals);
+			return { ok: true, action: 'syncReviews', syncedCount };
+		} catch (err) {
+			return fail(502, {
+				error:
+					err instanceof Error
+						? err.message
+						: 'No se pudieron sincronizar reseñas desde Zernio'
+			});
+		}
+	},
+
+	requestAccess: async ({ request, params, locals }) => {
+		const { user, org } = await requireMemberForAction(params.orgSlug, locals, 'viewer');
+		const fd = await request.formData();
+		const parsed = requestRoleChangeSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			requestedRole: fd.get('requestedRole') ?? 'agent'
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, { error: 'Solicitud inválida' });
+		}
+		await createRoleChangeRequest(
+			{
+				organizationId: org.id,
+				userId: user.id,
+				requestedRole: parsed.data.requestedRole
+			},
+			locals
+		);
+		return { ok: true, action: 'requestAccess', requested: true };
+	}
+};

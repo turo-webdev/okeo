@@ -57,7 +57,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		const { user } = await locals.safeGetSession();
 		if (user && locals.authMode === 'supabase') {
 			const orgs = await listUserOrganizations(user.id, locals);
-			redirectTo = orgs.length > 0 ? `/${orgs[0].slug}/inbox` : '/onboarding';
+			redirectTo = orgs.length > 0 ? `/${orgs[0].slug}/crm/inbox` : '/onboarding';
 		}
 	}
 

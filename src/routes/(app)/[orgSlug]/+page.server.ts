@@ -1,6 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ params }) => {
-	throw redirect(302, `/${params.orgSlug}/inbox`);
+export const load: PageServerLoad = async ({ params, url }) => {
+	throw redirect(302, `/${params.orgSlug}/crm/inbox${url.search}`);
 };

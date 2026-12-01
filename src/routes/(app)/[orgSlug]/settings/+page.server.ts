@@ -1,4 +1,4 @@
-import { fail } from '@sveltejs/kit';
+import { fail, redirect } from '@sveltejs/kit';
 import type { Actions } from './$types';
 import { getChannelProvider } from '$lib/server/channels/zernio';
 import { requireMemberForAction } from '$lib/server/crm/actions';
@@ -29,12 +29,16 @@ export const actions: Actions = {
 			name: fd.get('name'),
 			industry: fd.get('industry'),
 			currency: fd.get('currency'),
-			language: fd.get('language')
+			language: fd.get('language'),
+			timezone: fd.get('timezone') || 'America/Mexico_City'
 		});
 		if (!parsed.success || parsed.data.organizationId !== org.id) {
 			return fail(400, { error: 'Revisa los datos del espacio' });
 		}
-		await updateWorkspaceInfo(parsed.data, locals);
+		const updated = await updateWorkspaceInfo(parsed.data, locals);
+		if (updated.slug !== params.orgSlug) {
+			throw redirect(303, `/${updated.slug}/settings?panel=workspace`);
+		}
 		return { ok: true, action: 'updateWorkspace' };
 	},
 

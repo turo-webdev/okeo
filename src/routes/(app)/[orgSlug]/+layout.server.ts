@@ -3,11 +3,17 @@ import type { LayoutServerLoad } from './$types';
 import { reconcileCheckoutSessionForOrg } from '$lib/server/billing/lifecycle';
 import { isOrganizationSubscriptionBlocked } from '$lib/server/billing/plans';
 import { isStripeConfigured } from '$lib/server/billing/stripe';
+import { extractOrgPublicId } from '$lib/server/crm/org-slug';
 import { getLayoutWorkspaceData, listUserOrganizations } from '$lib/server/crm/repository';
 import { hasMinRole } from '$lib/types/domain';
 
 export const load: LayoutServerLoad = async ({ params, locals, url }) => {
 	const auth = await locals.safeGetAuth();
+	if (auth.authMode !== 'supabase' || !auth.userId) {
+		const nextPath = `${url.pathname}${url.search}`;
+		throw redirect(302, `/login?next=${encodeURIComponent(nextPath)}`);
+	}
+
 	let [{ user }, organizations] = await Promise.all([
 		locals.safeGetSession(),
 		listUserOrganizations(auth.userId, locals)
@@ -17,7 +23,11 @@ export const load: LayoutServerLoad = async ({ params, locals, url }) => {
 		throw redirect(302, `/login?next=${encodeURIComponent(nextPath)}`);
 	}
 
-	let matched = organizations.find((o) => o.slug === params.orgSlug);
+	const pubId = extractOrgPublicId(params.orgSlug);
+	let matched =
+		organizations.find((o) => o.slug === params.orgSlug) ??
+		(pubId ? organizations.find((o) => o.public_id === pubId) : undefined);
+
 	if (!matched) {
 		return {
 			accessDenied: true as const,
@@ -27,7 +37,12 @@ export const load: LayoutServerLoad = async ({ params, locals, url }) => {
 		};
 	}
 
-	let effectiveRole = locals.authMode === 'supabase' ? matched.role : (locals.demoRole ?? matched.role);
+	if (matched.slug !== params.orgSlug) {
+		const suffix = url.pathname.slice(`/${params.orgSlug}`.length);
+		throw redirect(302, `/${matched.slug}${suffix}${url.search}`);
+	}
+
+	let effectiveRole = matched.role;
 	const sessionId = url.searchParams.get('session_id')?.trim() ?? '';
 	if (
 		url.searchParams.get('billing') === 'success' &&
@@ -44,8 +59,11 @@ export const load: LayoutServerLoad = async ({ params, locals, url }) => {
 			if (res.synced) {
 				locals.requestCache.clear();
 				organizations = await listUserOrganizations(auth.userId, locals);
-				matched = organizations.find((o) => o.slug === params.orgSlug) ?? matched;
-				effectiveRole = locals.authMode === 'supabase' ? matched.role : (locals.demoRole ?? matched.role);
+				matched =
+					organizations.find((o) => o.id === matched?.id) ??
+					organizations.find((o) => o.slug === params.orgSlug) ??
+					matched;
+				effectiveRole = matched.role;
 			}
 		} catch {
 			// Nunca bloquear carga de pantalla si Stripe devuelve error transitorio; el webhook sincronizará en paralelo.

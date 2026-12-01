@@ -321,3 +321,16 @@ export async function tryClaimStripeWebhookEvent(
 	}
 	throw new Error(`No se pudo registrar evento de Stripe: ${error.message}`);
 }
+
+/**
+ * Libera el reclamo de idempotencia si falló el procesamiento para permitir reintento de Stripe.
+ */
+export async function releaseStripeWebhookEvent(eventId: string): Promise<void> {
+	const cleanId = eventId.trim();
+	if (!cleanId) return;
+
+	const admin = getSupabaseAdminClient();
+	if (!admin) return;
+
+	await admin.from('stripe_webhook_events').delete().eq('event_id', cleanId);
+}

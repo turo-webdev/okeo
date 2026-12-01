@@ -60,12 +60,21 @@
 					También puedes entrar a uno de tus otros espacios.
 				</p>
 				<div class="mt-6 space-y-3">
-					<a
-						href="/{data.organizations[0]?.slug ?? 'wunderside'}/inbox"
-						class="flex h-11 w-full items-center justify-center rounded-lg bg-cta text-sm font-medium text-white hover:bg-cta-hover"
-					>
-						Cambiar de workspace
-					</a>
+					{#if data.organizations.length > 0}
+						<a
+							href="/{data.organizations[0].slug}/crm/inbox"
+							class="flex h-11 w-full items-center justify-center rounded-lg bg-cta text-sm font-medium text-white hover:bg-cta-hover"
+						>
+							Cambiar de workspace
+						</a>
+					{:else}
+						<a
+							href="/onboarding"
+							class="flex h-11 w-full items-center justify-center rounded-lg bg-cta text-sm font-medium text-white hover:bg-cta-hover"
+						>
+							Crear mi workspace
+						</a>
+					{/if}
 					<a href="/login" class="block text-xs text-ink-muted hover:text-ink">
 						Cambiar de cuenta
 					</a>

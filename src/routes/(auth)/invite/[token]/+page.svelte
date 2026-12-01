@@ -24,17 +24,10 @@
 <div class="flex min-h-dvh flex-col bg-canvas px-6 py-7 text-ink sm:px-10">
 	<header class="flex items-center justify-between">
 		<a href={data.marketingHomeUrl}><BrandLogo /></a>
-		<div class="flex flex-wrap gap-2 text-xs text-ink-muted">
-			<span>Estados:</span>
-			<a href="/invite/valid" class="hover:text-ink {data.token === 'valid' ? 'font-medium text-ink underline' : ''}">Válida</a>
-			<a href="/invite/expired" class="hover:text-ink {data.token === 'expired' ? 'font-medium text-ink underline' : ''}">Vencida</a>
-			<a href="/invite/mismatch" class="hover:text-ink {data.token === 'mismatch' ? 'font-medium text-ink underline' : ''}">Otro correo</a>
-			<a href="/invite/revoked" class="hover:text-ink {data.token === 'revoked' ? 'font-medium text-ink underline' : ''}">Revocada</a>
-		</div>
 	</header>
 
 	<main class="mx-auto flex w-full max-w-[400px] flex-1 items-center justify-center py-10">
-		<div class="w-full rounded-2xl border border-border bg-canvas p-7">
+		<div class="w-full rounded-[24px] border border-border bg-card p-7">
 			{#if state === 'accepted' && inv}
 				<div class="flex items-center gap-2 text-sage-ink">
 					<Check class="size-4" aria-hidden="true" />
@@ -48,7 +41,7 @@
 					Tu equipo y sus conversaciones te esperan.
 				</p>
 				<a
-					href="/{inv.organization_slug}/inbox"
+					href="/{inv.organization_slug}/crm/inbox"
 					class="mt-6 flex h-11 w-full items-center justify-center rounded-lg bg-cta text-sm font-medium text-white hover:bg-cta-hover"
 				>
 					Ir al Inbox
@@ -99,7 +92,7 @@
 					Ahora estás usando {data.currentAccountEmail}.
 				</p>
 				<a
-					href={data.isDemoToken ? `/invite/${data.token}?account=match` : `/login?next=/invite/${data.token}`}
+					href="/login?next=/invite/{data.token}"
 					class="mt-6 flex h-11 w-full items-center justify-center rounded-lg bg-cta text-sm font-medium text-white hover:bg-cta-hover"
 				>
 					Cambiar de cuenta

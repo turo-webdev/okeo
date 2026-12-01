@@ -56,7 +56,18 @@ export interface NormalizedInboundAttachment {
 
 export interface NormalizedWebhookEvent {
 	eventId?: string;
-	type: 'message.received' | 'message.echo' | 'message.status' | 'account.disconnected' | 'ignored';
+	type:
+		| 'message.received'
+		| 'message.echo'
+		| 'message.status'
+		| 'account.disconnected'
+		| 'post.status'
+		| 'campaign.status'
+		| 'referral.received'
+		| 'comment.received'
+		| 'review.new'
+		| 'webhook.test'
+		| 'ignored';
 	externalAccountId: string;
 	profileId?: string;
 	platform?: Platform;
@@ -73,6 +84,176 @@ export interface NormalizedWebhookEvent {
 	disconnectionType?: string;
 	disconnectionReason?: string;
 	gracePeriodEndsAt?: string;
+	externalPostId?: string;
+	postStatus?: 'draft' | 'scheduled' | 'published' | 'failed';
+	publishedAt?: string;
+	externalCampaignId?: string;
+	campaignStatus?: 'draft' | 'active' | 'paused' | 'completed' | 'error';
+	referralAdId?: string;
+	referralPostId?: string;
+	referralTitle?: string;
+	externalCommentId?: string;
+	authorName?: string;
+	authorHandle?: string;
+	isOwnAccount?: boolean;
+	externalReviewId?: string;
+	rating?: number;
+}
+
+export interface MediaPresignInput {
+	filename: string;
+	contentType: string;
+	size?: number;
+}
+
+export interface MediaPresignResult {
+	uploadUrl: string;
+	publicUrl: string;
+	key?: string;
+	expiresIn?: number;
+}
+
+export interface CreateExternalPostInput {
+	title?: string;
+	content: string;
+	platform: 'instagram' | 'facebook';
+	externalAccountId: string;
+	mediaUrls?: string[];
+	status: 'draft' | 'scheduled' | 'published';
+	scheduledAt?: string | null;
+	timezone?: string;
+	idempotencyKey?: string;
+}
+
+export interface UpdateExternalPostInput {
+	externalPostId: string;
+	title?: string;
+	content?: string;
+	platform?: 'instagram' | 'facebook';
+	externalAccountId?: string;
+	mediaUrls?: string[];
+	status?: 'draft' | 'scheduled' | 'published';
+	scheduledAt?: string | null;
+	timezone?: string;
+}
+
+export interface ExternalPostResult {
+	externalPostId: string;
+	status: 'draft' | 'scheduled' | 'published' | 'failed';
+	scheduledAt: string | null;
+	publishedAt: string | null;
+	warnings?: string[];
+}
+
+export interface ExternalPostSummary {
+	externalPostId: string;
+	title: string;
+	content: string;
+	platform: 'instagram' | 'facebook';
+	externalAccountId: string | null;
+	mediaUrls: string[];
+	status: 'draft' | 'scheduled' | 'published' | 'failed';
+	scheduledAt: string | null;
+	publishedAt: string | null;
+	timezone: string;
+}
+
+export interface ExternalAdAccount {
+	adAccountId: string;
+	name: string;
+	currency: string;
+	businessName?: string;
+	status?: string;
+	externalAccountId: string;
+	platform: 'instagram' | 'facebook';
+}
+
+export interface BoostPostInput {
+	externalPostId: string;
+	externalAccountId: string;
+	adAccountId: string;
+	name: string;
+	platform: 'instagram' | 'facebook';
+	objective: 'messages' | 'traffic' | 'engagement';
+	dailyBudgetAmount: number;
+	currency: 'MXN' | 'USD';
+	durationDays: number;
+	countryCode?: string;
+	linkUrl?: string;
+	status: 'active' | 'paused';
+	idempotencyKey?: string;
+}
+
+export interface CreateStandaloneAdInput {
+	externalAccountId: string;
+	adAccountId: string;
+	name: string;
+	headline: string;
+	body: string;
+	imageUrl?: string;
+	platform: 'instagram' | 'facebook';
+	objective: 'messages' | 'traffic' | 'engagement';
+	dailyBudgetAmount: number;
+	currency: 'MXN' | 'USD';
+	durationDays: number;
+	countryCode?: string;
+	linkUrl?: string;
+	status: 'active' | 'paused';
+	idempotencyKey?: string;
+}
+
+export interface ExternalAdCampaignResult {
+	externalCampaignId: string;
+	externalAdId: string | null;
+	externalAdAccountId: string;
+	status: 'active' | 'paused' | 'draft' | 'completed' | 'error';
+	reviewStatus?: string | null;
+	warnings?: string[];
+}
+
+export interface ExternalAdCampaignSummary {
+	externalCampaignId: string;
+	externalAccountId: string;
+	adAccountId: string | null;
+	name: string;
+	platform: 'instagram' | 'facebook';
+	status: 'draft' | 'active' | 'paused' | 'completed' | 'error';
+	currency: string;
+	dailyBudgetCents: number;
+	metrics: {
+		spend?: number;
+		impressions?: number;
+		reach?: number;
+		clicks?: number;
+		ctr?: number;
+		cpc?: number;
+		conversions?: number;
+		lastSyncedAt?: string;
+	};
+}
+
+export interface ExternalCommentSummary {
+	externalCommentId: string;
+	externalPostId: string;
+	externalAccountId: string;
+	platform: 'instagram' | 'facebook';
+	authorName: string;
+	authorHandle: string;
+	body: string;
+	createdAt: string;
+	isOwnAccount?: boolean;
+}
+
+export interface ExternalReviewSummary {
+	externalReviewId: string;
+	externalAccountId: string;
+	providerPlatform: 'google' | 'facebook';
+	authorName: string;
+	rating: number;
+	body: string;
+	publicReply: string | null;
+	repliedAt: string | null;
+	createdAt: string;
 }
 
 export class WebhookSignatureError extends Error {
@@ -108,4 +289,59 @@ export interface ChannelProvider {
 		rawBody: string,
 		secret: string
 	): Promise<NormalizedWebhookEvent>;
+	getMediaPresignedUrl(params: MediaPresignInput): Promise<MediaPresignResult>;
+	createPost(params: CreateExternalPostInput): Promise<ExternalPostResult>;
+	updatePost(params: UpdateExternalPostInput): Promise<ExternalPostResult>;
+	deletePost(externalPostId: string): Promise<void>;
+	listPosts(params: {
+		profileId?: string;
+		accountId?: string;
+		limit?: number;
+	}): Promise<ExternalPostSummary[]>;
+	listAdAccounts(params: {
+		externalAccountId: string;
+		platform: 'instagram' | 'facebook';
+	}): Promise<ExternalAdAccount[]>;
+	boostPost(params: BoostPostInput): Promise<ExternalAdCampaignResult>;
+	createStandaloneAd(params: CreateStandaloneAdInput): Promise<ExternalAdCampaignResult>;
+	updateAdCampaignStatus(params: {
+		externalCampaignId: string;
+		platform: 'instagram' | 'facebook';
+		status: 'active' | 'paused';
+		idempotencyKey?: string;
+	}): Promise<{ status: 'active' | 'paused' }>;
+	listAdCampaigns(params: {
+		externalAccountId: string;
+		adAccountId?: string;
+		liveStatus?: boolean;
+	}): Promise<ExternalAdCampaignSummary[]>;
+	replyToComment(params: {
+		externalAccountId: string;
+		externalPostId: string;
+		externalCommentId: string;
+		message: string;
+		idempotencyKey?: string;
+	}): Promise<{ replyCommentId: string }>;
+	sendPrivateReplyToComment(params: {
+		externalAccountId: string;
+		externalPostId: string;
+		externalCommentId: string;
+		message: string;
+	}): Promise<{ externalMessageId: string }>;
+	listComments(params: {
+		profileId?: string;
+		accountId?: string;
+		limit?: number;
+	}): Promise<ExternalCommentSummary[]>;
+	listReviews(params: {
+		profileId?: string;
+		accountId?: string;
+		limit?: number;
+	}): Promise<ExternalReviewSummary[]>;
+	replyToReview(params: {
+		externalAccountId: string;
+		externalReviewId: string;
+		message: string;
+		idempotencyKey?: string;
+	}): Promise<{ replyId: string }>;
 }

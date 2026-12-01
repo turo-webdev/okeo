@@ -1,4 +1,5 @@
 import { fail } from '@sveltejs/kit';
+import type { AiMode } from '$lib/types/domain';
 import type { Actions } from './$types';
 import type { KnowledgeUploadedFile } from '$lib/server/ai/knowledge-ingest';
 import { requireMemberForAction } from '$lib/server/crm/actions';
@@ -25,15 +26,20 @@ export const actions: Actions = {
 	updateMode: async ({ request, params, locals }) => {
 		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
 		const fd = await request.formData();
+		const rawMode = fd.get('mode');
 		const parsed = updateAiModeSchema.safeParse({
 			organizationId: fd.get('organizationId'),
-			autoReplyEnabled: fd.get('autoReplyEnabled') === 'true'
+			mode: typeof rawMode === 'string' && rawMode ? rawMode : undefined,
+			autoReplyEnabled:
+				fd.get('autoReplyEnabled') !== null ? fd.get('autoReplyEnabled') === 'true' : undefined
 		});
 		if (!parsed.success || parsed.data.organizationId !== org.id) {
 			return fail(400, { action: 'updateMode', error: 'Modo inválido' });
 		}
-		await updateAiMode(org.id, parsed.data.autoReplyEnabled, locals);
-		return { ok: true, action: 'updateMode' };
+		const targetMode: AiMode =
+			parsed.data.mode ?? (parsed.data.autoReplyEnabled ? 'auto' : 'copilot');
+		await updateAiMode(org.id, targetMode, locals);
+		return { ok: true, action: 'updateMode', mode: targetMode };
 	},
 
 	updatePreferences: async ({ request, params, locals }) => {

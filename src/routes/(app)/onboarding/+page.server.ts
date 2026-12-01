@@ -5,6 +5,9 @@ import { createWorkspaceSchema } from '$lib/validation/schemas';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	const { user } = await locals.safeGetSession();
+	if (!user || locals.authMode !== 'supabase') {
+		throw redirect(302, '/login?next=/onboarding');
+	}
 	return { user };
 };
 
@@ -37,6 +40,6 @@ export const actions: Actions = {
 			locals
 		);
 
-		throw redirect(303, `/${org.slug}/inbox`);
+		throw redirect(303, `/${org.slug}/crm/inbox`);
 	}
 };

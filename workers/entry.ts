@@ -34,6 +34,58 @@ function getInternalSecret(env: WorkerEnv): string {
 	);
 }
 
+function logWorker(
+	level: 'info' | 'warn' | 'error',
+	event: string,
+	fields: Record<string, unknown>
+): void {
+	const line = JSON.stringify({
+		ts: new Date().toISOString(),
+		level,
+		event,
+		...fields
+	});
+	if (level === 'error') console.error(line);
+	else if (level === 'warn') console.warn(line);
+	else console.info(line);
+}
+
+async function invokeInternalPost(
+	path: string,
+	cron: string,
+	env: WorkerEnv,
+	ctx: WorkerExecutionContext,
+	secret: string
+): Promise<void> {
+	const startedAt = Date.now();
+	try {
+		const internalRequest = new Request(`https://okeo.internal${path}`, {
+			method: 'POST',
+			headers: {
+				...(secret ? { 'x-okeo-queue-secret': secret } : {})
+			}
+		});
+		const res = await svelteWorker.fetch(internalRequest, env, ctx);
+		if (!res.ok) {
+			const bodyText = await res.text().catch(() => '');
+			logWorker('error', 'worker.cron.http_error', {
+				cron: cron || 'manual',
+				path,
+				status: res.status,
+				durationMs: Date.now() - startedAt,
+				detail: bodyText.slice(0, 300)
+			});
+		}
+	} catch (err) {
+		logWorker('error', 'worker.cron.exception', {
+			cron: cron || 'manual',
+			path,
+			durationMs: Date.now() - startedAt,
+			error: err instanceof Error ? err.message : String(err)
+		});
+	}
+}
+
 export default {
 	async fetch(request: Request, env: WorkerEnv, ctx: WorkerExecutionContext): Promise<Response> {
 		return svelteWorker.fetch(request, env, ctx);
@@ -56,19 +108,24 @@ export default {
 				const res = await svelteWorker.fetch(internalRequest, env, ctx);
 				if (res.ok || (res.status >= 400 && res.status < 500)) {
 					if (!res.ok) {
-						console.warn(
-							`[workers/entry] Job ${message.id} rechazado con HTTP ${res.status}; marcando ack.`
-						);
+						logWorker('warn', 'worker.queue.rejected', {
+							messageId: message.id,
+							status: res.status
+						});
 					}
 					message.ack();
 				} else {
-					console.error(
-						`[workers/entry] Job ${message.id} falló con HTTP ${res.status}; reintentando.`
-					);
+					logWorker('error', 'worker.queue.retry', {
+						messageId: message.id,
+						status: res.status
+					});
 					message.retry();
 				}
 			} catch (err) {
-				console.error(`[workers/entry] Excepción procesando job ${message.id}:`, err);
+				logWorker('error', 'worker.queue.exception', {
+					messageId: message.id,
+					error: err instanceof Error ? err.message : String(err)
+				});
 				message.retry();
 			}
 		}
@@ -82,26 +139,40 @@ export default {
 		const secret = getInternalSecret(env);
 		ctx.waitUntil(
 			(async () => {
-				try {
-					const internalRequest = new Request(
-						'https://okeo.internal/api/internal/billing/lifecycle-sweep',
-						{
-							method: 'POST',
-							headers: {
-								...(secret ? { 'x-okeo-queue-secret': secret } : {})
-							}
-						}
+				if (controller.cron === '0 6 * * *') {
+					await invokeInternalPost(
+						'/api/internal/billing/lifecycle-sweep',
+						controller.cron,
+						env,
+						ctx,
+						secret
 					);
-					const res = await svelteWorker.fetch(internalRequest, env, ctx);
-					if (!res.ok) {
-						const bodyText = await res.text().catch(() => '');
-						console.error(
-							`[workers/entry] Cron ${controller.cron} falló con HTTP ${res.status}: ${bodyText}`
-						);
-					}
-				} catch (err) {
-					console.error(`[workers/entry] Excepción en cron ${controller.cron}:`, err);
+					return;
 				}
+				if (controller.cron === '0 */6 * * *') {
+					await invokeInternalPost(
+						'/api/internal/ads/sync-metrics',
+						controller.cron,
+						env,
+						ctx,
+						secret
+					);
+					return;
+				}
+				await invokeInternalPost(
+					'/api/internal/billing/lifecycle-sweep',
+					controller.cron,
+					env,
+					ctx,
+					secret
+				);
+				await invokeInternalPost(
+					'/api/internal/ads/sync-metrics',
+					controller.cron,
+					env,
+					ctx,
+					secret
+				);
 			})()
 		);
 	}

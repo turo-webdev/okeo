@@ -26,7 +26,8 @@ const APP_ONLY_EXACT_OR_SUBPATH_PREFIXES = [
 
 const MARKETING_ONLY_EXACT_OR_SUBPATH_PREFIXES = ['/terminos', '/privacidad'] as const;
 
-const WORKSPACE_APP_ROUTE_RE = /^\/[^/]+\/(inbox|pipeline|contacts|ai|dashboard|settings)(\/|$)/;
+const WORKSPACE_APP_ROUTE_RE =
+	/^\/[^/]+\/(crm|content|ads|assistant|inbox|pipeline|contacts|ai|dashboard|settings)(\/|$)/;
 
 /**
  * Normalizes an origin URL string (`http:` or `https:`), stripping paths/trailing slashes.

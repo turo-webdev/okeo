@@ -2,12 +2,13 @@ import { z } from 'zod';
 
 const roleEnum = z.enum(['owner', 'admin', 'agent', 'viewer']);
 const inviteRoleEnum = z.enum(['admin', 'agent', 'viewer']);
-const platformEnum = z.enum(['whatsapp', 'instagram', 'facebook']);
+const platformEnum = z.enum(['whatsapp', 'instagram', 'facebook', 'googlebusiness']);
+const messagingPlatformEnum = z.enum(['whatsapp', 'instagram', 'facebook']);
 const toneEnum = z.enum(['friendly', 'professional', 'direct']);
 
 export const createWorkspaceSchema = z.object({
 	name: z.string().trim().min(2, 'Escribe el nombre de tu negocio').max(80),
-	platform: platformEnum.default('whatsapp'),
+	platform: messagingPlatformEnum.default('whatsapp'),
 	industry: z.string().trim().max(60).optional().default('Servicios profesionales'),
 	language: z.enum(['es', 'en']).default('es'),
 	autoReplyEnabled: z.boolean().optional().default(false),
@@ -57,7 +58,35 @@ export const createDealSchema = z.object({
 	stageId: z.string().min(1),
 	dealType: z.string().trim().min(1).max(60).default('Servicio'),
 	valueAmount: z.coerce.number().min(0).max(100_000_000),
-	ownerUserId: z.string().nullable().optional()
+	ownerUserId: z.string().nullable().optional(),
+	conversationId: z.string().min(1).nullable().optional(),
+	sourcePostId: z.string().min(1).nullable().optional(),
+	sourceAdId: z.string().min(1).nullable().optional(),
+	sourceCommentId: z.string().min(1).nullable().optional()
+});
+
+export const replyPublicCommentSchema = z.object({
+	organizationId: z.string().min(1),
+	commentId: z.string().min(1),
+	replyText: z.string().trim().min(1, 'Escribe una respuesta pública').max(1500)
+});
+
+export const sendCommentDmSchema = z.object({
+	organizationId: z.string().min(1),
+	commentId: z.string().min(1),
+	messageBody: z.string().trim().min(1, 'Escribe el mensaje directo').max(2000)
+});
+
+export const resolvePublicCommentSchema = z.object({
+	organizationId: z.string().min(1),
+	commentId: z.string().min(1),
+	status: z.enum(['open', 'resolved']).default('resolved')
+});
+
+export const replyReviewSchema = z.object({
+	organizationId: z.string().min(1),
+	reviewId: z.string().min(1),
+	replyText: z.string().trim().min(1, 'Escribe una respuesta para el review').max(2000)
 });
 
 export const updateDealSchema = z.object({
@@ -112,10 +141,15 @@ export const requestRoleChangeSchema = z.object({
 	requestedRole: inviteRoleEnum.default('agent')
 });
 
-export const updateAiModeSchema = z.object({
-	organizationId: z.string().min(1),
-	autoReplyEnabled: z.boolean()
-});
+export const updateAiModeSchema = z
+	.object({
+		organizationId: z.string().min(1),
+		mode: z.enum(['copilot', 'auto', 'paused']).optional(),
+		autoReplyEnabled: z.boolean().optional()
+	})
+	.refine((data) => data.mode !== undefined || data.autoReplyEnabled !== undefined, {
+		message: 'Indica un modo válido para el asistente'
+	});
 
 export const updateAiPreferencesSchema = z.object({
 	organizationId: z.string().min(1),
@@ -190,10 +224,123 @@ export const updateWorkspaceSchema = z.object({
 	name: z.string().trim().min(2).max(80),
 	industry: z.string().trim().min(2).max(80),
 	currency: z.enum(['MXN', 'USD']),
-	language: z.enum(['es', 'en'])
+	language: z.enum(['es', 'en']),
+	timezone: z.string().trim().min(2).max(64).optional().default('America/Mexico_City')
 });
 
 export const updateChannelSlotsSchema = z.object({
 	organizationId: z.string().min(1),
 	channelSlots: z.coerce.number().int().min(1).max(100)
+});
+
+const safeMediaUrlSchema = z
+	.string()
+	.trim()
+	.max(500)
+	.refine(
+		(val) => val.startsWith('/product/') || /^https:\/\/[^\s]+$/i.test(val),
+		'URL de imagen no válida (usa un medio local o https://)'
+	);
+
+export const createContentPostSchema = z
+	.object({
+		organizationId: z.string().min(1),
+		title: z.string().trim().min(2, 'Escribe un título para la publicación').max(140),
+		caption: z.string().trim().max(4000).optional().default(''),
+		platform: z.enum(['instagram', 'facebook', 'whatsapp']).default('instagram'),
+		channelId: z.string().trim().min(1).optional(),
+		channelIds: z.array(z.string().min(1)).optional().default([]),
+		mediaUrls: z.array(safeMediaUrlSchema).max(4).optional().default([]),
+		status: z.enum(['draft', 'scheduled', 'published']).default('draft'),
+		scheduledAt: z.string().trim().nullable().optional(),
+		timezone: z.string().trim().min(2).max(64).optional().default('America/Mexico_City')
+	})
+	.refine(
+		(val) =>
+			val.status !== 'scheduled' ||
+			(typeof val.scheduledAt === 'string' &&
+				val.scheduledAt.length > 0 &&
+				!Number.isNaN(Date.parse(val.scheduledAt))),
+		{
+			message: 'Selecciona una fecha y hora válida para programar'
+		}
+	);
+
+export const updateContentPostSchema = z
+	.object({
+		organizationId: z.string().min(1),
+		postId: z.string().min(1),
+		title: z.string().trim().min(2, 'Escribe un título para la publicación').max(140).optional(),
+		caption: z.string().trim().max(4000).optional(),
+		platform: z.enum(['instagram', 'facebook', 'whatsapp']).optional(),
+		channelId: z.string().trim().min(1).optional(),
+		mediaUrls: z.array(safeMediaUrlSchema).max(4).optional(),
+		status: z.enum(['draft', 'scheduled', 'published']).optional(),
+		scheduledAt: z.string().trim().nullable().optional(),
+		timezone: z.string().trim().min(2).max(64).optional()
+	})
+	.refine(
+		(val) =>
+			val.status !== 'scheduled' ||
+			(typeof val.scheduledAt === 'string' &&
+				val.scheduledAt.length > 0 &&
+				!Number.isNaN(Date.parse(val.scheduledAt))),
+		{
+			message: 'Selecciona una fecha y hora válida para programar'
+		}
+	);
+
+export const deleteContentPostSchema = z.object({
+	organizationId: z.string().min(1),
+	postId: z.string().min(1)
+});
+
+export const createAdCampaignSchema = z.object({
+	organizationId: z.string().min(1),
+	draftCampaignId: z.string().trim().min(1).optional(),
+	sourcePostId: z.string().min(1).nullable().optional(),
+	name: z.string().trim().min(2, 'Escribe un nombre para la campaña').max(140),
+	platform: z.enum(['instagram', 'facebook']).default('instagram'),
+	objective: z.enum(['messages', 'traffic', 'engagement']).default('messages'),
+	currency: z.enum(['MXN', 'USD']).default('MXN'),
+	dailyBudgetAmount: z.coerce
+		.number()
+		.min(20, 'El presupuesto diario mínimo es 20')
+		.max(1_000_000, 'Presupuesto diario fuera de rango'),
+	durationDays: z.coerce
+		.number()
+		.int()
+		.min(1, 'La duración mínima es 1 día')
+		.max(365, 'La duración máxima es 365 días'),
+	audienceLabel: z.string().trim().max(140).optional().default('Ciudad de México · +10 km'),
+	adAccountId: z.string().trim().max(120).optional().default(''),
+	countryCode: z
+		.string()
+		.trim()
+		.transform((v) => v.toUpperCase())
+		.pipe(z.string().regex(/^[A-Z]{2}$/, 'Código de país inválido (usa 2 letras, ej. MX)'))
+		.optional()
+		.default('MX'),
+	linkUrl: z
+		.string()
+		.trim()
+		.max(500)
+		.refine(
+			(v) => !v || /^https:\/\/[^\s]+$/i.test(v),
+			'La URL de destino debe iniciar con https://'
+		)
+		.optional()
+		.default(''),
+	status: z.enum(['draft', 'active']).default('draft')
+});
+
+export const updateAdCampaignStatusSchema = z.object({
+	organizationId: z.string().min(1),
+	campaignId: z.string().min(1),
+	status: z.enum(['draft', 'active', 'paused', 'completed'])
+});
+
+export const deleteAdCampaignSchema = z.object({
+	organizationId: z.string().min(1),
+	campaignId: z.string().min(1)
 });

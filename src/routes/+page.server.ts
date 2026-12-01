@@ -11,7 +11,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 			const { user } = await locals.safeGetSession();
 			if (locals.authMode === 'supabase' && user) {
 				const orgs = await listUserOrganizations(user.id, locals);
-				throw redirect(303, orgs.length > 0 ? `/${orgs[0].slug}/inbox` : '/onboarding');
+				throw redirect(303, orgs.length > 0 ? `/${orgs[0].slug}/crm/inbox` : '/onboarding');
 			}
 		}
 		throw redirect(303, '/login');

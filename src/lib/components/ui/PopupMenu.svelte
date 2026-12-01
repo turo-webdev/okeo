@@ -6,7 +6,10 @@
 		label: string;
 		menuLabel?: string;
 		triggerClass?: string;
+		popoverClass?: string;
 		align?: 'start' | 'end';
+		hideChevron?: boolean;
+		srOnlyLabel?: boolean;
 		children: Snippet<[{ close: () => void }]>;
 		leading?: Snippet;
 	}
@@ -15,7 +18,10 @@
 		label,
 		menuLabel,
 		triggerClass = '',
+		popoverClass = '',
 		align = 'start',
+		hideChevron = false,
+		srOnlyLabel = false,
 		children,
 		leading
 	}: Props = $props();
@@ -137,8 +143,10 @@
 	{#if leading}
 		{@render leading()}
 	{/if}
-	<span>{label}</span>
-	<ChevronDown class="size-3.5 text-ink-muted" aria-hidden="true" />
+	<span class={srOnlyLabel ? 'sr-only' : ''}>{label}</span>
+	{#if !hideChevron}
+		<ChevronDown class="size-3.5 text-ink-muted" aria-hidden="true" />
+	{/if}
 </button>
 
 <div
@@ -146,7 +154,7 @@
 	id={menuId}
 	popover="auto"
 	ontoggle={handleToggle}
-	class="m-0 min-w-[230px] rounded-xl border border-border bg-canvas p-1.5 text-ink shadow-lg"
+	class={`m-0 min-w-[230px] rounded-2xl border border-border bg-card p-1.5 text-ink shadow-lg ${popoverClass}`}
 >
 	<div
 		bind:this={groupEl}

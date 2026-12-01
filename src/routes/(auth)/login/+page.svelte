@@ -233,7 +233,7 @@
 		{:else}
 			<form
 				method="POST"
-				action={data.supabaseConfigured ? '?/googleOAuth' : '?/googleDemo'}
+				action="?/googleOAuth"
 				use:enhance
 				class="mt-8"
 			>
@@ -257,29 +257,9 @@
 		{#if form?.sent}
 			<div role="status" class="rounded-xl border border-border bg-sage-soft p-4 text-sm text-ink">
 				<p class="font-medium">Te enviamos un enlace a {form.email}</p>
-				{#if form.liveAuth}
-					<p class="mt-1 text-xs text-ink-secondary">
-						Revisa tu bandeja de entrada y abre el enlace para iniciar sesión en Okeo.
-					</p>
-				{:else}
-					<p class="mt-1 text-xs text-ink-secondary">
-						En este entorno local puedes entrar directo al workspace demo o crear uno nuevo.
-					</p>
-					<div class="mt-4 flex flex-wrap gap-2">
-						<a
-							href="/wunderside/inbox"
-							class="inline-flex h-9 items-center rounded-lg bg-cta px-4 text-xs font-medium text-white hover:bg-cta-hover"
-						>
-							Entrar a Wunderside
-						</a>
-						<a
-							href="/onboarding"
-							class="inline-flex h-9 items-center rounded-lg border border-border bg-canvas px-4 text-xs font-medium text-ink hover:bg-surface"
-						>
-							Crear workspace
-						</a>
-					</div>
-				{/if}
+				<p class="mt-1 text-xs text-ink-secondary">
+					Revisa tu bandeja de entrada y abre el enlace para iniciar sesión en Okeo.
+				</p>
 			</div>
 		{:else}
 			<form
@@ -330,15 +310,6 @@
 				</p>
 			</form>
 		{/if}
-
-		<div class="mt-8 border-t border-border pt-5">
-			<a
-				href="/wunderside/inbox"
-				class="text-xs font-medium text-ink-secondary hover:text-ink hover:underline"
-			>
-				Explorar demo interactivo (Wunderside) →
-			</a>
-		</div>
 
 		<p class="mt-6 text-[11px] text-ink-muted">
 			Al continuar aceptas los

@@ -35,7 +35,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 				throw redirect(303, nextPath);
 			}
 			const orgs = await listUserOrganizations(user.id, locals);
-			throw redirect(303, orgs.length > 0 ? `/${orgs[0].slug}/inbox` : '/onboarding');
+			throw redirect(303, orgs.length > 0 ? `/${orgs[0].slug}/crm/inbox` : '/onboarding');
 		}
 	}
 	return {
@@ -56,27 +56,27 @@ export const actions: Actions = {
 
 		const emailRedirectTo = buildCallbackUrl(url, fd.get('next') ?? url.searchParams.get('next'));
 
-		if (locals.supabase) {
-			const { error } = await locals.supabase.auth.signInWithOtp({
-				email: parsed.data.email,
-				options: {
-					emailRedirectTo
-				}
-			});
-			if (error) {
-				return fail(400, {
-					error: error.message || 'No pudimos enviar el enlace de acceso.'
-				});
-			}
-			return { sent: true, email: parsed.data.email, liveAuth: true };
+		if (!locals.supabase) {
+			return fail(503, { error: 'Autenticación no configurada en este servidor.' });
 		}
 
-		return { sent: true, email: parsed.data.email, liveAuth: false };
+		const { error } = await locals.supabase.auth.signInWithOtp({
+			email: parsed.data.email,
+			options: {
+				emailRedirectTo
+			}
+		});
+		if (error) {
+			return fail(400, {
+				error: error.message || 'No pudimos enviar el enlace de acceso.'
+			});
+		}
+		return { sent: true, email: parsed.data.email };
 	},
 
 	googleOAuth: async ({ request, locals, url }) => {
 		if (!locals.supabase) {
-			throw redirect(303, '/wunderside/inbox');
+			return fail(503, { error: 'Autenticación no configurada en este servidor.' });
 		}
 		const fd = await request.formData();
 		const redirectTo = buildCallbackUrl(url, fd.get('next') ?? url.searchParams.get('next'));
@@ -92,9 +92,5 @@ export const actions: Actions = {
 			});
 		}
 		throw redirect(303, data.url);
-	},
-
-	googleDemo: async () => {
-		throw redirect(303, '/wunderside/inbox');
 	}
 };

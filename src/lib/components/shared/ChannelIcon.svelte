@@ -19,6 +19,11 @@
 		<circle cx="12" cy="12" r="4" />
 		<circle cx="17.5" cy="6.5" r="0.8" fill="currentColor" stroke="none" />
 	</svg>
+{:else if platform === 'googlebusiness'}
+	<svg aria-hidden="true" class={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+		<path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10z" />
+		<circle cx="12" cy="11" r="2.2" />
+	</svg>
 {:else}
 	<svg aria-hidden="true" class={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
 		<path d="M12 3c5 0 9 3.7 9 8.3 0 4.6-4 8.3-9 8.3-1 0-1.9-.1-2.8-.4L5 21l.9-3.6C4 16 3 13.8 3 11.3 3 6.7 7 3 12 3z" />

@@ -1,16 +1,20 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '$lib/types/database.types';
-import type { OrgRole, Profile } from '$lib/types/domain';
+import type { Profile } from '$lib/types/domain';
 
 declare global {
 	namespace App {
+		interface Error {
+			message: string;
+			errorId?: string;
+		}
 		interface Locals {
+			requestId?: string;
 			supabase: SupabaseClient<Database> | null;
-			authMode: 'supabase' | 'demo';
+			authMode: 'supabase' | 'none';
 			sessionUser: Profile | null;
-			demoRole: OrgRole;
 			requestCache: Map<string, Promise<unknown>>;
-			safeGetAuth: () => Promise<{ userId: string; email: string; authMode: 'supabase' | 'demo' }>;
+			safeGetAuth: () => Promise<{ userId: string; email: string; authMode: 'supabase' | 'none' }>;
 			safeGetSession: () => Promise<{ user: Profile | null }>;
 		}
 		interface Platform {

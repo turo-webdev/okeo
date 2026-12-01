@@ -100,7 +100,7 @@ describe('POST /auth/google (GIS signInWithIdToken)', () => {
 		expect(withUnsafeNext.status).toBe(200);
 		await expect(withUnsafeNext.json()).resolves.toEqual({
 			ok: true,
-			redirectTo: '/sportika-metepec/inbox'
+			redirectTo: '/sportika-metepec/crm/inbox'
 		});
 	});
 });

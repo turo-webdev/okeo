@@ -47,18 +47,20 @@ describe('repository security helpers', () => {
 });
 
 describe('focused route loaders, workspace access and requestCache deduplication', () => {
-	function makeDemoLocals(userId = 'usr_arturo'): App.Locals {
+	function makeDemoLocals(
+		userId = 'usr_arturo',
+		authMode: 'demo' | 'none' = 'demo'
+	): App.Locals {
 		return {
 			supabase: null,
-			authMode: 'demo',
+			authMode: authMode as unknown as App.Locals['authMode'],
 			sessionUser: null,
-			demoRole: 'owner',
 			requestCache: new Map(),
-			safeGetAuth: async () => ({
+			safeGetAuth: (async () => ({
 				userId,
 				email: 'arturo@wunderside.mx',
-				authMode: 'demo' as const
-			}),
+				authMode
+			})) as unknown as App.Locals['safeGetAuth'],
 			safeGetSession: async () => ({ user: null })
 		};
 	}
@@ -128,6 +130,10 @@ describe('focused route loaders, workspace access and requestCache deduplication
 
 		const denied = await resolveWorkspaceAccess('estudio-norte', locals);
 		expect(denied.authorized).toBe(false);
+
+		const unauthLocals = makeDemoLocals('', 'none');
+		const unauthDenied = await resolveWorkspaceAccess('wunderside', unauthLocals);
+		expect(unauthDenied.authorized).toBe(false);
 	});
 
 	it('deduplicates repeated calls within the same requestCache while isolating separate requests', async () => {

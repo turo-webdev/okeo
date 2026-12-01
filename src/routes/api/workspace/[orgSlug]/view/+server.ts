@@ -63,7 +63,12 @@ export const GET: RequestHandler = async ({ url, params, locals }) => {
 						stages: inboxData.stages,
 						timelineEvents: inboxData.timelineEvents,
 						channels: inboxData.channels,
-						members: inboxData.members
+						members: inboxData.members,
+						comments: inboxData.comments,
+						reviews: inboxData.reviews,
+						posts: inboxData.posts,
+						campaigns: inboxData.campaigns,
+						knowledgeDocsCount: inboxData.knowledgeDocsCount ?? 0
 					}
 				},
 				{ headers: NO_STORE_HEADERS }
