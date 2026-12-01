@@ -4,6 +4,7 @@ export interface PlatformConnectMeta {
 	id: Platform;
 	label: string;
 	shortHint: string;
+	capabilities: string[];
 	category: 'organic' | 'ads';
 }
 
@@ -11,43 +12,50 @@ export const ORGANIC_PLATFORM_OPTIONS: Array<PlatformConnectMeta & { id: Organic
 	{
 		id: 'whatsapp',
 		label: 'WhatsApp',
-		shortHint: 'WhatsApp Business (Meta)',
+		shortHint: 'Inbox / DMs y respuestas IA (WhatsApp Business)',
+		capabilities: ['Inbox / DMs', 'Respuestas IA'],
 		category: 'organic'
 	},
 	{
 		id: 'instagram',
 		label: 'Instagram',
-		shortHint: 'DMs, posts y comentarios',
+		shortHint: 'DMs, comentarios y calendario (Posts, Reels, Stories)',
+		capabilities: ['Inbox / DMs', 'Comentarios', 'Calendario'],
 		category: 'organic'
 	},
 	{
 		id: 'facebook',
 		label: 'Facebook',
-		shortHint: 'Messenger, posts y comentarios',
+		shortHint: 'Messenger, comentarios, reseñas y calendario',
+		capabilities: ['Messenger / DMs', 'Comentarios', 'Reseñas', 'Calendario'],
 		category: 'organic'
 	},
 	{
 		id: 'googlebusiness',
 		label: 'Google Business',
-		shortHint: 'Reseñas y ficha local',
+		shortHint: 'Reseñas y publicaciones en tu ficha local',
+		capabilities: ['Reseñas', 'Publicaciones'],
 		category: 'organic'
 	},
 	{
 		id: 'tiktok',
 		label: 'TikTok',
-		shortHint: 'Videos y comentarios',
+		shortHint: 'DMs Business, comentarios y calendario de videos',
+		capabilities: ['DMs (Business)', 'Comentarios', 'Calendario'],
 		category: 'organic'
 	},
 	{
 		id: 'youtube',
 		label: 'YouTube',
-		shortHint: 'Shorts, videos y comentarios',
+		shortHint: 'Comentarios y calendario de Videos / Shorts',
+		capabilities: ['Comentarios', 'Calendario'],
 		category: 'organic'
 	},
 	{
 		id: 'linkedin',
 		label: 'LinkedIn',
-		shortHint: 'Posts y comentarios',
+		shortHint: 'Comentarios y calendario (LinkedIn restringe DMs por API)',
+		capabilities: ['Comentarios', 'Calendario'],
 		category: 'organic'
 	}
 ];
@@ -56,19 +64,22 @@ export const ADS_PLATFORM_OPTIONS: Array<PlatformConnectMeta & { id: AdsPlatform
 	{
 		id: 'metaads',
 		label: 'Meta Ads',
-		shortHint: 'Business Manager (FB / IG)',
+		shortHint: 'Campañas en Facebook e Instagram Ads',
+		capabilities: ['Campañas Ads'],
 		category: 'ads'
 	},
 	{
 		id: 'googleads',
 		label: 'Google Ads',
-		shortHint: 'Campañas Search y tráfico',
+		shortHint: 'Campañas Search y tráfico en Google Ads',
+		capabilities: ['Campañas Ads'],
 		category: 'ads'
 	},
 	{
 		id: 'tiktokads',
 		label: 'TikTok Ads',
-		shortHint: 'TikTok Ads Manager',
+		shortHint: 'Campañas y métricas en TikTok Ads Manager',
+		capabilities: ['Campañas Ads'],
 		category: 'ads'
 	}
 ];

@@ -3,6 +3,7 @@ import type { Actions, PageServerLoad } from './$types';
 import { isOrganizationOnboardingComplete } from '$lib/server/billing/plans';
 import { createChannelCheckoutSession, isStripeConfigured } from '$lib/server/billing/stripe';
 import { listUserOrganizations, upsertOnboardingWorkspace } from '$lib/server/crm/repository';
+import { logEvent } from '$lib/server/observability';
 import { completeOnboardingSchema } from '$lib/validation/schemas';
 
 export const load: PageServerLoad = async ({ locals, url }) => {
@@ -45,7 +46,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 };
 
 export const actions: Actions = {
-	default: async ({ request, locals, url }) => {
+	default: async ({ request, locals, url, platform }) => {
 		const { user } = await locals.safeGetSession();
 		if (!user || locals.authMode !== 'supabase') {
 			return fail(401, { error: 'Inicia sesión primero para continuar.' });
@@ -71,16 +72,29 @@ export const actions: Actions = {
 			? parsed.data.firstPlatform
 			: parsed.data.selectedPlatforms[0];
 
+		const tStart = Date.now();
+		const bgTasks: Promise<unknown>[] = [];
 		const org = await upsertOnboardingWorkspace(
 			{
 				userId: user.id,
 				payload: {
 					...parsed.data,
 					firstPlatform
-				}
+				},
+				onBackgroundTask: (task) => bgTasks.push(task)
 			},
 			locals
 		);
+		const tUpsertMs = Date.now() - tStart;
+
+		if (bgTasks.length > 0) {
+			const settled = Promise.allSettled(bgTasks);
+			if (platform?.context?.waitUntil) {
+				platform.context.waitUntil(settled);
+			} else {
+				void settled;
+			}
+		}
 
 		if (org.stripe_subscription_id && org.subscription_status === 'active') {
 			throw redirect(
@@ -96,14 +110,29 @@ export const actions: Actions = {
 		}
 
 		try {
+			const tStripeStart = Date.now();
+			const currency = org.currency === 'USD' ? 'USD' : 'MXN';
 			const session = await createChannelCheckoutSession({
 				organizationId: org.id,
 				organizationName: org.name,
 				email: parsed.data.ownerEmail,
 				existingCustomerId: org.stripe_customer_id,
 				channelSlots: parsed.data.selectedPlatforms.length,
+				currency,
+				language: org.language === 'en' ? 'en' : 'es',
 				successUrl: `${url.origin}/${org.slug}/settings?panel=canales&billing=success&session_id={CHECKOUT_SESSION_ID}&first=${encodeURIComponent(firstPlatform)}`,
 				cancelUrl: `${url.origin}/onboarding?org=${encodeURIComponent(org.slug)}&step=5&billing=canceled`
+			});
+			const tStripeMs = Date.now() - tStripeStart;
+
+			logEvent('info', 'onboarding.checkout_ready', {
+				requestId: locals.requestId,
+				organizationId: org.id,
+				currency,
+				channelSlots: parsed.data.selectedPlatforms.length,
+				t_upsert_ms: tUpsertMs,
+				t_stripe_ms: tStripeMs,
+				t_total_ms: Date.now() - tStart
 			});
 
 			return {

@@ -3,11 +3,11 @@ import type { Platform } from '$lib/types/domain';
 
 export const OKEO_CONNECT_BRANDING = {
 	brandName: 'Okeo',
-	primaryColor: '#20211e',
-	accentColor: '#3b6342',
-	pageColor: '#f8f8f5',
+	primaryColor: '#30312E',
+	accentColor: '#0099FF',
+	pageColor: '#fffcf3',
 	cardColor: '#ffffff',
-	textColor: '#1c1c1a',
+	textColor: '#30312e',
 	cornerRadius: 12,
 	language: 'es'
 } as const;

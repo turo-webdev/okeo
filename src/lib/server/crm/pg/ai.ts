@@ -242,6 +242,69 @@ async function syncKnowledgeChunksWithEmbeddings(
 	}
 }
 
+export async function pgBackfillKnowledgeDocumentEmbeddings(
+	supabase: DbClient,
+	organizationId: string,
+	documentId: string,
+	content: string
+): Promise<void> {
+	try {
+		const { data: existingChunks, error: fetchErr } = await supabase
+			.from('knowledge_chunks')
+			.select('id, content')
+			.eq('organization_id', organizationId)
+			.eq('document_id', documentId)
+			.order('id', { ascending: true });
+
+		if (fetchErr) return;
+
+		if (!existingChunks || existingChunks.length === 0) {
+			await syncKnowledgeChunksWithEmbeddings(supabase, organizationId, documentId, content);
+			return;
+		}
+
+		const targetChunks = existingChunks.slice(0, 12);
+		const embeddingResults = await Promise.all(
+			targetChunks.map((chunk) => generateTextEmbedding(chunk.content))
+		);
+
+		let totalEmbedTokens = 0;
+		const updates: Array<Promise<unknown>> = [];
+		for (let i = 0; i < targetChunks.length; i++) {
+			const emb = embeddingResults[i];
+			if (!emb) continue;
+			totalEmbedTokens += emb.inputTokens;
+			updates.push(
+				Promise.resolve(
+					supabase
+						.from('knowledge_chunks')
+						.update({ embedding: formatPgVector(emb.values) })
+						.eq('id', targetChunks[i].id)
+						.eq('organization_id', organizationId)
+				)
+			);
+		}
+		if (updates.length > 0) {
+			await Promise.all(updates);
+		}
+		if (totalEmbedTokens > 0) {
+			await recordAiUsageLedger({
+				organizationId,
+				action: 'embed',
+				billableUnits: 0,
+				model: GEMINI_EMBEDDING_MODEL,
+				inputTokens: totalEmbedTokens,
+				outputTokens: 0
+			});
+		}
+	} catch (err) {
+		console.warn(
+			'[pgBackfillKnowledgeDocumentEmbeddings] Continuando solo con FTS:',
+			err instanceof Error ? err.message : err
+		);
+	}
+}
+
 export async function pgAddKnowledgeDocument(
 	supabase: DbClient,
 	params: {

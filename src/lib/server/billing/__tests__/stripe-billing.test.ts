@@ -1,5 +1,34 @@
 import type Stripe from 'stripe';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { checkoutCreateMock, customerCreateMock } = vi.hoisted(() => ({
+	checkoutCreateMock: vi.fn(),
+	customerCreateMock: vi.fn()
+}));
+
+vi.mock('$env/dynamic/private', () => ({
+	env: {
+		STRIPE_SECRET_KEY: 'sk_test_mock_123',
+		STRIPE_CHANNEL_PRICE_ID: 'price_channel_9usd',
+		STRIPE_CHANNEL_PRICE_ID_MXN: 'price_channel_189mxn'
+	}
+}));
+
+vi.mock('stripe', () => {
+	class MockStripe {
+		static createFetchHttpClient = vi.fn(() => ({}));
+		checkout = {
+			sessions: {
+				create: checkoutCreateMock
+			}
+		};
+		customers = {
+			create: customerCreateMock
+		};
+	}
+	return { default: MockStripe };
+});
+
 import {
 	handleVerifiedStripeEvent,
 	reconcileChannelsForSubscription,
@@ -10,8 +39,10 @@ import {
 } from '../lifecycle';
 import { canOrganizationConnectRealChannels } from '../plans';
 import {
+	createChannelCheckoutSession,
 	extractInvoiceSubscriptionId,
 	extractSubscriptionPeriod,
+	getConfiguredChannelPriceId,
 	mapStripeStatus,
 	normalizeStripeSubscription
 } from '../stripe';
@@ -465,5 +496,71 @@ describe('Real channel subscription gate', () => {
 				trial_ends_at: null
 			})
 		).toBe(true);
+	});
+});
+
+describe('Stripe Checkout multi-currency (MXN @ 21 FX) & 100% promo readiness', () => {
+	beforeEach(() => {
+		checkoutCreateMock.mockReset();
+		customerCreateMock.mockReset();
+		customerCreateMock.mockResolvedValue({ id: 'cus_mock_new' });
+		checkoutCreateMock.mockResolvedValue({
+			id: 'cs_test_mock_1',
+			url: 'https://checkout.stripe.com/pay/cs_test_mock_1'
+		});
+	});
+
+	it('selects MXN vs USD channel price ID and normalizes MXN subscriptions accurately', () => {
+		expect(getConfiguredChannelPriceId('MXN')).toBe('price_channel_189mxn');
+		expect(getConfiguredChannelPriceId('USD')).toBe('price_channel_9usd');
+
+		const mxnSub = makeMockSubscription({
+			items: {
+				object: 'list',
+				data: [
+					{
+						id: 'si_mxn_1',
+						quantity: 2,
+						price: { id: 'price_channel_189mxn' }
+					} as unknown as Stripe.SubscriptionItem
+				],
+				has_more: false,
+				url: '/v1/subscription_items'
+			}
+		});
+		const normalized = normalizeStripeSubscription(mxnSub);
+		expect(normalized.channelItemId).toBe('si_mxn_1');
+		expect(normalized.channelSlots).toBe(2);
+	});
+
+	it('creates Checkout Session with payment_method_collection=if_required, adaptive_pricing disabled, es locale, and Okeo branding', async () => {
+		await createChannelCheckoutSession({
+			organizationId: 'org-1',
+			organizationName: 'Okeo SaaS',
+			email: 'owner@okeo.ai',
+			existingCustomerId: 'cus_existing_1',
+			channelSlots: 2,
+			currency: 'MXN',
+			language: 'es',
+			successUrl: 'https://app.okeo.ai/okeo/settings?billing=success',
+			cancelUrl: 'https://app.okeo.ai/onboarding?billing=canceled'
+		});
+
+		expect(checkoutCreateMock).toHaveBeenCalledTimes(1);
+		expect(checkoutCreateMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				customer: 'cus_existing_1',
+				mode: 'subscription',
+				line_items: [{ price: 'price_channel_189mxn', quantity: 2 }],
+				payment_method_collection: 'if_required',
+				adaptive_pricing: { enabled: false },
+				locale: 'es',
+				allow_promotion_codes: true,
+				branding_settings: expect.objectContaining({
+					background_color: '#FFFCF3',
+					button_color: '#30312E'
+				})
+			})
+		);
 	});
 });

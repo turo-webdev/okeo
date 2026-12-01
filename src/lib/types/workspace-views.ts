@@ -25,6 +25,9 @@ import type {
 export type WorkspaceViewName = 'inbox' | 'pipeline' | 'contacts' | 'ai' | 'settings';
 
 export interface UsageSummary {
+	currency: 'MXN' | 'USD';
+	channelPrice: number;
+	monthlyTotal: number;
 	channelPriceUsd: number;
 	monthlyTotalUsd: number;
 	activeChannelsCount: number;

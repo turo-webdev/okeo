@@ -24,12 +24,24 @@ export function isStripeWebhookConfigured(): boolean {
 	return Boolean(env.STRIPE_SECRET_KEY?.trim() && env.STRIPE_WEBHOOK_SECRET?.trim());
 }
 
-function getConfiguredChannelPriceId(): string {
+export function getConfiguredChannelPriceId(currency: 'MXN' | 'USD' = 'USD'): string {
+	if (currency === 'MXN') {
+		const mxnPriceId = env.STRIPE_CHANNEL_PRICE_ID_MXN?.trim();
+		if (mxnPriceId) return mxnPriceId;
+	}
 	const priceId = env.STRIPE_CHANNEL_PRICE_ID?.trim();
 	if (!priceId) {
 		throw new Error('STRIPE_CHANNEL_PRICE_ID no configurado en el servidor.');
 	}
 	return priceId;
+}
+
+function getConfiguredPriceIdSet(): Set<string> {
+	return new Set(
+		[env.STRIPE_CHANNEL_PRICE_ID?.trim(), env.STRIPE_CHANNEL_PRICE_ID_MXN?.trim()].filter(
+			(v): v is string => Boolean(v)
+		)
+	);
 }
 
 export function getStripeClient(): Stripe {
@@ -102,10 +114,12 @@ export function normalizeStripeSubscription(
 	sub: Stripe.Subscription,
 	forceStatus?: SubscriptionStatus
 ): NormalizedStripeSubscription {
-	const configuredPriceId = env.STRIPE_CHANNEL_PRICE_ID?.trim();
+	const configuredPriceIds = getConfiguredPriceIdSet();
 	const items = sub.items?.data ?? [];
 	const channelItem =
-		(configuredPriceId ? items.find((it) => it.price?.id === configuredPriceId) : undefined) ??
+		(configuredPriceIds.size > 0
+			? items.find((it) => it.price?.id && configuredPriceIds.has(it.price.id))
+			: undefined) ??
 		items[0] ??
 		null;
 
@@ -176,11 +190,14 @@ export async function createChannelCheckoutSession(params: {
 	email?: string | null;
 	existingCustomerId?: string | null;
 	channelSlots: number;
+	currency?: 'MXN' | 'USD';
+	language?: 'es' | 'en';
 	successUrl: string;
 	cancelUrl: string;
 }): Promise<{ checkoutUrl: string; customerId: string; sessionId: string }> {
 	const stripe = getStripeClient();
-	const priceId = getConfiguredChannelPriceId();
+	const currency = params.currency ?? 'USD';
+	const priceId = getConfiguredChannelPriceId(currency);
 	const customerId = await createOrGetStripeCustomer({
 		organizationId: params.organizationId,
 		organizationName: params.organizationName,
@@ -195,11 +212,20 @@ export async function createChannelCheckoutSession(params: {
 		customer: customerId,
 		client_reference_id: params.organizationId,
 		line_items: [{ price: priceId, quantity: safeQuantity }],
+		payment_method_collection: 'if_required',
+		adaptive_pricing: { enabled: false },
+		locale: params.language === 'en' ? 'en' : 'es',
 		billing_address_collection: 'auto',
 		tax_id_collection: { enabled: true },
 		customer_update: {
 			name: 'auto',
 			address: 'auto'
+		},
+		branding_settings: {
+			background_color: '#FFFCF3',
+			button_color: '#30312E',
+			border_style: 'rounded',
+			display_name: 'Okeo'
 		},
 		...(automaticTaxEnabled ? { automatic_tax: { enabled: true } } : {}),
 		allow_promotion_codes: true,
@@ -237,11 +263,12 @@ export async function updateStripeSubscriptionChannelQuantity(params: {
 	let itemId = params.channelItemId?.trim() || null;
 	if (!itemId) {
 		const existing = await stripe.subscriptions.retrieve(params.subscriptionId);
-		const configuredPriceId = env.STRIPE_CHANNEL_PRICE_ID?.trim();
+		const configuredPriceIds = getConfiguredPriceIdSet();
 		const items = existing.items?.data ?? [];
 		const matched =
-			(configuredPriceId ? items.find((it) => it.price?.id === configuredPriceId) : undefined) ??
-			items[0];
+			(configuredPriceIds.size > 0
+				? items.find((it) => it.price?.id && configuredPriceIds.has(it.price.id))
+				: undefined) ?? items[0];
 		itemId = matched?.id ?? null;
 	}
 

@@ -11,7 +11,12 @@
 		ONBOARDING_OFFER_TYPES,
 		ONBOARDING_TONES
 	} from '$lib/constants/onboarding';
-	import { CHANNEL_PRICE_USD, INCLUDED_AI_REPLIES_PER_CHANNEL } from '$lib/constants/plans';
+	import {
+		INCLUDED_AI_REPLIES_PER_CHANNEL,
+		calculateMonthlyTotal,
+		formatCurrencyAmount,
+		getChannelUnitPrice
+	} from '$lib/constants/plans';
 	import type {
 		AiSettings,
 		BotGoal,
@@ -36,10 +41,6 @@
 		const selected: Platform[] = saved.selected_platforms?.length
 			? [...saved.selected_platforms]
 			: [...used];
-		const first: Platform =
-			saved.first_platform && selected.includes(saved.first_platform)
-				? saved.first_platform
-				: selected[0] ?? 'whatsapp';
 		return {
 			step: data.initialStep,
 			ownerName: saved.owner_name ?? data.user.full_name ?? '',
@@ -49,6 +50,7 @@
 			selectedIndustry: isPreset ? ind : 'Otro',
 			customIndustry: isPreset ? '' : ind,
 			offerType: (saved.offer_type ?? 'services') as OfferType,
+			offerTypeCustom: saved.offer_type_custom ?? '',
 			currency: (data.draftOrg?.currency === 'USD' ? 'USD' : 'MXN') as 'MXN' | 'USD',
 			offerSummary: saved.offer_summary ?? '',
 			customQuoteOnly: (saved.price_range ?? '')
@@ -60,8 +62,7 @@
 			tone: (saved.tone ?? 'professional') as AiSettings['tone'],
 			autoReplyEnabled: saved.auto_reply_enabled ?? true,
 			usedPlatforms: used,
-			selectedPlatforms: selected,
-			firstPlatform: first
+			selectedPlatforms: selected
 		};
 	});
 
@@ -80,6 +81,7 @@
 	let selectedIndustry = $state<string>(initSnapshot.selectedIndustry);
 	let customIndustry = $state<string>(initSnapshot.customIndustry);
 	let offerType = $state<OfferType>(initSnapshot.offerType);
+	let offerTypeCustom = $state<string>(initSnapshot.offerTypeCustom);
 	let currency = $state<'MXN' | 'USD'>(initSnapshot.currency);
 
 	// Paso 3 — Contexto para el asistente IA
@@ -94,9 +96,9 @@
 	// Paso 4 — Redes y cuentas que usa hoy
 	let usedPlatforms = $state<Platform[]>(initSnapshot.usedPlatforms);
 
-	// Paso 5 — Cuáles conectar hoy + prioridad + calculadora
+	// Paso 5 — Cuáles conectar hoy + calculadora (la primera seleccionada va primero)
 	let selectedPlatforms = $state<Platform[]>(initSnapshot.selectedPlatforms);
-	let firstPlatform = $state<Platform>(initSnapshot.firstPlatform);
+	let firstPlatform = $derived<Platform>(selectedPlatforms[0] ?? 'whatsapp');
 
 	let resolvedIndustry = $derived(
 		selectedIndustry === 'Otro'
@@ -117,7 +119,8 @@
 	);
 
 	let slotCount = $derived(Math.max(1, selectedPlatforms.length));
-	let monthlyTotalUsd = $derived(slotCount * CHANNEL_PRICE_USD);
+	let unitPrice = $derived(getChannelUnitPrice(currency));
+	let monthlyTotal = $derived(calculateMonthlyTotal(slotCount, currency));
 	let includedRepliesFormatted = $derived(
 		new Intl.NumberFormat('es-MX').format(slotCount * INCLUDED_AI_REPLIES_PER_CHANNEL)
 	);
@@ -132,6 +135,7 @@
 			businessName: businessName.trim(),
 			industry: resolvedIndustry,
 			offerType,
+			offerTypeCustom: offerType === 'other' ? offerTypeCustom.trim() : '',
 			currency,
 			language: 'es',
 			offerSummary: offerSummary.trim(),
@@ -142,9 +146,7 @@
 			autoReplyEnabled,
 			usedPlatforms,
 			selectedPlatforms,
-			firstPlatform: selectedPlatforms.includes(firstPlatform)
-				? firstPlatform
-				: selectedPlatforms[0]
+			firstPlatform
 		})
 	);
 
@@ -155,9 +157,6 @@
 			usedPlatforms = usedPlatforms.filter((item) => item !== id);
 			if (selectedPlatforms.includes(id) && selectedPlatforms.length > 1) {
 				selectedPlatforms = selectedPlatforms.filter((item) => item !== id);
-				if (firstPlatform === id) {
-					firstPlatform = selectedPlatforms[0];
-				}
 			}
 			return;
 		}
@@ -171,9 +170,6 @@
 		if (selectedPlatforms.includes(id)) {
 			if (selectedPlatforms.length <= 1) return;
 			selectedPlatforms = selectedPlatforms.filter((item) => item !== id);
-			if (firstPlatform === id) {
-				firstPlatform = selectedPlatforms[0];
-			}
 			return;
 		}
 		selectedPlatforms = [...selectedPlatforms, id];
@@ -201,11 +197,14 @@
 			if (selectedIndustry === 'Otro' && customIndustry.trim().length < 2) {
 				return 'Indica cuál es el giro de tu negocio.';
 			}
+			if (offerType === 'other' && offerTypeCustom.trim().length < 2) {
+				return 'Indica brevemente qué tipo de modelo u oferta manejas.';
+			}
 			return '';
 		}
 		if (current === 3) {
 			if (offerSummary.trim().length < 4) {
-				return 'Cuéntanos brevemente qué servicios o productos ofreces para entrenar al asistente.';
+				return 'Cuéntanos brevemente qué ofreces para entrenar al asistente.';
 			}
 			return '';
 		}
@@ -231,9 +230,6 @@
 		if (step === 4) {
 			const intersection = selectedPlatforms.filter((id) => usedPlatforms.includes(id));
 			selectedPlatforms = intersection.length > 0 ? intersection : [...usedPlatforms];
-			if (!selectedPlatforms.includes(firstPlatform)) {
-				firstPlatform = selectedPlatforms[0];
-			}
 		}
 		if (step < 5) {
 			step = (step + 1) as 1 | 2 | 3 | 4 | 5;
@@ -268,7 +264,7 @@
 	<!-- Barra de progreso superior estilo Typeform -->
 	<div class="h-1 w-full bg-surface">
 		<div
-			class="h-full bg-sage-ink transition-all duration-300 ease-out"
+			class="h-full bg-accent transition-all duration-300 ease-out"
 			style="width: {progressPercent}%"
 		></div>
 	</div>
@@ -312,7 +308,7 @@
 			{#if step === 1}
 				<div class="space-y-6">
 					<div>
-						<p class="text-xs font-medium uppercase tracking-wide text-sage-ink">
+						<p class="text-xs font-medium uppercase tracking-wide text-accent-ink">
 							1 · Tus datos básicos
 						</p>
 						<h1 class="mt-2 text-3xl font-semibold tracking-tight text-ink sm:text-[34px]">
@@ -386,7 +382,7 @@
 			{:else if step === 2}
 				<div class="space-y-6">
 					<div>
-						<p class="text-xs font-medium uppercase tracking-wide text-sage-ink">
+						<p class="text-xs font-medium uppercase tracking-wide text-accent-ink">
 							2 · Tu negocio
 						</p>
 						<h1 class="mt-2 text-3xl font-semibold tracking-tight text-ink sm:text-[34px]">
@@ -406,7 +402,7 @@
 										type="button"
 										onclick={() => (selectedIndustry = ind)}
 										class="inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors {selectedIndustry === ind
-											? 'border-transparent bg-sage-soft text-sage-ink'
+											? 'border-accent/40 bg-accent-soft text-accent-ink'
 											: 'border-border bg-card text-ink-secondary hover:bg-surface hover:text-ink'}"
 									>
 										{#if selectedIndustry === ind}
@@ -428,13 +424,13 @@
 
 						<div>
 							<span class="block text-xs font-medium text-ink-secondary">¿Qué ofreces?</span>
-							<div class="mt-2 grid gap-2.5 sm:grid-cols-3">
+							<div class="mt-2 grid gap-2.5 sm:grid-cols-2">
 								{#each ONBOARDING_OFFER_TYPES as opt (opt.id)}
 									<button
 										type="button"
 										onclick={() => (offerType = opt.id)}
 										class="rounded-2xl border p-3.5 text-left transition-all {offerType === opt.id
-											? 'border-transparent bg-sage-soft ring-1 ring-sage-ink/30'
+											? 'border-accent/40 bg-accent-soft ring-1 ring-accent/35'
 											: 'border-border bg-card hover:bg-surface'}"
 									>
 										<p class="text-sm font-semibold text-ink">{opt.label}</p>
@@ -442,6 +438,14 @@
 									</button>
 								{/each}
 							</div>
+							{#if offerType === 'other'}
+								<input
+									type="text"
+									bind:value={offerTypeCustom}
+									placeholder="Ej. SaaS por suscripción, cursos grabados, membresías..."
+									class="mt-3 h-10 w-full rounded-xl border border-border bg-card px-3.5 text-sm text-ink placeholder:text-ink-muted"
+								/>
+							{/if}
 						</div>
 
 						<div>
@@ -451,7 +455,7 @@
 									type="button"
 									onclick={() => (currency = 'MXN')}
 									class="rounded-lg px-4 py-2 font-medium transition-colors {currency === 'MXN'
-										? 'bg-sage-soft text-sage-ink'
+										? 'bg-accent-soft text-accent-ink'
 										: 'text-ink-secondary hover:text-ink'}"
 								>
 									MXN · Pesos mexicanos
@@ -460,7 +464,7 @@
 									type="button"
 									onclick={() => (currency = 'USD')}
 									class="rounded-lg px-4 py-2 font-medium transition-colors {currency === 'USD'
-										? 'bg-sage-soft text-sage-ink'
+										? 'bg-accent-soft text-accent-ink'
 										: 'text-ink-secondary hover:text-ink'}"
 								>
 									USD · Dólares
@@ -472,7 +476,7 @@
 			{:else if step === 3}
 				<div class="space-y-6">
 					<div>
-						<p class="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-sage-ink">
+						<p class="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-accent-ink">
 							<Sparkles class="size-3.5" aria-hidden="true" />
 							<span>3 · Contexto para tu asistente IA</span>
 						</p>
@@ -491,13 +495,15 @@
 									? '¿Qué productos vendes?'
 									: offerType === 'both'
 										? '¿Qué servicios y productos ofreces?'
-										: '¿Qué servicios principales ofreces?'}
+										: offerType === 'other'
+											? '¿Qué incluyes o vendes exactamente?'
+											: '¿Qué servicios principales ofreces?'}
 							</label>
 							<textarea
 								id="ob-offer-summary"
 								rows="3"
 								bind:value={offerSummary}
-								placeholder="Ej. Limpieza dental, resinas, ortodoncia invisible y blanqueamiento LED en consulta de 45 min..."
+								placeholder="Ej. Limpieza dental, resinas, planes mensuales o asesorías en vivo..."
 								class="mt-1.5 w-full rounded-xl border border-border bg-card p-3.5 text-sm leading-relaxed text-ink placeholder:text-ink-muted"
 							></textarea>
 						</div>
@@ -511,7 +517,7 @@
 									<input
 										type="checkbox"
 										bind:checked={customQuoteOnly}
-										class="size-3.5 accent-sage-ink"
+										class="size-3.5 accent-accent"
 									/>
 									<span>Cotización personalizada</span>
 								</label>
@@ -543,7 +549,7 @@
 										type="button"
 										onclick={() => (businessHours = preset)}
 										class="rounded-full border px-2.5 py-1 text-[11px] transition-colors {businessHours === preset
-											? 'border-transparent bg-sage-soft font-medium text-sage-ink'
+											? 'border-accent/40 bg-accent-soft font-medium text-accent-ink'
 											: 'border-border bg-card text-ink-muted hover:text-ink'}"
 									>
 										{preset}
@@ -562,7 +568,7 @@
 										type="button"
 										onclick={() => (botGoal = goal.id)}
 										class="rounded-xl border p-3 text-left transition-all {botGoal === goal.id
-											? 'border-transparent bg-sage-soft ring-1 ring-sage-ink/30'
+											? 'border-accent/40 bg-accent-soft ring-1 ring-accent/35'
 											: 'border-border bg-card hover:bg-surface'}"
 									>
 										<p class="text-xs font-semibold text-ink">{goal.label}</p>
@@ -581,7 +587,7 @@
 											type="button"
 											onclick={() => (tone = t.id)}
 											class="rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors {tone === t.id
-												? 'border-transparent bg-sage-soft text-sage-ink'
+												? 'border-accent/40 bg-accent-soft text-accent-ink'
 												: 'border-border bg-card text-ink-secondary hover:text-ink'}"
 										>
 											{t.label}
@@ -596,14 +602,14 @@
 									<button
 										type="button"
 										onclick={() => (autoReplyEnabled = false)}
-										class="rounded-md px-3 py-1.5 font-medium { !autoReplyEnabled ? 'bg-sage-soft text-sage-ink' : 'text-ink-secondary'}"
+										class="rounded-md px-3 py-1.5 font-medium { !autoReplyEnabled ? 'bg-accent-soft text-accent-ink' : 'text-ink-secondary'}"
 									>
 										Copiloto
 									</button>
 									<button
 										type="button"
 										onclick={() => (autoReplyEnabled = true)}
-										class="rounded-md px-3 py-1.5 font-medium { autoReplyEnabled ? 'bg-sage-soft text-sage-ink' : 'text-ink-secondary'}"
+										class="rounded-md px-3 py-1.5 font-medium { autoReplyEnabled ? 'bg-accent-soft text-accent-ink' : 'text-ink-secondary'}"
 									>
 										Automático
 									</button>
@@ -615,14 +621,14 @@
 			{:else if step === 4}
 				<div class="space-y-6">
 					<div>
-						<p class="text-xs font-medium uppercase tracking-wide text-sage-ink">
+						<p class="text-xs font-medium uppercase tracking-wide text-accent-ink">
 							4 · Tus canales actuales
 						</p>
 						<h1 class="mt-2 text-3xl font-semibold tracking-tight text-ink sm:text-[34px]">
 							¿Qué redes y cuentas de Ads usa tu negocio hoy?
 						</h1>
 						<p class="mt-2 text-sm text-ink-secondary">
-							Marca todas las que utilices. En el siguiente paso elegirás cuáles conectar hoy y verás tu total.
+							Marca todas las que utilices. Aquí ves qué módulo de Okeo se conecta en cada una.
 						</p>
 					</div>
 
@@ -631,24 +637,33 @@
 							<p class="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
 								Canales orgánicos (7)
 							</p>
-							<div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+							<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
 								{#each ORGANIC_PLATFORM_OPTIONS as p (p.id)}
 									{@const active = usedPlatforms.includes(p.id)}
 									<button
 										type="button"
 										aria-pressed={active}
 										onclick={() => toggleUsedPlatform(p.id)}
-										class="flex min-h-13 items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs transition-colors {active
-											? 'border-transparent bg-sage-soft font-medium text-ink'
+										class="flex flex-col gap-1.5 rounded-xl border px-3.5 py-3 text-left text-xs transition-colors {active
+											? 'border-accent/40 bg-accent-soft font-medium text-ink'
 											: 'border-border bg-card text-ink-secondary hover:bg-surface'}"
 									>
-										<span class="flex min-w-0 items-center gap-2">
-											<ChannelIcon platform={p.id} class="size-4 shrink-0 text-ink-muted" />
-											<span class="truncate">{p.label}</span>
-										</span>
-										{#if active}
-											<Check class="size-3.5 shrink-0 text-sage-ink" aria-hidden="true" />
-										{/if}
+										<div class="flex w-full items-center justify-between gap-2">
+											<span class="flex min-w-0 items-center gap-2">
+												<ChannelIcon platform={p.id} class="size-4 shrink-0 text-ink-muted" />
+												<span class="truncate font-medium text-ink">{p.label}</span>
+											</span>
+											{#if active}
+												<Check class="size-3.5 shrink-0 text-accent-ink" aria-hidden="true" />
+											{/if}
+										</div>
+										<div class="flex flex-wrap gap-1">
+											{#each p.capabilities as cap (cap)}
+												<span class="rounded-full bg-surface px-2 py-0.5 text-[10px] font-normal text-ink-secondary">
+													{cap}
+												</span>
+											{/each}
+										</div>
 									</button>
 								{/each}
 							</div>
@@ -658,24 +673,33 @@
 							<p class="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">
 								Cuentas de Ads (3)
 							</p>
-							<div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+							<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
 								{#each ADS_PLATFORM_OPTIONS as p (p.id)}
 									{@const active = usedPlatforms.includes(p.id)}
 									<button
 										type="button"
 										aria-pressed={active}
 										onclick={() => toggleUsedPlatform(p.id)}
-										class="flex min-h-13 items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs transition-colors {active
-											? 'border-transparent bg-sage-soft font-medium text-ink'
+										class="flex flex-col gap-1.5 rounded-xl border px-3.5 py-3 text-left text-xs transition-colors {active
+											? 'border-accent/40 bg-accent-soft font-medium text-ink'
 											: 'border-border bg-card text-ink-secondary hover:bg-surface'}"
 									>
-										<span class="flex min-w-0 items-center gap-2">
-											<ChannelIcon platform={p.id} class="size-4 shrink-0 text-ink-muted" />
-											<span class="truncate">{p.label}</span>
-										</span>
-										{#if active}
-											<Check class="size-3.5 shrink-0 text-sage-ink" aria-hidden="true" />
-										{/if}
+										<div class="flex w-full items-center justify-between gap-2">
+											<span class="flex min-w-0 items-center gap-2">
+												<ChannelIcon platform={p.id} class="size-4 shrink-0 text-ink-muted" />
+												<span class="truncate font-medium text-ink">{p.label}</span>
+											</span>
+											{#if active}
+												<Check class="size-3.5 shrink-0 text-accent-ink" aria-hidden="true" />
+											{/if}
+										</div>
+										<div class="flex flex-wrap gap-1">
+											{#each p.capabilities as cap (cap)}
+												<span class="rounded-full bg-surface px-2 py-0.5 text-[10px] font-normal text-ink-secondary">
+													{cap}
+												</span>
+											{/each}
+										</div>
 									</button>
 								{/each}
 							</div>
@@ -685,14 +709,14 @@
 			{:else}
 				<div class="space-y-6">
 					<div>
-						<p class="text-xs font-medium uppercase tracking-wide text-sage-ink">
+						<p class="text-xs font-medium uppercase tracking-wide text-accent-ink">
 							5 · Activa tus conexiones
 						</p>
 						<h1 class="mt-2 text-3xl font-semibold tracking-tight text-ink sm:text-[32px]">
-							Elige cuántas conectar hoy y cuál va primero.
+							Elige los canales con los que arrancas hoy.
 						</h1>
 						<p class="mt-2 text-sm text-ink-secondary">
-							Activa o desactiva canales para ajustar tu plan antes de pagar (${CHANNEL_PRICE_USD} USD/canal/mes).
+							Activa o desactiva canales para ajustar tu plan ({formatCurrencyAmount(unitPrice, currency)}/canal/mes). El primero de tu lista se conectará primero al terminar el pago.
 						</p>
 					</div>
 
@@ -708,53 +732,41 @@
 							<button
 								type="button"
 								onclick={() => (showAllStep5 = !showAllStep5)}
-								class="text-xs font-medium text-sage-ink hover:underline"
+								class="text-xs font-medium text-accent-ink hover:underline"
 							>
 								{showAllStep5 ? 'Ver solo los míos' : '+ Agregar otra red'}
 							</button>
 						</div>
 
-						<div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+						<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
 							{#each step5Options as opt (opt.id)}
 								{@const active = selectedPlatforms.includes(opt.id)}
+								{@const isFirst = firstPlatform === opt.id && active}
 								<button
 									type="button"
 									aria-pressed={active}
 									onclick={() => toggleSelectedPlatform(opt.id)}
-									class="flex min-h-13 items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs transition-colors {active
-										? 'border-transparent bg-sage-soft font-medium text-ink ring-1 ring-sage-ink/25'
+									class="flex flex-col gap-1.5 rounded-xl border px-3.5 py-3 text-left text-xs transition-colors {active
+										? 'border-accent/40 bg-accent-soft font-medium text-ink ring-1 ring-accent/25'
 										: 'border-border bg-card text-ink-secondary hover:bg-surface'}"
 								>
-									<span class="flex min-w-0 items-center gap-2">
-										<ChannelIcon platform={opt.id} class="size-4 shrink-0 text-ink-muted" />
-										<span class="truncate">{opt.label}</span>
-									</span>
-									{#if active}
-										<Check class="size-3.5 shrink-0 text-sage-ink" aria-hidden="true" />
-									{/if}
-								</button>
-							{/each}
-						</div>
-					</div>
-
-					<div class="space-y-2">
-						<span class="block text-xs font-medium text-ink-secondary">
-							¿Cuál conectamos primero apenas termine el pago?
-						</span>
-						<div class="flex flex-wrap gap-2">
-							{#each selectedPlatforms as pid (pid)}
-								<button
-									type="button"
-									onclick={() => (firstPlatform = pid)}
-									class="inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors {firstPlatform === pid
-										? 'border-accent bg-accent-soft text-ink'
-										: 'border-border bg-card text-ink-secondary hover:text-ink'}"
-								>
-									<ChannelIcon platform={pid} class="size-3.5 text-ink-muted" />
-									<span>{formatPlatformLabel(pid)}</span>
-									{#if firstPlatform === pid}
-										<span class="text-[10px] text-sage-ink">· Primero</span>
-									{/if}
+									<div class="flex w-full items-center justify-between gap-2">
+										<span class="flex min-w-0 items-center gap-2">
+											<ChannelIcon platform={opt.id} class="size-4 shrink-0 text-ink-muted" />
+											<span class="truncate font-medium text-ink">{opt.label}</span>
+											{#if isFirst}
+												<span class="rounded-full bg-card px-2 py-0.5 text-[10px] font-medium text-accent-ink">
+													#1 · Primera conexión
+												</span>
+											{/if}
+										</span>
+										{#if active}
+											<Check class="size-3.5 shrink-0 text-accent-ink" aria-hidden="true" />
+										{/if}
+									</div>
+									<p class="text-[11px] font-normal leading-snug text-ink-secondary">
+										{opt.shortHint}
+									</p>
 								</button>
 							{/each}
 						</div>
@@ -766,17 +778,17 @@
 							<div>
 								<p class="text-xs text-ink-muted">Resumen de suscripción</p>
 								<p class="mt-1 text-base font-semibold text-ink">
-									{slotCount} {slotCount === 1 ? 'canal seleccionado' : 'canales seleccionados'} × ${CHANNEL_PRICE_USD} USD
+									{slotCount} {slotCount === 1 ? 'canal seleccionado' : 'canales seleccionados'} × {formatCurrencyAmount(unitPrice, currency)}
 								</p>
 							</div>
 							<div class="text-right">
 								<p class="text-2xl font-semibold tracking-tight text-ink">
-									${monthlyTotalUsd} <span class="text-xs font-normal text-ink-muted">USD/mes</span>
+									{formatCurrencyAmount(monthlyTotal, currency)}<span class="text-xs font-normal text-ink-muted">/mes</span>
 								</p>
 							</div>
 						</div>
 						<p class="mt-3 border-t border-border pt-3 text-xs text-ink-secondary">
-							Incluye <strong>{includedRepliesFormatted} respuestas IA/mes</strong> en pool compartido · <strong>Usuarios ilimitados</strong> · Primer canal a conectar: <strong>{formatPlatformLabel(firstPlatform)}</strong>.
+							Incluye <strong>{includedRepliesFormatted} respuestas IA/mes</strong> en pool compartido · <strong>Usuarios ilimitados</strong> · Primera conexión tras el pago: <strong>{formatPlatformLabel(firstPlatform)}</strong>.
 						</p>
 						<p class="mt-1.5 text-[11px] text-ink-muted">
 							¿Tienes un código promocional? Podrás aplicarlo directamente en la siguiente pantalla de pago.
@@ -830,7 +842,7 @@
 						<span>
 							{submitting
 								? 'Preparando pago seguro...'
-								: `Ir al pago ($${monthlyTotalUsd} USD/mes)`}
+								: `Ir al pago (${formatCurrencyAmount(monthlyTotal, currency)}/mes)`}
 						</span>
 					</button>
 				{/if}

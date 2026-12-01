@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { buildOnboardingAiSeed } from '$lib/constants/onboarding';
+import {
+	calculateMonthlyTotal,
+	CHANNEL_PRICE_MXN,
+	formatCurrencyAmount,
+	getChannelUnitPrice
+} from '$lib/constants/plans';
 import { isOrganizationOnboardingComplete } from '$lib/server/billing/plans';
 import { computeOnboardingChecklist } from '$lib/utils/onboarding';
 import { completeOnboardingSchema } from '$lib/validation/schemas';
@@ -165,5 +171,41 @@ describe('Typeform onboarding schema, gate and AI context seed', () => {
 				subscription_status: 'active'
 			})
 		).toBe(true);
+	});
+
+	it('supports offerType="other" with custom model and calculates MXN pricing at 21x rate', () => {
+		const saas = completeOnboardingSchema.safeParse({
+			ownerName: 'Arturo Chavero',
+			ownerEmail: 'arturo@okeo.ai',
+			ownerWhatsapp: '+52 55 1234 5678',
+			businessName: 'Okeo SaaS',
+			industry: 'Software y SaaS',
+			offerType: 'other',
+			offerTypeCustom: 'Suscripción mensual SaaS B2B',
+			currency: 'MXN',
+			language: 'es',
+			offerSummary: 'CRM omnicanal y asistente IA por canal conectado.',
+			priceRange: 'Desde $189 MXN por canal',
+			businessHours: 'Lunes a viernes de 9:00 a 18:00',
+			botGoal: 'qualify_leads',
+			tone: 'professional',
+			autoReplyEnabled: true,
+			usedPlatforms: ['instagram', 'tiktok'],
+			selectedPlatforms: ['instagram', 'tiktok'],
+			firstPlatform: 'instagram'
+		});
+		expect(saas.success).toBe(true);
+		if (saas.success) {
+			const seed = buildOnboardingAiSeed(saas.data);
+			expect(seed.businessContext).toContain('Otro (Suscripción mensual SaaS B2B)');
+			expect(seed.onboardingProfile.offer_type_custom).toBe('Suscripción mensual SaaS B2B');
+		}
+
+		expect(CHANNEL_PRICE_MXN).toBe(189);
+		expect(getChannelUnitPrice('MXN')).toBe(189);
+		expect(getChannelUnitPrice('USD')).toBe(9);
+		expect(calculateMonthlyTotal(2, 'MXN')).toBe(378);
+		expect(formatCurrencyAmount(378, 'MXN')).toBe('$378 MXN');
+		expect(formatCurrencyAmount(18, 'USD')).toBe('$18 USD');
 	});
 });

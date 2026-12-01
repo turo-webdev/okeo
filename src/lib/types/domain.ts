@@ -59,13 +59,14 @@ export type BotGoal =
 	| 'support_and_handoff'
 	| 'qualify_leads';
 
-export type OfferType = 'services' | 'products' | 'both';
+export type OfferType = 'services' | 'products' | 'both' | 'other';
 
 export interface OnboardingProfile {
 	owner_name?: string;
 	owner_email?: string;
 	owner_whatsapp?: string;
 	offer_type?: OfferType;
+	offer_type_custom?: string;
 	offer_summary?: string;
 	price_range?: string;
 	business_hours?: string;

@@ -559,6 +559,7 @@ export async function upsertOnboardingWorkspace(
 	params: {
 		userId: string;
 		payload: OnboardingPayload;
+		onBackgroundTask?: (task: Promise<unknown>) => void;
 	},
 	ctx?: RepoContext
 ): Promise<Organization> {

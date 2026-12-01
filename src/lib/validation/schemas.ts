@@ -49,7 +49,8 @@ export const completeOnboardingSchema = z.object({
 		.regex(/^[+\d\s()-]+$/, 'Usa solo números, espacios, guiones o +'),
 	businessName: z.string().trim().min(2, 'Escribe el nombre de tu negocio').max(80),
 	industry: z.string().trim().min(2, 'Selecciona o escribe el giro de tu negocio').max(60),
-	offerType: z.enum(['services', 'products', 'both']),
+	offerType: z.enum(['services', 'products', 'both', 'other']),
+	offerTypeCustom: z.string().trim().max(120).optional().default(''),
 	currency: z.enum(['MXN', 'USD']).default('MXN'),
 	language: z.enum(['es', 'en']).default('es'),
 	offerSummary: z

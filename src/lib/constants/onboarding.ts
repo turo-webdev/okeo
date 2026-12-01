@@ -8,6 +8,8 @@ export const ONBOARDING_INDUSTRIES = [
 	'E-commerce y retail',
 	'Servicios profesionales',
 	'Educación y cursos',
+	'Software y SaaS',
+	'Creadores y contenido',
 	'Automotriz',
 	'Otro'
 ] as const;
@@ -17,9 +19,14 @@ export const ONBOARDING_OFFER_TYPES: Array<{
 	label: string;
 	desc: string;
 }> = [
-	{ id: 'services', label: 'Servicios', desc: 'Citas, consultorías, proyectos o mantenimiento' },
-	{ id: 'products', label: 'Productos', desc: 'Catálogo físico o digital, entregas y envíos' },
-	{ id: 'both', label: 'Ambos', desc: 'Combinas atención/servicios con venta de productos' }
+	{ id: 'services', label: 'Servicios', desc: 'Citas, consultorías, agencias o proyectos' },
+	{ id: 'products', label: 'Productos', desc: 'Catálogo físico o digital, pedidos y envíos' },
+	{ id: 'both', label: 'Ambos', desc: 'Combinas atención y servicios con productos' },
+	{
+		id: 'other',
+		label: 'Otro',
+		desc: 'SaaS, suscripciones, cursos, contenido u otro modelo'
+	}
 ];
 
 export const ONBOARDING_BOT_GOALS: Array<{
@@ -83,6 +90,7 @@ export interface OnboardingPayload {
 	businessName: string;
 	industry: string;
 	offerType: OfferType;
+	offerTypeCustom?: string;
 	currency: 'MXN' | 'USD';
 	language: 'es' | 'en';
 	offerSummary: string;
@@ -104,8 +112,11 @@ export function buildOnboardingAiSeed(input: OnboardingPayload): {
 	onboardingProfile: OnboardingProfile;
 	aiMode: AiMode;
 } {
-	const offerLabel =
+	const baseOfferLabel =
 		ONBOARDING_OFFER_TYPES.find((o) => o.id === input.offerType)?.label ?? 'Servicios';
+	const customOffer = input.offerTypeCustom?.trim();
+	const offerLabel =
+		input.offerType === 'other' && customOffer ? `Otro (${customOffer})` : baseOfferLabel;
 	const goalMeta =
 		ONBOARDING_BOT_GOALS.find((g) => g.id === input.botGoal) ?? ONBOARDING_BOT_GOALS[0];
 	const cleanPrice = input.priceRange.trim() || 'Cotización personalizada';
@@ -125,7 +136,7 @@ export function buildOnboardingAiSeed(input: OnboardingPayload): {
 		`Tipo de oferta: ${offerLabel}`,
 		`Moneda principal: ${input.currency}`,
 		`Horarios de atención: ${cleanHours}`,
-		`Servicios o productos principales:\n${input.offerSummary.trim()}`,
+		`Oferta principal:\n${input.offerSummary.trim()}`,
 		`Precios y rangos:\n${cleanPrice}`,
 		`Objetivo principal de atención: ${goalMeta.label}`
 	].join('\n\n');
@@ -141,6 +152,7 @@ export function buildOnboardingAiSeed(input: OnboardingPayload): {
 			owner_email: input.ownerEmail,
 			owner_whatsapp: input.ownerWhatsapp,
 			offer_type: input.offerType,
+			...(customOffer ? { offer_type_custom: customOffer } : {}),
 			offer_summary: input.offerSummary.trim(),
 			price_range: cleanPrice,
 			business_hours: cleanHours,

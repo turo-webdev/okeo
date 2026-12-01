@@ -2,7 +2,12 @@
 	import { untrack } from 'svelte';
 	import ChannelIcon from '$lib/components/shared/ChannelIcon.svelte';
 	import SidePanel from '$lib/components/ui/SidePanel.svelte';
-	import { CHANNEL_PRICE_USD, INCLUDED_AI_REPLIES_PER_CHANNEL } from '$lib/constants/plans';
+	import {
+		INCLUDED_AI_REPLIES_PER_CHANNEL,
+		formatCurrencyAmount,
+		getChannelUnitPrice,
+		normalizeCurrency
+	} from '$lib/constants/plans';
 	import type { ConnectedChannel, Organization, SubscriptionStatus } from '$lib/types/domain';
 	import type { UsageSummary } from '$lib/types/workspace-views';
 	import { Check, ExternalLink } from 'lucide-svelte';
@@ -54,6 +59,8 @@
 
 	let selectedPauseChannelIds = $state<string[]>([]);
 
+	let unitPrice = $derived(getChannelUnitPrice(org.currency));
+	let currency = $derived(normalizeCurrency(org.currency));
 	let activeChannelsCount = $derived(activeChannels.length);
 	let channelsToPauseCount = $derived(
 		hasActiveStripeSubscription && desiredSlots < activeChannelsCount
@@ -140,10 +147,10 @@
 				<p class="text-lg font-semibold text-ink">
 					{org.billing_mode === 'trial'
 						? 'Sin suscripción activa'
-						: `$${usageSummary.monthlyTotalUsd} USD/mes`}
+						: `${formatCurrencyAmount(usageSummary.monthlyTotal, currency)}/mes`}
 				</p>
 				<p class="mt-0.5 text-xs text-ink-muted">
-					${CHANNEL_PRICE_USD} USD/canal · {INCLUDED_AI_REPLIES_PER_CHANNEL.toLocaleString('en-US')} respuestas IA por canal · Usuarios ilimitados
+					{formatCurrencyAmount(unitPrice, currency)}/canal · {INCLUDED_AI_REPLIES_PER_CHANNEL.toLocaleString('en-US')} respuestas IA por canal · Usuarios ilimitados
 				</p>
 			</div>
 
@@ -156,7 +163,7 @@
 				</div>
 				<div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface">
 					<div
-						class="h-full rounded-full bg-sage-ink/70 transition-all"
+						class="h-full rounded-full bg-accent transition-all"
 						style="width: {usageSummary.usagePercent}%"
 					></div>
 				</div>
@@ -182,7 +189,7 @@
 					</div>
 
 					<p class="text-[11px] text-ink-muted">
-						Total: ${desiredSlots * CHANNEL_PRICE_USD} USD/mes · {(desiredSlots * INCLUDED_AI_REPLIES_PER_CHANNEL).toLocaleString('en-US')} respuestas IA/mes incluidas
+						Total: {formatCurrencyAmount(desiredSlots * unitPrice, currency)}/mes · {(desiredSlots * INCLUDED_AI_REPLIES_PER_CHANNEL).toLocaleString('en-US')} respuestas IA/mes incluidas
 					</p>
 
 					{#if channelsToPauseCount > 0}
@@ -268,7 +275,7 @@
 						>
 							{billingBusy === 'checkout'
 								? 'Abriendo pago seguro...'
-								: `Activar plan ($${desiredSlots * CHANNEL_PRICE_USD} USD/mes)`}
+								: `Activar plan (${formatCurrencyAmount(desiredSlots * unitPrice, currency)}/mes)`}
 						</button>
 
 						{#if org.stripe_customer_id}

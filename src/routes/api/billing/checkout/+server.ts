@@ -42,6 +42,8 @@ export const POST: RequestHandler = async (event) => {
 			email: user.email,
 			existingCustomerId: org.stripe_customer_id,
 			channelSlots: body.channelSlots,
+			currency: org.currency === 'USD' ? 'USD' : 'MXN',
+			language: org.language === 'en' ? 'en' : 'es',
 			successUrl: `${event.url.origin}/${org.slug}/settings?panel=plan&billing=success&session_id={CHECKOUT_SESSION_ID}`,
 			cancelUrl: `${event.url.origin}/${org.slug}/settings?panel=plan&billing=canceled`
 		});

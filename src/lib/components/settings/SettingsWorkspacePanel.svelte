@@ -126,7 +126,7 @@
 				<li>
 					<a
 						href="/{o.slug}/settings?panel=workspace"
-						class="flex items-center justify-between rounded-lg px-3 py-2 text-xs hover:bg-surface {o.id === org.id ? 'bg-sage-soft font-medium' : ''}"
+						class="flex items-center justify-between rounded-lg px-3 py-2 text-xs hover:bg-surface {o.id === org.id ? 'bg-accent-soft font-medium' : ''}"
 					>
 						<span>{o.name}</span>
 						<span class="text-ink-muted">{formatRoleLabel(o.role)}</span>

@@ -57,25 +57,25 @@ export async function sendTeamInvitationEmail(
 	const subject = `${params.invitedByName} te invitó a ${params.organizationName} en Okeo`;
 	const html = `<!doctype html>
 <html lang="es">
-  <body style="margin:0;padding:24px;background:#f8f8f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#1c1c1a;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #eaeae4;border-radius:12px;padding:28px;">
+  <body style="margin:0;padding:24px;background:#fffcf3;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#30312e;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #dedcd4;border-radius:12px;padding:28px;">
       <tr>
         <td>
-          <p style="margin:0 0 8px;font-size:12px;font-weight:600;letter-spacing:0.06em;color:#3b6342;text-transform:uppercase;">Okeo</p>
-          <h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;color:#1c1c1a;">Te invitaron a ${safeOrg}</h1>
-          <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#666660;">
+          <p style="margin:0 0 8px;font-size:12px;font-weight:600;letter-spacing:0.06em;color:#0067b8;text-transform:uppercase;">Okeo</p>
+          <h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;color:#30312e;">Te invitaron a ${safeOrg}</h1>
+          <p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#77786f;">
             <strong>${safeInviter}</strong> te invitó a unirte al workspace <strong>${safeOrg}</strong> con el rol de <strong>${safeRole}</strong>.
           </p>
           <p style="margin:24px 0;">
-            <a href="${safeUrl}" style="display:inline-block;background:#1e1e1c;color:#ffffff;text-decoration:none;font-size:14px;font-weight:500;padding:12px 20px;border-radius:8px;">
+            <a href="${safeUrl}" style="display:inline-block;background:#30312e;color:#ffffff;text-decoration:none;font-size:14px;font-weight:500;padding:12px 20px;border-radius:8px;">
               Aceptar invitación
             </a>
           </p>
-          <p style="margin:0 0 8px;font-size:12px;line-height:1.5;color:#8e8e86;">
+          <p style="margin:0 0 8px;font-size:12px;line-height:1.5;color:#a4a59d;">
             Si el botón no funciona, copia y pega este enlace en tu navegador:<br />
-            <a href="${safeUrl}" style="color:#3b6342;word-break:break-all;">${safeUrl}</a>
+            <a href="${safeUrl}" style="color:#0067b8;word-break:break-all;">${safeUrl}</a>
           </p>
-          <p style="margin:16px 0 0;font-size:12px;color:#8e8e86;">
+          <p style="margin:16px 0 0;font-size:12px;color:#a4a59d;">
             Este enlace vence el ${safeExpires}.
           </p>
         </td>

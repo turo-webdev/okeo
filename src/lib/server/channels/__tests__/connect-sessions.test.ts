@@ -202,7 +202,7 @@ describe('Provider config & Mock headless Messenger flow', () => {
 		expect(wa.headless).toBe(false);
 		expect(wa.signupHosted).toBe(true);
 		expect(wa.brandName).toBe('Okeo');
-		expect(wa.primaryColor).toBe('#20211e');
+		expect(wa.primaryColor).toBe('#30312E');
 		expect(wa.language).toBe('es');
 
 		const ig = getChannelConnectOptions('instagram');

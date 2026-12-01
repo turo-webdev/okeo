@@ -35,23 +35,26 @@
 	--color-accent-hover: #0084DE;
 	--color-accent-soft: #DDF2FF;
 	--color-accent-ink: #0067B8;
-	--color-sage-soft: #DFF4E3;
+	--color-new-soft: #CDF8EF;
+	--color-proposal-soft: #E7D7FC;
+	--color-proposal-ink: #7954A8;
+	--color-sage-soft: #DFF6D7;
 	--color-sage-bubble: #DDF2FF;
-	--color-sage-ink: #27623D;
-	--color-mint-soft: #DFF4E3;
-	--color-warm-soft: #F6E7C8;
-	--color-peach-soft: #FBE0D2;
-	--color-note-soft: #F6E7C8;
-	--color-note-border: #E8D5B0;
-	--color-note-ink: #7A541C;
-	--color-border: #ECEAE1;
-	--color-border-strong: #DDD9CD;
+	--color-sage-ink: #41863D;
+	--color-mint-soft: #DFF6D7;
+	--color-warm-soft: #FBE8CF;
+	--color-peach-soft: #FBE8CF;
+	--color-note-soft: #FBE8CF;
+	--color-note-border: #DEDCD4;
+	--color-note-ink: #9D713D;
+	--color-border: #DEDCD4;
+	--color-border-strong: #CECCC2;
 	--color-ink: #30312E;
-	--color-ink-secondary: #6E6C65;
-	--color-ink-muted: #989792;
+	--color-ink-secondary: #77786F;
+	--color-ink-muted: #A4A59D;
 	--color-cta: #30312E;
 	--color-cta-hover: #454641;
-	--color-amber-ink: #B4532A;
+	--color-amber-ink: #9D713D;
 }
 
 @layer base {

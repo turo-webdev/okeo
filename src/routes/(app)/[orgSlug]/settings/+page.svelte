@@ -6,7 +6,7 @@
 	import SettingsTeamPanel from '$lib/components/settings/SettingsTeamPanel.svelte';
 	import SettingsWorkspacePanel from '$lib/components/settings/SettingsWorkspacePanel.svelte';
 	import ModalDialog from '$lib/components/ui/ModalDialog.svelte';
-	import { CHANNEL_PRICE_USD } from '$lib/constants/plans';
+	import { formatCurrencyAmount, getChannelUnitPrice } from '$lib/constants/plans';
 	import { hasMinRole, type Platform, type SubscriptionStatus } from '$lib/types/domain';
 	import { ChevronRight } from 'lucide-svelte';
 
@@ -267,8 +267,8 @@
 							<p class="mt-1 text-xs text-ink-muted">
 								{subscriptionStatusLabel(data.org.subscription_status, data.org.billing_mode).label}
 								{data.org.billing_mode === 'trial'
-									? ' · Activa $9 USD/canal para conectar canales reales'
-									: ` · $${CHANNEL_PRICE_USD} USD/canal · ${data.org.channel_slots} canales`}
+									? ` · Activa ${formatCurrencyAmount(getChannelUnitPrice(data.org.currency), data.org.currency)}/canal para conectar canales reales`
+									: ` · ${formatCurrencyAmount(getChannelUnitPrice(data.org.currency), data.org.currency)}/canal · ${data.org.channel_slots} canales`}
 							</p>
 						</div>
 						<ChevronRight class="size-4 text-ink-muted" aria-hidden="true" />

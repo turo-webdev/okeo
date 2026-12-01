@@ -472,21 +472,21 @@
 						<ul class="mt-3 divide-y divide-border border-b border-border">
 							{#each visibleDocs as doc (doc.id)}
 								{@const isSelected = activePanel === 'editar_conocimiento' && editingDoc?.id === doc.id}
-								<li class="flex items-center justify-between gap-3 py-3 {isSelected ? '-mx-2 rounded-lg bg-sage-soft/40 px-2' : ''}">
+								<li class="flex items-center justify-between gap-3 py-3 {isSelected ? '-mx-2 rounded-lg bg-accent-soft/55 px-2' : ''}">
 									<button
 										type="button"
 										onclick={() => openEditDoc(doc)}
 										class="group flex min-w-0 flex-1 items-start gap-3 py-1 text-left"
 									>
 										{#if doc.source_type === 'faq'}
-											<MessageSquare class="mt-0.5 size-4 shrink-0 text-ink-muted group-hover:text-sage-ink" aria-hidden="true" />
+											<MessageSquare class="mt-0.5 size-4 shrink-0 text-ink-muted group-hover:text-accent-ink" aria-hidden="true" />
 										{:else if doc.source_type === 'url'}
-											<Link2 class="mt-0.5 size-4 shrink-0 text-ink-muted group-hover:text-sage-ink" aria-hidden="true" />
+											<Link2 class="mt-0.5 size-4 shrink-0 text-ink-muted group-hover:text-accent-ink" aria-hidden="true" />
 										{:else}
-											<FileText class="mt-0.5 size-4 shrink-0 text-ink-muted group-hover:text-sage-ink" aria-hidden="true" />
+											<FileText class="mt-0.5 size-4 shrink-0 text-ink-muted group-hover:text-accent-ink" aria-hidden="true" />
 										{/if}
 										<span class="min-w-0 flex-1">
-											<span class="block truncate text-sm text-ink group-hover:text-sage-ink">{doc.title}</span>
+											<span class="block truncate text-sm text-ink group-hover:text-accent-ink">{doc.title}</span>
 											{#if doc.content_preview}
 												<span class="mt-0.5 block truncate text-xs text-ink-muted">{doc.content_preview}</span>
 											{/if}
@@ -616,7 +616,7 @@
 									<input
 										type="checkbox"
 										bind:checked={syncDemoLead}
-										class="size-3.5 accent-sage-ink"
+										class="size-3.5 accent-accent"
 									/>
 									<span>Sincronizar</span>
 								</label>
@@ -691,7 +691,7 @@
 										{#if m.sim.source_title}
 											<p class="text-[11px] text-ink-muted">Fuente: {m.sim.source_title}</p>
 										{/if}
-										<div class="rounded-xl p-4 text-xs {m.sim.needs_human_handoff ? 'border border-amber-ink/20 bg-amber-soft/60' : 'bg-sage-soft'}">
+										<div class="rounded-xl p-4 text-xs {m.sim.needs_human_handoff ? 'border border-amber-ink/20 bg-amber-soft/60' : 'bg-accent-soft'}">
 											<div class="flex items-center justify-between gap-2">
 												<p class="font-semibold text-ink">Lo que haría</p>
 												{#if m.sim.needs_human_handoff}
@@ -1130,7 +1130,7 @@
 						type="checkbox"
 						checked={data.aiSettings.auto_qualify_enabled}
 						disabled={!canManage}
-						class="size-4 accent-sage-ink disabled:opacity-60"
+						class="size-4 accent-accent disabled:opacity-60"
 					/>
 				</div>
 

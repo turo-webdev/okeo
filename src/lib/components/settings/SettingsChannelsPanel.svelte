@@ -5,7 +5,7 @@
 	import ChannelIcon from '$lib/components/shared/ChannelIcon.svelte';
 	import SidePanel from '$lib/components/ui/SidePanel.svelte';
 	import { ADS_PLATFORM_OPTIONS, ORGANIC_PLATFORM_OPTIONS } from '$lib/constants/channels';
-	import { CHANNEL_PRICE_USD } from '$lib/constants/plans';
+	import { formatCurrencyAmount, getChannelUnitPrice, normalizeCurrency } from '$lib/constants/plans';
 	import type { ConnectedChannel, OrgRole, Organization, Platform } from '$lib/types/domain';
 	import { formatPlatformLabel, formatRoleLabel } from '$lib/utils/format';
 	import { Lock } from 'lucide-svelte';
@@ -66,6 +66,8 @@
 
 	let adminNotified = $state(false);
 	let disconnectingChannelId = $state<string | null>(null);
+	let currency = $derived(normalizeCurrency(org.currency));
+	let unitPrice = $derived(getChannelUnitPrice(currency));
 	let prioritizedPlatform = $derived(
 		firstPlatform &&
 			!channels.some((c) => c.platform === firstPlatform && c.status === 'active')
@@ -131,18 +133,18 @@
 		</div>
 	{:else}
 		{#if connectedPlatform}
-			<p class="mb-4 rounded-lg bg-sage-soft px-3 py-2 text-xs text-ink">
+			<p class="mb-4 rounded-lg bg-accent-soft px-3 py-2 text-xs text-ink">
 				✓ {formatPlatformLabel(connectedPlatform)} conectado correctamente.
 			</p>
 		{/if}
 
 		{#if canConnectRealChannels && prioritizedPlatform}
-			<div class="mb-4 space-y-2.5 rounded-xl border border-sage-ink/25 bg-sage-soft/55 p-4">
+			<div class="mb-4 space-y-2.5 rounded-xl border border-accent/30 bg-accent-soft/60 p-4">
 				<p class="text-xs font-semibold text-ink">
 					¡Plan activado! Conecta {formatPlatformLabel(prioritizedPlatform)} primero
 				</p>
 				<p class="text-[11px] leading-relaxed text-ink-secondary">
-					Es la red que elegiste como prioritaria. Vincula tu cuenta ahora para empezar a recibir mensajes en tu Inbox.
+					Es la primera red que seleccionaste. Vincula tu cuenta ahora para activar tu Inbox, Comentarios o Calendario.
 				</p>
 				<button
 					type="button"
@@ -251,14 +253,14 @@
 		{#if !canConnectRealChannels}
 			<div class="mt-5 rounded-xl border border-border bg-sidebar p-4">
 				<p class="text-xs leading-relaxed text-ink-secondary">
-					Activa tu suscripción (<strong class="font-medium text-ink">${CHANNEL_PRICE_USD} USD/canal/mes</strong>) para conectar WhatsApp, Instagram o Messenger reales. Mientras tanto puedes cargar tu Base de Conocimiento y probar el Simulador IA.
+					Activa tu suscripción (<strong class="font-medium text-ink">{formatCurrencyAmount(unitPrice, currency)}/canal/mes</strong>) para conectar tus canales reales.
 				</p>
 				<button
 					type="button"
 					onclick={onOpenPlan}
 					class="mt-3 h-10 w-full rounded-lg bg-cta text-xs font-medium text-white transition-colors hover:bg-cta-hover"
 				>
-					Activar plan (${CHANNEL_PRICE_USD} USD/canal/mes)
+					Activar plan ({formatCurrencyAmount(unitPrice, currency)}/canal/mes)
 				</button>
 			</div>
 		{:else}
@@ -267,7 +269,7 @@
 			</p>
 
 			{#if billingNotice}
-				<p class="mt-3 rounded-lg bg-sage-soft px-3 py-2 text-xs text-ink">
+				<p class="mt-3 rounded-lg bg-accent-soft px-3 py-2 text-xs text-ink">
 					✓ {billingNotice}
 				</p>
 			{/if}
@@ -292,7 +294,7 @@
 						>
 							{billingBusy === 'quantity'
 								? 'Actualizando...'
-								: `Reducir plan a ${recommendedSlots} ${recommendedSlots === 1 ? 'canal' : 'canales'} ($${recommendedSlots * CHANNEL_PRICE_USD} USD/mes)`}
+								: `Reducir plan a ${recommendedSlots} ${recommendedSlots === 1 ? 'canal' : 'canales'} (${formatCurrencyAmount(recommendedSlots * unitPrice, currency)}/mes)`}
 						</button>
 						<button
 							type="button"
@@ -310,16 +312,19 @@
 				<div class="mt-4 space-y-4 border-t border-border pt-4">
 					<div class="space-y-2">
 						<p class="text-xs font-medium text-ink">Canales orgánicos (7)</p>
-						<div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+						<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 							{#each ORGANIC_PLATFORM_OPTIONS as option (option.id)}
 								<button
 									type="button"
 									disabled={connectingKey !== null}
 									onclick={() => onStartChannelOAuth(option.id)}
-									class="flex items-center justify-center gap-1.5 rounded-lg border border-border px-2.5 py-2 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+									class="flex flex-col items-start gap-1 rounded-xl border border-border px-3 py-2.5 text-left transition-colors hover:bg-surface disabled:opacity-50"
 								>
-									<ChannelIcon platform={option.id} class="size-3.5 shrink-0 text-ink-muted" />
-									<span class="truncate">{connectingKey === option.id ? '...' : option.label}</span>
+									<span class="flex items-center gap-1.5 text-xs font-medium text-ink">
+										<ChannelIcon platform={option.id} class="size-3.5 shrink-0 text-ink-muted" />
+										<span>{connectingKey === option.id ? 'Conectando...' : option.label}</span>
+									</span>
+									<span class="text-[11px] leading-snug text-ink-muted">{option.shortHint}</span>
 								</button>
 							{/each}
 						</div>
@@ -327,16 +332,19 @@
 
 					<div class="space-y-2">
 						<p class="text-xs font-medium text-ink">Cuentas de Ads (3)</p>
-						<div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+						<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
 							{#each ADS_PLATFORM_OPTIONS as option (option.id)}
 								<button
 									type="button"
 									disabled={connectingKey !== null}
 									onclick={() => onStartChannelOAuth(option.id)}
-									class="flex items-center justify-center gap-1.5 rounded-lg border border-border px-2.5 py-2 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+									class="flex flex-col items-start gap-1 rounded-xl border border-border px-3 py-2.5 text-left transition-colors hover:bg-surface disabled:opacity-50"
 								>
-									<ChannelIcon platform={option.id} class="size-3.5 shrink-0 text-ink-muted" />
-									<span class="truncate">{connectingKey === option.id ? '...' : option.label}</span>
+									<span class="flex items-center gap-1.5 text-xs font-medium text-ink">
+										<ChannelIcon platform={option.id} class="size-3.5 shrink-0 text-ink-muted" />
+										<span>{connectingKey === option.id ? '...' : option.label}</span>
+									</span>
+									<span class="text-[11px] leading-snug text-ink-muted">{option.shortHint}</span>
 								</button>
 							{/each}
 						</div>
@@ -348,7 +356,7 @@
 					onclick={onOpenPlan}
 					class="mt-4 h-10 w-full rounded-lg border border-border text-xs font-medium text-ink hover:bg-surface"
 				>
-					Añadir otro canal (+${CHANNEL_PRICE_USD} USD/mes)
+					Añadir otro canal (+{formatCurrencyAmount(unitPrice, currency)}/mes)
 				</button>
 			{/if}
 		{/if}

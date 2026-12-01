@@ -1,18 +1,25 @@
 import {
+	CHANNEL_PRICE_MXN,
 	CHANNEL_PRICE_USD,
 	INCLUDED_AI_REPLIES_PER_CHANNEL,
 	KB_DOCUMENTS_PER_CHANNEL,
+	MXN_EXCHANGE_RATE,
 	TRIAL_DAYS,
 	TRIAL_INCLUDED_AI_REPLIES,
 	TRIAL_KB_DOCUMENT_LIMIT,
-	UNLIMITED_USERS
+	UNLIMITED_USERS,
+	calculateMonthlyTotal,
+	getChannelUnitPrice,
+	normalizeCurrency
 } from '$lib/constants/plans';
 import type { Organization, OrgUsagePeriod } from '$lib/types/domain';
 
 export {
+	CHANNEL_PRICE_MXN,
 	CHANNEL_PRICE_USD,
 	INCLUDED_AI_REPLIES_PER_CHANNEL,
 	KB_DOCUMENTS_PER_CHANNEL,
+	MXN_EXCHANGE_RATE,
 	TRIAL_DAYS,
 	TRIAL_INCLUDED_AI_REPLIES,
 	TRIAL_KB_DOCUMENT_LIMIT,
@@ -75,8 +82,15 @@ export function getUsageSummary(org: Organization, period: OrgUsagePeriod, activ
 	const used = period.used_ai_replies;
 	const remaining = Math.max(0, included - used);
 	const percent = included > 0 ? Math.min(100, Math.round((used / included) * 100)) : 0;
+	const currency = normalizeCurrency(org.currency);
+	const channelPrice = getChannelUnitPrice(currency);
+	const monthlyTotal =
+		org.billing_mode === 'trial' ? 0 : calculateMonthlyTotal(org.channel_slots, currency);
 
 	return {
+		currency,
+		channelPrice,
+		monthlyTotal,
 		channelPriceUsd: CHANNEL_PRICE_USD,
 		monthlyTotalUsd: org.billing_mode === 'trial' ? 0 : calculateMonthlyTotalUsd(org.channel_slots),
 		activeChannelsCount,
