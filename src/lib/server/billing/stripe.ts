@@ -214,7 +214,7 @@ export async function createChannelCheckoutSession(params: {
 		line_items: [{ price: priceId, quantity: safeQuantity }],
 		payment_method_collection: 'if_required',
 		adaptive_pricing: { enabled: false },
-		locale: params.language === 'en' ? 'en' : 'es',
+		locale: params.language === 'en' ? 'en' : 'es-419',
 		billing_address_collection: 'auto',
 		tax_id_collection: { enabled: true },
 		customer_update: {

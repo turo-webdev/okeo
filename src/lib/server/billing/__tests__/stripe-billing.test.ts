@@ -554,7 +554,7 @@ describe('Stripe Checkout multi-currency (MXN @ 21 FX) & 100% promo readiness', 
 				line_items: [{ price: 'price_channel_189mxn', quantity: 2 }],
 				payment_method_collection: 'if_required',
 				adaptive_pricing: { enabled: false },
-				locale: 'es',
+				locale: 'es-419',
 				allow_promotion_codes: true,
 				branding_settings: expect.objectContaining({
 					background_color: '#FFFCF3',
