@@ -66,6 +66,21 @@ export function resolveLandingUrls(appOriginPrefix: string): LandingUrls {
 }
 
 export const CTA_LABEL = 'Crear mi cuenta';
+export const WAITLIST_CTA_LABEL = 'Unirme a la lista de espera';
+
+export const WAITLIST_NETWORK_OPTIONS: ReadonlyArray<{
+	id: 'whatsapp' | 'instagram' | 'facebook' | 'tiktok' | 'youtube' | 'linkedin' | 'googlebusiness' | 'other';
+	label: string;
+}> = [
+	{ id: 'whatsapp', label: 'WhatsApp' },
+	{ id: 'instagram', label: 'Instagram' },
+	{ id: 'facebook', label: 'Facebook' },
+	{ id: 'tiktok', label: 'TikTok' },
+	{ id: 'youtube', label: 'YouTube' },
+	{ id: 'linkedin', label: 'LinkedIn' },
+	{ id: 'googlebusiness', label: 'Google Business' },
+	{ id: 'other', label: 'Otra' }
+];
 
 export const NAV_LINKS: readonly NavLink[] = [
 	{ label: 'Producto', href: '#producto' },

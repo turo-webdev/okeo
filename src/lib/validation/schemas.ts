@@ -404,3 +404,31 @@ export const deleteAdCampaignSchema = z.object({
 	organizationId: z.string().min(1),
 	campaignId: z.string().min(1)
 });
+
+export const WAITLIST_FAVORITE_NETWORKS = [
+	'whatsapp',
+	'instagram',
+	'facebook',
+	'tiktok',
+	'youtube',
+	'linkedin',
+	'googlebusiness',
+	'other'
+] as const;
+
+export const waitlistEntrySchema = z.object({
+	fullName: z.string().trim().min(2, 'Escribe tu nombre completo').max(100),
+	businessName: z.string().trim().min(2, 'Escribe el nombre de tu negocio').max(100),
+	whatsapp: z
+		.string()
+		.trim()
+		.min(7, 'Escribe un WhatsApp válido (con lada)')
+		.max(25, 'Número demasiado largo')
+		.regex(/^[+\d\s()-]+$/, 'Usa solo números, espacios, guiones o +'),
+	email: z.string().trim().email('Escribe un correo electrónico válido').max(160),
+	favoriteNetwork: z.enum(WAITLIST_FAVORITE_NETWORKS, {
+		errorMap: () => ({ message: 'Selecciona tu red favorita' })
+	}),
+	source: z.string().trim().max(80).optional().default('landing'),
+	website: z.string().max(200).optional().default('')
+});

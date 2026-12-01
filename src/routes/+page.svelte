@@ -8,12 +8,96 @@
 		PEOPLE_SCENES,
 		PRODUCT_FLOW_CHIPS,
 		START_STEPS,
+		WAITLIST_CTA_LABEL,
+		WAITLIST_NETWORK_OPTIONS,
 		WORKFLOW_PILLARS,
 		resolveLandingUrls
 	} from '$lib/constants/landing';
 
 	let { data } = $props();
 	const urls = $derived(resolveLandingUrls(data.appOriginPrefix));
+	const isWaitlist = $derived(Boolean(data.waitlistMode));
+
+	let waitlistDialogEl = $state<HTMLDialogElement | null>(null);
+	let wlFullName = $state('');
+	let wlBusinessName = $state('');
+	let wlWhatsapp = $state('');
+	let wlEmail = $state('');
+	let wlFavoriteNetwork = $state<(typeof WAITLIST_NETWORK_OPTIONS)[number]['id']>('whatsapp');
+	let wlWebsite = $state('');
+	let wlSubmitting = $state(false);
+	let wlError = $state('');
+	let wlSuccess = $state<'created' | 'updated' | null>(null);
+
+	function openWaitlistModal() {
+		wlError = '';
+		if (wlSuccess) {
+			wlSuccess = null;
+		}
+		if (waitlistDialogEl && !waitlistDialogEl.open) {
+			waitlistDialogEl.showModal();
+		}
+	}
+
+	function closeWaitlistModal() {
+		if (waitlistDialogEl?.open) {
+			waitlistDialogEl.close();
+		}
+	}
+
+	async function submitWaitlist(event: SubmitEvent) {
+		event.preventDefault();
+		if (wlSubmitting) return;
+		wlError = '';
+		wlSubmitting = true;
+		try {
+			const source =
+				typeof window !== 'undefined' && window.location.search
+					? `landing${window.location.search.slice(0, 64)}`
+					: 'landing';
+			const res = await fetch('/api/waitlist', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					fullName: wlFullName,
+					businessName: wlBusinessName,
+					whatsapp: wlWhatsapp,
+					email: wlEmail,
+					favoriteNetwork: wlFavoriteNetwork,
+					source,
+					website: wlWebsite
+				})
+			});
+			const payload = (await res.json().catch(() => ({}))) as {
+				ok?: boolean;
+				alreadyRegistered?: boolean;
+				error?: string;
+			};
+			if (!res.ok || !payload.ok) {
+				wlError = payload.error ?? 'No pudimos guardar tus datos. Intenta de nuevo.';
+				return;
+			}
+			wlSuccess = payload.alreadyRegistered ? 'updated' : 'created';
+		} catch {
+			wlError = 'Error de conexión. Verifica tu internet e intenta de nuevo.';
+		} finally {
+			wlSubmitting = false;
+		}
+	}
+
+	$effect(() => {
+		if (typeof window === 'undefined' || !isWaitlist) return;
+		const openFromHash = () => {
+			if (window.location.hash === '#lista-espera') {
+				openWaitlistModal();
+			}
+		};
+		openFromHash();
+		window.addEventListener('hashchange', openFromHash);
+		return () => {
+			window.removeEventListener('hashchange', openFromHash);
+		};
+	});
 
 	let peopleTrackEl = $state<HTMLUListElement | null>(null);
 	let activePeopleSlide = $state(0);
@@ -151,7 +235,13 @@
 				{/each}
 			</nav>
 
-			<a href={urls.signupUrl} class="okeo-cta okeo-cta--header">{CTA_LABEL}</a>
+			{#if isWaitlist}
+				<button type="button" onclick={openWaitlistModal} class="okeo-cta okeo-cta--header">
+					{WAITLIST_CTA_LABEL}
+				</button>
+			{:else}
+				<a href={urls.signupUrl} class="okeo-cta okeo-cta--header">{CTA_LABEL}</a>
+			{/if}
 		</div>
 	</header>
 
@@ -175,9 +265,19 @@
 					</p>
 
 					<div class="okeo-hero-actions">
-						<a href={urls.signupUrl} class="okeo-cta okeo-cta--hero okeo-cta--full-mobile">
-							{CTA_LABEL}
-						</a>
+						{#if isWaitlist}
+							<button
+								type="button"
+								onclick={openWaitlistModal}
+								class="okeo-cta okeo-cta--hero okeo-cta--full-mobile"
+							>
+								{WAITLIST_CTA_LABEL}
+							</button>
+						{:else}
+							<a href={urls.signupUrl} class="okeo-cta okeo-cta--hero okeo-cta--full-mobile">
+								{CTA_LABEL}
+							</a>
+						{/if}
 						<a href="#flujo" class="okeo-hero-anchor">Así funciona ↓</a>
 						<img
 							src="/landing/illustrations/coral-burst.svg"
@@ -395,9 +495,19 @@
 				</ul>
 
 				<div class="okeo-workflow-footer">
-					<a href={urls.signupUrl} class="okeo-cta okeo-cta--band okeo-cta--full-mobile">
-						{CTA_LABEL}
-					</a>
+					{#if isWaitlist}
+						<button
+							type="button"
+							onclick={openWaitlistModal}
+							class="okeo-cta okeo-cta--band okeo-cta--full-mobile"
+						>
+							{WAITLIST_CTA_LABEL}
+						</button>
+					{:else}
+						<a href={urls.signupUrl} class="okeo-cta okeo-cta--band okeo-cta--full-mobile">
+							{CTA_LABEL}
+						</a>
+					{/if}
 					<p class="okeo-workflow-note">
 						Cada oportunidad conserva el post, el anuncio y la conversación de origen.
 					</p>
@@ -461,9 +571,19 @@
 				</ul>
 
 				<div class="okeo-assistant-footer">
-					<a href={urls.signupUrl} class="okeo-cta okeo-cta--band okeo-cta--full-mobile">
-						{CTA_LABEL}
-					</a>
+					{#if isWaitlist}
+						<button
+							type="button"
+							onclick={openWaitlistModal}
+							class="okeo-cta okeo-cta--band okeo-cta--full-mobile"
+						>
+							{WAITLIST_CTA_LABEL}
+						</button>
+					{:else}
+						<a href={urls.signupUrl} class="okeo-cta okeo-cta--band okeo-cta--full-mobile">
+							{CTA_LABEL}
+						</a>
+					{/if}
 					<p class="okeo-assistant-note">Tu voz y tu control, en cada conversación.</p>
 				</div>
 			</div>
@@ -488,9 +608,19 @@
 				</ol>
 
 				<div class="okeo-start-cta-wrap">
-					<a href={urls.signupUrl} class="okeo-cta okeo-cta--band okeo-cta--full-mobile">
-						{CTA_LABEL}
-					</a>
+					{#if isWaitlist}
+						<button
+							type="button"
+							onclick={openWaitlistModal}
+							class="okeo-cta okeo-cta--band okeo-cta--full-mobile"
+						>
+							{WAITLIST_CTA_LABEL}
+						</button>
+					{:else}
+						<a href={urls.signupUrl} class="okeo-cta okeo-cta--band okeo-cta--full-mobile">
+							{CTA_LABEL}
+						</a>
+					{/if}
 				</div>
 			</div>
 		</section>
@@ -529,18 +659,32 @@
 		</section>
 
 		<!-- 11. Final CTA -->
-		<section class="okeo-band-violet okeo-final-cta">
+		<section id="lista-espera" class="okeo-band-violet okeo-final-cta">
 			<div class="okeo-container okeo-final-grid">
 				<div>
 					<h2 class="okeo-final-title">
 						Tu marketing. Tus clientes.<br />Con ayuda de IA.
 					</h2>
 					<div class="okeo-final-actions">
-						<a href={urls.signupUrl} class="okeo-cta okeo-cta--final okeo-cta--full-mobile">
-							{CTA_LABEL}
-						</a>
+						{#if isWaitlist}
+							<button
+								type="button"
+								onclick={openWaitlistModal}
+								class="okeo-cta okeo-cta--final okeo-cta--full-mobile"
+							>
+								{WAITLIST_CTA_LABEL}
+							</button>
+						{:else}
+							<a href={urls.signupUrl} class="okeo-cta okeo-cta--final okeo-cta--full-mobile">
+								{CTA_LABEL}
+							</a>
+						{/if}
 					</div>
-					<p class="okeo-final-sub">Crea tu cuenta y empieza a organizar tu negocio en Okeo.</p>
+					<p class="okeo-final-sub">
+						{isWaitlist
+							? 'Regístrate en la lista de espera para recibir acceso anticipado.'
+							: 'Crea tu cuenta y empieza a organizar tu negocio en Okeo.'}
+					</p>
 				</div>
 
 				<div class="okeo-final-art" aria-hidden="true">
@@ -589,11 +733,158 @@
 				<p class="okeo-footer-descriptor">Marketing + CRM, con ayuda de IA.</p>
 				<p class="okeo-footer-sub">Okeo · Hecho para lo que viene.</p>
 				<nav aria-label="Enlaces legales y acceso" class="okeo-footer-links">
-					<a href={urls.signinUrl} class="okeo-footer-link">Iniciar sesión</a>
+					{#if !isWaitlist}
+						<a href={urls.signinUrl} class="okeo-footer-link">Iniciar sesión</a>
+					{/if}
 					<a href={urls.termsUrl} class="okeo-footer-link">Términos</a>
 					<a href={urls.privacyUrl} class="okeo-footer-link">Privacidad</a>
 				</nav>
 			</div>
 		</div>
 	</footer>
+
+	{#if isWaitlist}
+		<dialog
+			bind:this={waitlistDialogEl}
+			aria-labelledby="wl-modal-title"
+			onclick={(e) => {
+				if (e.target === waitlistDialogEl) closeWaitlistModal();
+			}}
+			class="okeo-wl-dialog"
+		>
+			<div class="okeo-wl-card">
+				<div class="okeo-wl-top">
+					<div>
+						<p class="okeo-eyebrow">ACCESO ANTICIPADO</p>
+						<h2 id="wl-modal-title" class="okeo-wl-title">
+							{wlSuccess ? '¡Ya estás en la lista!' : 'Únete a la lista de espera'}
+						</h2>
+					</div>
+					<button
+						type="button"
+						onclick={closeWaitlistModal}
+						aria-label="Cerrar ventana"
+						class="okeo-wl-close"
+					>
+						×
+					</button>
+				</div>
+
+				{#if wlSuccess}
+					<div class="okeo-wl-success">
+						<p class="okeo-wl-success-lead">
+							{wlSuccess === 'updated'
+								? `Actualizamos tus datos para ${wlBusinessName.trim() || 'tu negocio'}.`
+								: `Apartamos tu lugar para ${wlBusinessName.trim() || 'tu negocio'}.`}
+						</p>
+						<p class="okeo-wl-success-body">
+							Te contactaremos pronto por WhatsApp o al correo <strong>{wlEmail.trim()}</strong> en cuanto liberemos el siguiente lote de accesos.
+						</p>
+						<button type="button" onclick={closeWaitlistModal} class="okeo-cta okeo-wl-submit">
+							Listo, volver a Okeo
+						</button>
+					</div>
+				{:else}
+					<p class="okeo-wl-sub">
+						Cuéntanos sobre tu negocio para priorizar tu acceso y las integraciones que más usas.
+					</p>
+
+					<form onsubmit={submitWaitlist} class="okeo-wl-form">
+						<div class="okeo-wl-hp" aria-hidden="true">
+							<label for="wl-website">Sitio web</label>
+							<input
+								id="wl-website"
+								name="website"
+								type="text"
+								tabindex="-1"
+								autocomplete="off"
+								bind:value={wlWebsite}
+							/>
+						</div>
+
+						<div class="okeo-wl-field">
+							<label for="wl-name" class="okeo-wl-label">Tu nombre</label>
+							<input
+								id="wl-name"
+								type="text"
+								required
+								minlength="2"
+								maxlength="100"
+								bind:value={wlFullName}
+								placeholder="Ej. Ana López"
+								class="okeo-wl-input"
+							/>
+						</div>
+
+						<div class="okeo-wl-field">
+							<label for="wl-business" class="okeo-wl-label">Nombre de tu negocio</label>
+							<input
+								id="wl-business"
+								type="text"
+								required
+								minlength="2"
+								maxlength="100"
+								bind:value={wlBusinessName}
+								placeholder="Ej. Estudio Nube"
+								class="okeo-wl-input"
+							/>
+						</div>
+
+						<div class="okeo-wl-row">
+							<div class="okeo-wl-field">
+								<label for="wl-whatsapp" class="okeo-wl-label">WhatsApp</label>
+								<input
+									id="wl-whatsapp"
+									type="tel"
+									required
+									minlength="7"
+									maxlength="25"
+									bind:value={wlWhatsapp}
+									placeholder="+52 55 1234 5678"
+									class="okeo-wl-input"
+								/>
+							</div>
+
+							<div class="okeo-wl-field">
+								<label for="wl-email" class="okeo-wl-label">Correo electrónico</label>
+								<input
+									id="wl-email"
+									type="email"
+									required
+									maxlength="160"
+									bind:value={wlEmail}
+									placeholder="ana@tunegocio.com"
+									class="okeo-wl-input"
+								/>
+							</div>
+						</div>
+
+						<div class="okeo-wl-field">
+							<span class="okeo-wl-label">Tu red social favorita</span>
+							<div class="okeo-wl-pills">
+								{#each WAITLIST_NETWORK_OPTIONS as net (net.id)}
+									<button
+										type="button"
+										aria-pressed={wlFavoriteNetwork === net.id}
+										onclick={() => (wlFavoriteNetwork = net.id)}
+										class="okeo-wl-pill {wlFavoriteNetwork === net.id ? 'is-active' : ''}"
+									>
+										{net.label}
+									</button>
+								{/each}
+							</div>
+						</div>
+
+						{#if wlError}
+							<p role="alert" class="okeo-wl-error">{wlError}</p>
+						{/if}
+
+						<button type="submit" disabled={wlSubmitting} class="okeo-cta okeo-wl-submit">
+							{wlSubmitting ? 'Guardando tu lugar...' : 'Apartar mi lugar'}
+						</button>
+					</form>
+				{/if}
+			</div>
+		</dialog>
+	{/if}
 </div>

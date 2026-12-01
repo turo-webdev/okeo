@@ -1636,6 +1636,46 @@ export type Database = {
         }
         Relationships: []
       }
+      waitlist_entries: {
+        Row: {
+          business_name: string
+          created_at: string
+          email: string
+          favorite_network: string
+          full_name: string
+          id: number
+          source: string
+          status: string
+          updated_at: string
+          whatsapp: string
+        }
+        ComputedFields: never
+        Insert: {
+          business_name: string
+          created_at?: string
+          email: string
+          favorite_network: string
+          full_name: string
+          id?: never
+          source?: string
+          status?: string
+          updated_at?: string
+          whatsapp: string
+        }
+        Update: {
+          business_name?: string
+          created_at?: string
+          email?: string
+          favorite_network?: string
+          full_name?: string
+          id?: never
+          source?: string
+          status?: string
+          updated_at?: string
+          whatsapp?: string
+        }
+        Relationships: []
+      }
       zernio_webhook_events: {
         Row: {
           event_id: string

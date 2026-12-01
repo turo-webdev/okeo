@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
+vi.mock('$env/dynamic/private', () => ({
+	env: {
+		PRIVATE_BETA_ENABLED: 'false'
+	}
+}));
+
 const repoMocks = vi.hoisted(() => ({
 	listUserOrganizations: vi.fn()
 }));

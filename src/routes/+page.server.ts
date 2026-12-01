@@ -1,5 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import { env as publicEnv } from '$env/dynamic/public';
+import { isPrivateBetaEnabled } from '$lib/server/beta-access';
 import { listUserOrganizations } from '$lib/server/crm/repository';
 import { resolveDomainContext } from '$lib/server/domains';
 import { isSupabaseConfigured } from '$lib/server/supabase-admin';
@@ -17,5 +18,7 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 		throw redirect(303, '/login');
 	}
 
-	return {};
+	return {
+		waitlistMode: isPrivateBetaEnabled()
+	};
 };

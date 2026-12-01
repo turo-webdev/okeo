@@ -1817,3 +1817,219 @@ body:has(.okeo-landing) {
 		animation: none !important;
 	}
 }
+
+/* 13. Waitlist Modal (#lista-espera) */
+button.okeo-cta {
+	border: none;
+	cursor: pointer;
+	font-family: inherit;
+}
+
+.okeo-wl-dialog {
+	margin: auto;
+	padding: 0;
+	border: none;
+	border-radius: 24px;
+	width: min(540px, calc(100% - 32px));
+	max-width: none;
+	background: var(--okeo-paper);
+	color: var(--okeo-ink);
+	box-shadow: 0 24px 60px rgb(36 20 47 / 0.24);
+}
+
+.okeo-wl-dialog::backdrop {
+	background: rgb(36 20 47 / 0.56);
+	backdrop-filter: blur(4px);
+}
+
+.okeo-wl-card {
+	padding: 28px 24px;
+}
+
+@media (min-width: 640px) {
+	.okeo-wl-card {
+		padding: 32px;
+	}
+}
+
+.okeo-wl-top {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 16px;
+}
+
+.okeo-wl-title {
+	margin: 8px 0 0;
+	font-size: 26px;
+	line-height: 1.15;
+	font-weight: 900;
+	letter-spacing: -0.02em;
+	color: var(--okeo-ink);
+}
+
+.okeo-wl-close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	border: 1px solid var(--okeo-line);
+	border-radius: 999px;
+	background: var(--okeo-white);
+	color: var(--okeo-ink);
+	font-size: 22px;
+	line-height: 1;
+	cursor: pointer;
+	flex-shrink: 0;
+}
+
+.okeo-wl-close:hover {
+	background: var(--okeo-lilac);
+}
+
+.okeo-wl-sub {
+	margin: 10px 0 0;
+	font-size: 14px;
+	line-height: 1.5;
+	color: var(--okeo-muted);
+}
+
+.okeo-wl-form {
+	margin-top: 20px;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+
+.okeo-wl-hp {
+	position: absolute;
+	left: -9999px;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+}
+
+.okeo-wl-row {
+	display: grid;
+	grid-template-columns: 1fr;
+	gap: 14px;
+}
+
+@media (min-width: 520px) {
+	.okeo-wl-row {
+		grid-template-columns: 1fr 1fr;
+	}
+}
+
+.okeo-wl-field {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.okeo-wl-label {
+	font-size: 12px;
+	font-weight: 700;
+	color: var(--okeo-ink);
+}
+
+.okeo-wl-input {
+	height: 44px;
+	width: 100%;
+	padding: 0 14px;
+	border: 1px solid var(--okeo-line);
+	border-radius: 12px;
+	background: var(--okeo-white);
+	color: var(--okeo-ink);
+	font-size: 14px;
+}
+
+.okeo-wl-input:focus {
+	outline: 2px solid var(--okeo-violet);
+	outline-offset: 1px;
+}
+
+.okeo-wl-pills {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.okeo-wl-pill {
+	padding: 7px 13px;
+	border: 1px solid var(--okeo-line);
+	border-radius: 999px;
+	background: var(--okeo-white);
+	color: var(--okeo-ink);
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+	transition: background-color 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.okeo-wl-pill:hover {
+	border-color: var(--okeo-violet);
+}
+
+.okeo-wl-pill.is-active {
+	border-color: var(--okeo-violet);
+	background: var(--okeo-violet);
+	color: var(--okeo-paper);
+	font-weight: 700;
+}
+
+.okeo-wl-error {
+	margin: 0;
+	padding: 10px 12px;
+	border: 1px solid var(--okeo-coral);
+	border-radius: 12px;
+	background: #fff2ec;
+	color: #8f2d14;
+	font-size: 13px;
+	font-weight: 500;
+}
+
+.okeo-wl-submit {
+	width: 100%;
+	height: 48px;
+	margin-top: 4px;
+	background: var(--okeo-lime);
+	color: var(--okeo-ink);
+	font-size: 15px;
+	font-weight: 700;
+	border-radius: 999px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.okeo-wl-submit:hover {
+	filter: brightness(0.96);
+}
+
+.okeo-wl-submit:disabled {
+	opacity: 0.6;
+	cursor: wait;
+}
+
+.okeo-wl-success {
+	margin-top: 18px;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.okeo-wl-success-lead {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 700;
+	color: var(--okeo-violet);
+}
+
+.okeo-wl-success-body {
+	margin: 0;
+	font-size: 14px;
+	line-height: 1.55;
+	color: var(--okeo-muted);
+}

@@ -11,7 +11,9 @@
 	"vars": {
 		"PUBLIC_APP_ORIGIN": "https://app.okeo.ai",
 		"PUBLIC_MARKETING_ORIGIN": "https://okeo.ai",
-		"PUBLIC_GOOGLE_CLIENT_ID": "774426314949-c6q2fudr60t43k8stv3tf1q19t7e818k.apps.googleusercontent.com"
+		"PUBLIC_GOOGLE_CLIENT_ID": "774426314949-c6q2fudr60t43k8stv3tf1q19t7e818k.apps.googleusercontent.com",
+		"PRIVATE_BETA_ENABLED": "true",
+		"BETA_ALLOWLIST_EMAILS": "okeo.ai94@gmail.com,wunderside@gmail.com"
 	},
 	"routes": [
 		{ "pattern": "app.okeo.ai", "custom_domain": true },

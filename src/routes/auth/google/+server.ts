@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { z } from 'zod';
+import { hasBetaAccessGrant, isPrivateBetaEnabled } from '$lib/server/beta-access';
 import { isOrganizationOnboardingComplete } from '$lib/server/billing/plans';
 import { listUserOrganizations } from '$lib/server/crm/repository';
 
@@ -18,7 +19,7 @@ function resolveSafeNextPath(nextParam?: string | null): string | null {
 	return null;
 }
 
-export const POST: RequestHandler = async ({ request, locals }) => {
+export const POST: RequestHandler = async ({ request, locals, cookies }) => {
 	if (!locals.supabase) {
 		return json({ error: 'El inicio de sesión no está disponible en este entorno.' }, { status: 503 });
 	}
@@ -52,19 +53,33 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 	}
 
 	const safeNext = resolveSafeNextPath(parsed.data.next);
+	const { user } = await locals.safeGetSession();
+
+	if (isPrivateBetaEnabled()) {
+		const allowed = await hasBetaAccessGrant({
+			cookies,
+			nextPath: safeNext,
+			email: user?.email
+		});
+		if (!allowed) {
+			await locals.supabase.auth.signOut();
+			return json(
+				{ error: 'Okeo está en acceso anticipado. Únete a la lista de espera en okeo.ai.' },
+				{ status: 403 }
+			);
+		}
+	}
+
 	let redirectTo = safeNext ?? '/onboarding';
 
-	if (!safeNext) {
-		const { user } = await locals.safeGetSession();
-		if (user && locals.authMode === 'supabase') {
-			const orgs = await listUserOrganizations(user.id, locals);
-			const completedOrg = orgs.find(isOrganizationOnboardingComplete);
-			redirectTo = completedOrg
-				? `/${completedOrg.slug}/crm/inbox`
-				: orgs.length > 0
-					? `/onboarding?org=${encodeURIComponent(orgs[0].slug)}`
-					: '/onboarding';
-		}
+	if (!safeNext && user && locals.authMode === 'supabase') {
+		const orgs = await listUserOrganizations(user.id, locals);
+		const completedOrg = orgs.find(isOrganizationOnboardingComplete);
+		redirectTo = completedOrg
+			? `/${completedOrg.slug}/crm/inbox`
+			: orgs.length > 0
+				? `/onboarding?org=${encodeURIComponent(orgs[0].slug)}`
+				: '/onboarding';
 	}
 
 	return json({ ok: true, redirectTo });
