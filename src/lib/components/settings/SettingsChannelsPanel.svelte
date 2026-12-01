@@ -22,6 +22,7 @@
 		hasActiveStripeSubscription: boolean;
 		stripeConfigured: boolean;
 		connectedPlatform: string;
+		firstPlatform?: string;
 		channelError: string;
 		connectError: string | null;
 		connectingKey: string | null;
@@ -48,6 +49,7 @@
 		hasActiveStripeSubscription,
 		stripeConfigured,
 		connectedPlatform,
+		firstPlatform = '',
 		channelError,
 		connectError,
 		connectingKey,
@@ -64,6 +66,12 @@
 
 	let adminNotified = $state(false);
 	let disconnectingChannelId = $state<string | null>(null);
+	let prioritizedPlatform = $derived(
+		firstPlatform &&
+			!channels.some((c) => c.platform === firstPlatform && c.status === 'active')
+			? (firstPlatform as Platform)
+			: null
+	);
 
 	function mapChannelErrorMessage(code: string): string {
 		switch (code) {
@@ -126,6 +134,30 @@
 			<p class="mb-4 rounded-lg bg-sage-soft px-3 py-2 text-xs text-ink">
 				✓ {formatPlatformLabel(connectedPlatform)} conectado correctamente.
 			</p>
+		{/if}
+
+		{#if canConnectRealChannels && prioritizedPlatform}
+			<div class="mb-4 space-y-2.5 rounded-xl border border-sage-ink/25 bg-sage-soft/55 p-4">
+				<p class="text-xs font-semibold text-ink">
+					¡Plan activado! Conecta {formatPlatformLabel(prioritizedPlatform)} primero
+				</p>
+				<p class="text-[11px] leading-relaxed text-ink-secondary">
+					Es la red que elegiste como prioritaria. Vincula tu cuenta ahora para empezar a recibir mensajes en tu Inbox.
+				</p>
+				<button
+					type="button"
+					disabled={connectingKey !== null}
+					onclick={() => prioritizedPlatform && onStartChannelOAuth(prioritizedPlatform)}
+					class="inline-flex h-9 items-center gap-2 rounded-lg bg-cta px-4 text-xs font-medium text-white hover:bg-cta-hover disabled:opacity-50"
+				>
+					<ChannelIcon platform={prioritizedPlatform} class="size-3.5 text-white" />
+					<span>
+						{connectingKey === prioritizedPlatform
+							? 'Abriendo autorización...'
+							: `Conectar ${formatPlatformLabel(prioritizedPlatform)} ahora`}
+					</span>
+				</button>
+			</div>
 		{/if}
 
 		{#if channelError || connectError}

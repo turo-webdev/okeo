@@ -28,6 +28,7 @@ export const load: PageLoad = async ({ url, params, parent, fetch, depends }) =>
 		emailConfigured: settingsData.emailConfigured,
 		billingFeedback,
 		connectedPlatform: url.searchParams.get('connected') ?? '',
+		firstPlatform: url.searchParams.get('first') ?? '',
 		channelError: url.searchParams.get('error') ?? '',
 		channels: settingsData.channels,
 		members: settingsData.members,

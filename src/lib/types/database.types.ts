@@ -1235,6 +1235,8 @@ export type Database = {
           kb_document_limit: number
           language: string
           name: string
+          onboarding_completed_at: string | null
+          onboarding_profile: NonNullable<Json>
           public_id: string
           slug: string
           stripe_ai_overage_item_id: string | null
@@ -1262,6 +1264,8 @@ export type Database = {
           kb_document_limit?: number
           language?: string
           name: string
+          onboarding_completed_at?: string | null
+          onboarding_profile?: NonNullable<Json>
           public_id: string
           slug: string
           stripe_ai_overage_item_id?: string | null
@@ -1288,6 +1292,8 @@ export type Database = {
           kb_document_limit?: number
           language?: string
           name?: string
+          onboarding_completed_at?: string | null
+          onboarding_profile?: NonNullable<Json>
           public_id?: string
           slug?: string
           stripe_ai_overage_item_id?: string | null
@@ -1398,6 +1404,7 @@ export type Database = {
           full_name: string
           id: string
           updated_at: string
+          whatsapp_phone: string | null
         }
         ComputedFields: never
         Insert: {
@@ -1407,6 +1414,7 @@ export type Database = {
           full_name?: string
           id: string
           updated_at?: string
+          whatsapp_phone?: string | null
         }
         Update: {
           avatar_url?: string | null
@@ -1415,6 +1423,7 @@ export type Database = {
           full_name?: string
           id?: string
           updated_at?: string
+          whatsapp_phone?: string | null
         }
         Relationships: []
       }

@@ -147,12 +147,19 @@ export function mapProfile(row: Tables['profiles']['Row']): Profile {
 		initials: computeInitials(name),
 		avatar_url: row.avatar_url,
 		email: row.email,
+		whatsapp_phone: row.whatsapp_phone ?? null,
 		created_at: row.created_at,
 		updated_at: row.updated_at
 	};
 }
 
 export function mapOrganization(row: Tables['organizations']['Row']): Organization {
+	const onboardingProfile =
+		typeof row.onboarding_profile === 'object' &&
+		row.onboarding_profile !== null &&
+		!Array.isArray(row.onboarding_profile)
+			? (row.onboarding_profile as Organization['onboarding_profile'])
+			: {};
 	return {
 		id: row.id,
 		public_id: row.public_id,
@@ -176,6 +183,8 @@ export function mapOrganization(row: Tables['organizations']['Row']): Organizati
 		trial_ends_at: row.trial_ends_at,
 		current_period_start: row.current_period_start,
 		current_period_end: row.current_period_end,
+		onboarding_completed_at: row.onboarding_completed_at,
+		onboarding_profile: onboardingProfile,
 		created_at: row.created_at
 	};
 }

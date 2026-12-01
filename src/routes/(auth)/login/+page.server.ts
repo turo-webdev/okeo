@@ -2,6 +2,7 @@ import { fail, redirect } from '@sveltejs/kit';
 import { env as publicEnv } from '$env/dynamic/public';
 import type { Actions, PageServerLoad } from './$types';
 import { z } from 'zod';
+import { isOrganizationOnboardingComplete } from '$lib/server/billing/plans';
 import { listUserOrganizations } from '$lib/server/crm/repository';
 import { isSupabaseConfigured } from '$lib/server/supabase-admin';
 
@@ -35,7 +36,14 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 				throw redirect(303, nextPath);
 			}
 			const orgs = await listUserOrganizations(user.id, locals);
-			throw redirect(303, orgs.length > 0 ? `/${orgs[0].slug}/crm/inbox` : '/onboarding');
+			const completedOrg = orgs.find(isOrganizationOnboardingComplete);
+			if (completedOrg) {
+				throw redirect(303, `/${completedOrg.slug}/crm/inbox`);
+			}
+			if (orgs.length > 0) {
+				throw redirect(303, `/onboarding?org=${encodeURIComponent(orgs[0].slug)}`);
+			}
+			throw redirect(303, '/onboarding');
 		}
 	}
 	return {

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { OnboardingPayload } from '$lib/constants/onboarding';
 import type { KnowledgeUploadedFile } from '$lib/server/ai/knowledge-ingest';
 import { getUsageSummary } from '$lib/server/billing/plans';
 import { getSupabaseAdminClient, isSupabaseAdminConfigured } from '$lib/server/supabase-admin';
@@ -552,6 +553,19 @@ export async function createWorkspace(
 		return pg.pgCreateWorkspace(params);
 	}
 	return requireMem().createWorkspace(params);
+}
+
+export async function upsertOnboardingWorkspace(
+	params: {
+		userId: string;
+		payload: OnboardingPayload;
+	},
+	ctx?: RepoContext
+): Promise<Organization> {
+	if (usePgContext(ctx) && isSupabaseAdminConfigured()) {
+		return pg.pgUpsertOnboardingWorkspace(params);
+	}
+	return requireMem().upsertOnboardingWorkspace(params);
 }
 
 export async function sendManualMessage(

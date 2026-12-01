@@ -1,6 +1,7 @@
 import type { EmailOtpType } from '@supabase/supabase-js';
 import { redirect } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
+import { isOrganizationOnboardingComplete } from '$lib/server/billing/plans';
 import { listUserOrganizations } from '$lib/server/crm/repository';
 
 const ALLOWED_OTP_TYPES = new Set<EmailOtpType>([
@@ -28,8 +29,12 @@ async function redirectAfterAuth(url: URL, locals: App.Locals): Promise<never> {
 	const { user } = await locals.safeGetSession();
 	if (user && locals.authMode === 'supabase') {
 		const orgs = await listUserOrganizations(user.id, locals);
+		const completedOrg = orgs.find(isOrganizationOnboardingComplete);
+		if (completedOrg) {
+			throw redirect(303, `/${completedOrg.slug}/crm/inbox`);
+		}
 		if (orgs.length > 0) {
-			throw redirect(303, `/${orgs[0].slug}/crm/inbox`);
+			throw redirect(303, `/onboarding?org=${encodeURIComponent(orgs[0].slug)}`);
 		}
 	}
 	throw redirect(303, '/onboarding');

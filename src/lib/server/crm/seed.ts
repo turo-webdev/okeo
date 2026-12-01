@@ -119,6 +119,8 @@ export function createInitialSeedState(): SeedState {
 		trial_ends_at: null,
 		current_period_start: hoursAgo(360),
 		current_period_end: daysFromNow(15),
+		onboarding_completed_at: hoursAgo(720),
+		onboarding_profile: {},
 		created_at: hoursAgo(720)
 	};
 
@@ -145,6 +147,8 @@ export function createInitialSeedState(): SeedState {
 		trial_ends_at: daysFromNow(11),
 		current_period_start: hoursAgo(72),
 		current_period_end: daysFromNow(11),
+		onboarding_completed_at: hoursAgo(72),
+		onboarding_profile: {},
 		created_at: hoursAgo(72)
 	};
 
@@ -171,6 +175,8 @@ export function createInitialSeedState(): SeedState {
 		trial_ends_at: null,
 		current_period_start: hoursAgo(120),
 		current_period_end: daysFromNow(18),
+		onboarding_completed_at: hoursAgo(300),
+		onboarding_profile: {},
 		created_at: hoursAgo(300)
 	};
 

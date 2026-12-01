@@ -45,6 +45,20 @@ export function canOrganizationConnectRealChannels(
 	return org.billing_mode === 'per_channel' && org.subscription_status === 'active';
 }
 
+export function isOrganizationOnboardingComplete(
+	org: Pick<
+		Organization,
+		'onboarding_completed_at' | 'billing_mode' | 'stripe_subscription_id' | 'subscription_status'
+	>
+): boolean {
+	if (org.onboarding_completed_at) return true;
+	return (
+		org.billing_mode === 'per_channel' &&
+		Boolean(org.stripe_subscription_id) &&
+		org.subscription_status === 'active'
+	);
+}
+
 export function calculateIncludedAiReplies(org: Organization): number {
 	if (org.billing_mode === 'trial') {
 		return TRIAL_INCLUDED_AI_REPLIES;

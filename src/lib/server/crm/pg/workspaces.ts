@@ -1,3 +1,4 @@
+import { buildOnboardingAiSeed, type OnboardingPayload } from '$lib/constants/onboarding';
 import { recordAiUsageLedger } from '$lib/server/ai/usage';
 import {
 	getUsageSummary,
@@ -22,6 +23,7 @@ import {
 	type Deal,
 	type KnowledgeDocument,
 	type Message,
+	type OnboardingProfile,
 	type Organization,
 	type OrganizationInvitation,
 	type OrganizationMember,
@@ -63,6 +65,7 @@ import {
 	type DbClient,
 	type Tables
 } from './shared';
+import { pgAddKnowledgeDocument, pgUpdateKnowledgeDocument } from './ai';
 
 export async function pgGetOrganizationBySlug(
 	supabase: DbClient,
@@ -495,13 +498,20 @@ export async function pgCreateWorkspace(params: {
 	userId: string;
 	userEmail?: string;
 	userName?: string;
+	ownerWhatsapp?: string;
 	name: string;
 	platform: Platform;
 	desiredChannelSlots?: number;
 	industry: string;
+	currency?: 'MXN' | 'USD';
 	language: 'es' | 'en';
 	autoReplyEnabled: boolean;
+	tone?: AiSettings['tone'];
+	handoffRules?: string;
+	businessContext?: string;
 	initialKnowledge: string;
+	initialKnowledgeTitle?: string;
+	onboardingProfile?: OnboardingProfile;
 }): Promise<Organization> {
 	const admin = requireAdminDb();
 	if (!isUuid(params.userId)) {
@@ -513,9 +523,10 @@ export async function pgCreateWorkspace(params: {
 		{
 			id: params.userId,
 			email: params.userEmail ?? '',
-			full_name: params.userName || params.userEmail?.split('@')[0] || 'Usuario'
+			full_name: params.userName || params.userEmail?.split('@')[0] || 'Usuario',
+			...(params.ownerWhatsapp ? { whatsapp_phone: params.ownerWhatsapp } : {})
 		},
-		{ onConflict: 'id', ignoreDuplicates: true }
+		{ onConflict: 'id', ignoreDuplicates: !params.ownerWhatsapp }
 	);
 
 	const { profileId } = await getChannelProvider().createProfile(params.name);
@@ -536,7 +547,7 @@ export async function pgCreateWorkspace(params: {
 				slug,
 				industry: params.industry || 'Servicios profesionales',
 				language: params.language,
-				currency: 'MXN',
+				currency: params.currency ?? 'MXN',
 				zernio_profile_id: profileId,
 				subscription_status: 'trialing',
 				billing_mode: 'trial',
@@ -546,7 +557,13 @@ export async function pgCreateWorkspace(params: {
 				kb_document_limit: TRIAL_KB_DOCUMENT_LIMIT,
 				trial_ends_at: trialEnd,
 				current_period_start: nowIso,
-				current_period_end: trialEnd
+				current_period_end: trialEnd,
+				...(params.onboardingProfile
+					? {
+							onboarding_profile:
+								params.onboardingProfile as unknown as NonNullable<Json>
+						}
+					: {})
 			})
 			.select('*')
 			.single();
@@ -634,33 +651,48 @@ export async function pgCreateWorkspace(params: {
 		auto_reply_enabled: params.autoReplyEnabled,
 		auto_qualify_enabled: true,
 		handle_inbound_audio: 'transcribe_and_reply',
-		business_context: params.initialKnowledge || `${params.name} — ${params.industry}`,
-		tone: 'professional',
-		handoff_rules: 'Pida ayuda, solicite descuentos o falte información.',
+		business_context:
+			params.businessContext || params.initialKnowledge || `${params.name} — ${params.industry}`,
+		tone: params.tone ?? 'professional',
+		handoff_rules:
+			params.handoffRules || 'Pida ayuda, solicite descuentos o falte información.',
 		max_ai_replies_per_thread: 5
 	});
 
 	if (params.initialKnowledge.trim()) {
 		const content = params.initialKnowledge.trim();
-		const { data: docRow } = await admin
-			.from('knowledge_documents')
-			.insert({
-				organization_id: orgRow.id,
-				title: 'Contexto inicial del negocio',
-				subtitle: 'Texto',
-				source_type: 'text',
-				content_preview: content,
-				embedding_model: 'gemini-embedding-001',
-				status: 'ready'
-			})
-			.select('id')
-			.single();
-		if (docRow) {
-			await admin.from('knowledge_chunks').insert({
-				organization_id: orgRow.id,
-				document_id: docRow.id,
-				content
+		const kbTitle = params.initialKnowledgeTitle?.trim() || 'Contexto inicial del negocio';
+		try {
+			await pgAddKnowledgeDocument(admin, {
+				organizationId: orgRow.id,
+				sourceType: 'text',
+				title: kbTitle,
+				question: '',
+				answer: '',
+				content,
+				url: ''
 			});
+		} catch {
+			const { data: docRow } = await admin
+				.from('knowledge_documents')
+				.insert({
+					organization_id: orgRow.id,
+					title: kbTitle,
+					subtitle: 'Texto',
+					source_type: 'text',
+					content_preview: content,
+					embedding_model: 'gemini-embedding-001',
+					status: 'ready'
+				})
+				.select('id')
+				.single();
+			if (docRow) {
+				await admin.from('knowledge_chunks').insert({
+					organization_id: orgRow.id,
+					document_id: docRow.id,
+					content
+				});
+			}
 		}
 	}
 
@@ -676,6 +708,129 @@ export async function pgCreateWorkspace(params: {
 	});
 
 	return mapOrganization(orgRow);
+}
+
+export async function pgUpsertOnboardingWorkspace(params: {
+	userId: string;
+	payload: OnboardingPayload;
+}): Promise<Organization> {
+	const admin = requireAdminDb();
+	if (!isUuid(params.userId)) {
+		throw new Error('Se requiere una sesión autenticada válida.');
+	}
+
+	const seed = buildOnboardingAiSeed(params.payload);
+	const slots = Math.max(1, Math.min(50, params.payload.selectedPlatforms.length));
+
+	if (params.payload.existingOrgId && isUuid(params.payload.existingOrgId)) {
+		const { data: membership } = await admin
+			.from('organization_members')
+			.select('role')
+			.eq('organization_id', params.payload.existingOrgId)
+			.eq('user_id', params.userId)
+			.maybeSingle();
+
+		if (membership && hasMinRole(membership.role as OrgRole, 'admin')) {
+			const { data: existingOrg } = await admin
+				.from('organizations')
+				.select('id, onboarding_completed_at')
+				.eq('id', params.payload.existingOrgId)
+				.maybeSingle();
+
+			if (existingOrg && !existingOrg.onboarding_completed_at) {
+				await admin.from('profiles').upsert(
+					{
+						id: params.userId,
+						email: params.payload.ownerEmail,
+						full_name: params.payload.ownerName,
+						whatsapp_phone: params.payload.ownerWhatsapp
+					},
+					{ onConflict: 'id' }
+				);
+
+				const { data: updatedOrg, error: updErr } = await admin
+					.from('organizations')
+					.update({
+						name: params.payload.businessName,
+						industry: params.payload.industry,
+						currency: params.payload.currency,
+						language: params.payload.language,
+						channel_slots: slots,
+						onboarding_profile:
+							seed.onboardingProfile as unknown as NonNullable<Json>
+					})
+					.eq('id', existingOrg.id)
+					.select('*')
+					.single();
+
+				if (updErr || !updatedOrg) {
+					throw new Error(updErr?.message ?? 'No se pudo actualizar tu workspace.');
+				}
+
+				await admin
+					.from('ai_settings')
+					.update({
+						auto_reply_enabled: params.payload.autoReplyEnabled,
+						business_context: seed.businessContext,
+						tone: params.payload.tone,
+						handoff_rules: seed.handoffRules
+					})
+					.eq('organization_id', existingOrg.id);
+
+				const { data: existingDocs } = await admin
+					.from('knowledge_documents')
+					.select('id')
+					.eq('organization_id', existingOrg.id)
+					.order('created_at', { ascending: true })
+					.limit(1);
+
+				try {
+					if (existingDocs && existingDocs.length > 0) {
+						await pgUpdateKnowledgeDocument(admin, {
+							organizationId: existingOrg.id,
+							documentId: existingDocs[0].id,
+							title: seed.kbTitle,
+							content: seed.kbContent
+						});
+					} else {
+						await pgAddKnowledgeDocument(admin, {
+							organizationId: existingOrg.id,
+							sourceType: 'text',
+							title: seed.kbTitle,
+							question: '',
+							answer: '',
+							content: seed.kbContent,
+							url: ''
+						});
+					}
+				} catch {
+					// Mantener flujo de checkout incluso si embeddings falla transitoriamente.
+				}
+
+				return mapOrganization(updatedOrg);
+			}
+		}
+	}
+
+	return pgCreateWorkspace({
+		userId: params.userId,
+		userEmail: params.payload.ownerEmail,
+		userName: params.payload.ownerName,
+		ownerWhatsapp: params.payload.ownerWhatsapp,
+		name: params.payload.businessName,
+		platform: params.payload.firstPlatform,
+		desiredChannelSlots: slots,
+		industry: params.payload.industry,
+		currency: params.payload.currency,
+		language: params.payload.language,
+		autoReplyEnabled: params.payload.autoReplyEnabled,
+		tone: params.payload.tone,
+		handoffRules: seed.handoffRules,
+		businessContext: seed.businessContext,
+		initialKnowledge: seed.kbContent,
+		initialKnowledgeTitle: seed.kbTitle,
+		onboardingProfile: seed.onboardingProfile
+	});
 }
 
 export async function pgCreateInvitation(

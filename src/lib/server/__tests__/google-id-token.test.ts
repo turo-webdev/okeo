@@ -63,7 +63,15 @@ describe('POST /auth/google (GIS signInWithIdToken)', () => {
 		const safeGetSession = vi.fn().mockResolvedValue({
 			user: { id: 'user_1', email: 'hola@okeo.ai' }
 		});
-		repoMocks.listUserOrganizations.mockResolvedValue([{ slug: 'sportika-metepec' }]);
+		repoMocks.listUserOrganizations.mockResolvedValue([
+			{
+				slug: 'sportika-metepec',
+				onboarding_completed_at: '2026-01-01T00:00:00.000Z',
+				billing_mode: 'per_channel',
+				stripe_subscription_id: 'sub_123',
+				subscription_status: 'active'
+			}
+		]);
 
 		const withExplicitNext = await POST({
 			request: makeRequest({
@@ -101,6 +109,32 @@ describe('POST /auth/google (GIS signInWithIdToken)', () => {
 		await expect(withUnsafeNext.json()).resolves.toEqual({
 			ok: true,
 			redirectTo: '/sportika-metepec/crm/inbox'
+		});
+
+		repoMocks.listUserOrganizations.mockResolvedValueOnce([
+			{
+				slug: 'draft-clinica',
+				onboarding_completed_at: null,
+				billing_mode: 'trial',
+				stripe_subscription_id: null,
+				subscription_status: 'trialing'
+			}
+		]);
+		const incompleteRes = await POST({
+			request: makeRequest({
+				credential: 't'.repeat(30),
+				nonce: 'valid_nonce_123'
+			}),
+			locals: {
+				supabase: { auth: { signInWithIdToken } },
+				safeGetSession,
+				authMode: 'supabase'
+			} as unknown as App.Locals
+		} as Parameters<typeof POST>[0]);
+		expect(incompleteRes.status).toBe(200);
+		await expect(incompleteRes.json()).resolves.toEqual({
+			ok: true,
+			redirectTo: '/onboarding?org=draft-clinica'
 		});
 	});
 });

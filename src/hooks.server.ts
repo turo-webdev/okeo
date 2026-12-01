@@ -96,7 +96,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 			if (auth.authMode === 'supabase' && event.locals.supabase) {
 				const { data: profileRow } = await event.locals.supabase
 					.from('profiles')
-					.select('id, full_name, avatar_url, email, created_at, updated_at')
+					.select('id, full_name, avatar_url, email, whatsapp_phone, created_at, updated_at')
 					.eq('id', auth.userId)
 					.maybeSingle();
 
@@ -111,6 +111,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 					initials: computeInitials(fullName),
 					avatar_url: profileRow?.avatar_url ?? null,
 					email: profileRow?.email ?? fallbackEmail,
+					whatsapp_phone: profileRow?.whatsapp_phone ?? null,
 					created_at: profileRow?.created_at ?? nowIso,
 					updated_at: profileRow?.updated_at ?? nowIso
 				};

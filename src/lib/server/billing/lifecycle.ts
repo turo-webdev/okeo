@@ -38,7 +38,11 @@ export interface BillingLifecycleDeps {
 		explicitOrgId?: string | null;
 		subscriptionId?: string | null;
 		customerId?: string | null;
-	}) => Promise<{ id: string; included_ai_replies_per_channel: number } | null>;
+	}) => Promise<{
+		id: string;
+		included_ai_replies_per_channel: number;
+		onboarding_completed_at?: string | null;
+	} | null>;
 	updateOrgSubscription: (
 		organizationId: string,
 		patch: {
@@ -51,6 +55,7 @@ export interface BillingLifecycleDeps {
 			kb_document_limit?: number;
 			current_period_start?: string;
 			current_period_end?: string;
+			onboarding_completed_at?: string;
 		}
 	) => Promise<void>;
 	syncUsageQuota: typeof syncUsagePeriodQuota;
@@ -109,7 +114,7 @@ function createDefaultLifecycleDeps(): BillingLifecycleDeps {
 			if (explicitOrgId) {
 				const { data } = await admin
 					.from('organizations')
-					.select('id, included_ai_replies_per_channel')
+					.select('id, included_ai_replies_per_channel, onboarding_completed_at')
 					.eq('id', explicitOrgId)
 					.maybeSingle();
 				if (data) return data;
@@ -118,7 +123,7 @@ function createDefaultLifecycleDeps(): BillingLifecycleDeps {
 			if (subscriptionId) {
 				const { data } = await admin
 					.from('organizations')
-					.select('id, included_ai_replies_per_channel')
+					.select('id, included_ai_replies_per_channel, onboarding_completed_at')
 					.eq('stripe_subscription_id', subscriptionId)
 					.maybeSingle();
 				if (data) return data;
@@ -127,7 +132,7 @@ function createDefaultLifecycleDeps(): BillingLifecycleDeps {
 			if (customerId) {
 				const { data } = await admin
 					.from('organizations')
-					.select('id, included_ai_replies_per_channel')
+					.select('id, included_ai_replies_per_channel, onboarding_completed_at')
 					.eq('stripe_customer_id', customerId)
 					.maybeSingle();
 				if (data) return data;
@@ -329,7 +334,10 @@ export async function syncStripeSubscriptionToOrg(
 		channel_slots: channelSlots,
 		kb_document_limit: kbDocumentLimit,
 		current_period_start: sub.periodStartIso,
-		current_period_end: sub.periodEndIso
+		current_period_end: sub.periodEndIso,
+		...(sub.status === 'active'
+			? { onboarding_completed_at: org.onboarding_completed_at ?? new Date().toISOString() }
+			: {})
 	});
 
 	await deps.syncUsageQuota({

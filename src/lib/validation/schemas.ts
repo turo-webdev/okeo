@@ -37,6 +37,42 @@ export const createWorkspaceSchema = z.object({
 	initialKnowledge: z.string().trim().max(4000).optional().default('')
 });
 
+export const completeOnboardingSchema = z.object({
+	existingOrgId: z.string().trim().optional(),
+	ownerName: z.string().trim().min(2, 'Escribe tu nombre completo').max(80),
+	ownerEmail: z.string().trim().email('Escribe un correo electrónico válido'),
+	ownerWhatsapp: z
+		.string()
+		.trim()
+		.min(7, 'Escribe un número de WhatsApp válido (con lada)')
+		.max(25, 'Número de WhatsApp demasiado largo')
+		.regex(/^[+\d\s()-]+$/, 'Usa solo números, espacios, guiones o +'),
+	businessName: z.string().trim().min(2, 'Escribe el nombre de tu negocio').max(80),
+	industry: z.string().trim().min(2, 'Selecciona o escribe el giro de tu negocio').max(60),
+	offerType: z.enum(['services', 'products', 'both']),
+	currency: z.enum(['MXN', 'USD']).default('MXN'),
+	language: z.enum(['es', 'en']).default('es'),
+	offerSummary: z
+		.string()
+		.trim()
+		.min(4, 'Cuéntale brevemente al asistente qué vendes o qué servicios ofreces')
+		.max(1500),
+	priceRange: z.string().trim().max(400).optional().default('Cotización personalizada'),
+	businessHours: z.string().trim().max(200).optional().default('Lunes a viernes de 9:00 a 18:00'),
+	botGoal: z.enum(['book_appointments', 'quote_and_sell', 'support_and_handoff', 'qualify_leads']),
+	tone: toneEnum.default('professional'),
+	autoReplyEnabled: z.boolean().default(true),
+	usedPlatforms: z
+		.array(platformEnum)
+		.min(1, 'Selecciona al menos una red o plataforma que uses')
+		.max(10),
+	selectedPlatforms: z
+		.array(platformEnum)
+		.min(1, 'Selecciona al menos un canal para conectar')
+		.max(10),
+	firstPlatform: platformEnum
+});
+
 export const messageAttachmentSchema = z.object({
 	storage_path: z.string().trim().min(1).max(400),
 	mime_type: z.string().trim().min(1).max(120),

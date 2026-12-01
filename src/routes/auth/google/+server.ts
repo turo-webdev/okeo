@@ -1,6 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { z } from 'zod';
+import { isOrganizationOnboardingComplete } from '$lib/server/billing/plans';
 import { listUserOrganizations } from '$lib/server/crm/repository';
 
 const googleIdTokenSchema = z.object({
@@ -57,7 +58,12 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		const { user } = await locals.safeGetSession();
 		if (user && locals.authMode === 'supabase') {
 			const orgs = await listUserOrganizations(user.id, locals);
-			redirectTo = orgs.length > 0 ? `/${orgs[0].slug}/crm/inbox` : '/onboarding';
+			const completedOrg = orgs.find(isOrganizationOnboardingComplete);
+			redirectTo = completedOrg
+				? `/${completedOrg.slug}/crm/inbox`
+				: orgs.length > 0
+					? `/onboarding?org=${encodeURIComponent(orgs[0].slug)}`
+					: '/onboarding';
 		}
 	}
 

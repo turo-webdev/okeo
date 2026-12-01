@@ -314,6 +314,7 @@
 			{hasActiveStripeSubscription}
 			stripeConfigured={data.stripeConfigured}
 			connectedPlatform={data.connectedPlatform}
+			firstPlatform={data.firstPlatform}
 			channelError={data.channelError}
 			{connectError}
 			{connectingKey}

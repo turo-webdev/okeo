@@ -1,7 +1,10 @@
 import { redirect } from '@sveltejs/kit';
 import type { LayoutServerLoad } from './$types';
 import { reconcileCheckoutSessionForOrg } from '$lib/server/billing/lifecycle';
-import { isOrganizationSubscriptionBlocked } from '$lib/server/billing/plans';
+import {
+	isOrganizationOnboardingComplete,
+	isOrganizationSubscriptionBlocked
+} from '$lib/server/billing/plans';
 import { isStripeConfigured } from '$lib/server/billing/stripe';
 import { extractOrgPublicId } from '$lib/server/crm/org-slug';
 import { getLayoutWorkspaceData, listUserOrganizations } from '$lib/server/crm/repository';
@@ -21,6 +24,10 @@ export const load: LayoutServerLoad = async ({ params, locals, url }) => {
 	if (!user) {
 		const nextPath = `${url.pathname}${url.search}`;
 		throw redirect(302, `/login?next=${encodeURIComponent(nextPath)}`);
+	}
+
+	if (organizations.length === 0) {
+		throw redirect(302, '/onboarding');
 	}
 
 	const pubId = extractOrgPublicId(params.orgSlug);
@@ -49,7 +56,7 @@ export const load: LayoutServerLoad = async ({ params, locals, url }) => {
 		sessionId.startsWith('cs_') &&
 		hasMinRole(effectiveRole, 'admin') &&
 		isStripeConfigured() &&
-		!matched.stripe_subscription_id
+		(!matched.stripe_subscription_id || !isOrganizationOnboardingComplete(matched))
 	) {
 		try {
 			const res = await reconcileCheckoutSessionForOrg({
@@ -68,6 +75,10 @@ export const load: LayoutServerLoad = async ({ params, locals, url }) => {
 		} catch {
 			// Nunca bloquear carga de pantalla si Stripe devuelve error transitorio; el webhook sincronizará en paralelo.
 		}
+	}
+
+	if (!isOrganizationOnboardingComplete(matched)) {
+		throw redirect(302, `/onboarding?org=${encodeURIComponent(matched.slug)}`);
 	}
 
 	const { role: _matchedRole, ...org } = matched;

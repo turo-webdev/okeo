@@ -1,3 +1,4 @@
+import { buildOnboardingAiSeed, type OnboardingPayload } from '$lib/constants/onboarding';
 import type { KnowledgeUploadedFile } from '$lib/server/ai/knowledge-ingest';
 import { getUsageSummary, TRIAL_DAYS, TRIAL_INCLUDED_AI_REPLIES, TRIAL_KB_DOCUMENT_LIMIT } from '$lib/server/billing/plans';
 import { getChannelProvider } from '$lib/server/channels/zernio';
@@ -222,6 +223,8 @@ export async function createWorkspace(params: {
 		trial_ends_at: trialEnd,
 		current_period_start: nowIso,
 		current_period_end: trialEnd,
+		onboarding_completed_at: null,
+		onboarding_profile: {},
 		created_at: nowIso
 	};
 
@@ -365,6 +368,44 @@ export async function createWorkspace(params: {
 	});
 
 	return org;
+}
+
+export async function upsertOnboardingWorkspace(params: {
+	userId: string;
+	payload: OnboardingPayload;
+}): Promise<Organization> {
+	const s = getState();
+	const seed = buildOnboardingAiSeed(params.payload);
+	const slots = Math.max(1, Math.min(50, params.payload.selectedPlatforms.length));
+
+	if (params.payload.existingOrgId) {
+		const existing = s.organizations.find((o) => o.id === params.payload.existingOrgId);
+		if (existing && !existing.onboarding_completed_at) {
+			existing.name = params.payload.businessName;
+			existing.industry = params.payload.industry;
+			existing.currency = params.payload.currency;
+			existing.language = params.payload.language;
+			existing.channel_slots = slots;
+			existing.onboarding_profile = seed.onboardingProfile;
+			return existing;
+		}
+	}
+
+	const created = await createWorkspace({
+		userId: params.userId,
+		userEmail: params.payload.ownerEmail,
+		userName: params.payload.ownerName,
+		name: params.payload.businessName,
+		platform: params.payload.firstPlatform,
+		desiredChannelSlots: slots,
+		industry: params.payload.industry,
+		language: params.payload.language,
+		autoReplyEnabled: params.payload.autoReplyEnabled,
+		initialKnowledge: seed.kbContent
+	});
+	created.currency = params.payload.currency;
+	created.onboarding_profile = seed.onboardingProfile;
+	return created;
 }
 
 export function sendManualMessage(params: {

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { buildOnboardingAiSeed } from '$lib/constants/onboarding';
+import { isOrganizationOnboardingComplete } from '$lib/server/billing/plans';
 import { computeOnboardingChecklist } from '$lib/utils/onboarding';
+import { completeOnboardingSchema } from '$lib/validation/schemas';
 
 describe('computeOnboardingChecklist', () => {
 	it('computes 0/4 on empty workspace and gates channel setup for non-admin users', () => {
@@ -85,5 +88,82 @@ describe('computeOnboardingChecklist', () => {
 		expect(done.percent).toBe(100);
 		expect(done.isComplete).toBe(true);
 		expect(done.steps.every((s) => s.completed)).toBe(true);
+	});
+});
+
+describe('Typeform onboarding schema, gate and AI context seed', () => {
+	it('validates complete onboarding answers, rejects bad WhatsApp, and generates AI KB context', () => {
+		const valid = completeOnboardingSchema.safeParse({
+			ownerName: 'Ana López',
+			ownerEmail: 'ana@clinica.mx',
+			ownerWhatsapp: '+52 55 1234 5678',
+			businessName: 'Clínica Sonrisa',
+			industry: 'Salud y clínicas',
+			offerType: 'services',
+			currency: 'MXN',
+			language: 'es',
+			offerSummary: 'Limpieza dental, resinas y ortodoncia invisible.',
+			priceRange: 'Limpieza $700 MXN, ortodoncia desde $18,000 MXN',
+			businessHours: 'Lunes a viernes de 9:00 a 18:00',
+			botGoal: 'book_appointments',
+			tone: 'professional',
+			autoReplyEnabled: true,
+			usedPlatforms: ['whatsapp', 'instagram', 'metaads'],
+			selectedPlatforms: ['whatsapp', 'instagram'],
+			firstPlatform: 'whatsapp'
+		});
+
+		expect(valid.success).toBe(true);
+		if (valid.success) {
+			const seed = buildOnboardingAiSeed(valid.data);
+			expect(seed.businessContext).toContain('Clínica Sonrisa');
+			expect(seed.kbContent).toContain('Limpieza dental');
+			expect(seed.aiMode).toBe('auto');
+			expect(seed.onboardingProfile.first_platform).toBe('whatsapp');
+		}
+
+		const badPhone = completeOnboardingSchema.safeParse({
+			ownerName: 'Ana López',
+			ownerEmail: 'ana@clinica.mx',
+			ownerWhatsapp: 'abc',
+			businessName: 'Clínica Sonrisa',
+			industry: 'Salud y clínicas',
+			offerType: 'services',
+			offerSummary: 'Limpieza dental',
+			botGoal: 'book_appointments',
+			usedPlatforms: ['whatsapp'],
+			selectedPlatforms: ['whatsapp'],
+			firstPlatform: 'whatsapp'
+		});
+		expect(badPhone.success).toBe(false);
+	});
+
+	it('requires onboarding_completed_at or active Stripe subscription in isOrganizationOnboardingComplete', () => {
+		expect(
+			isOrganizationOnboardingComplete({
+				onboarding_completed_at: null,
+				billing_mode: 'trial',
+				stripe_subscription_id: null,
+				subscription_status: 'trialing'
+			})
+		).toBe(false);
+
+		expect(
+			isOrganizationOnboardingComplete({
+				onboarding_completed_at: '2026-12-01T12:00:00.000Z',
+				billing_mode: 'per_channel',
+				stripe_subscription_id: null,
+				subscription_status: 'active'
+			})
+		).toBe(true);
+
+		expect(
+			isOrganizationOnboardingComplete({
+				onboarding_completed_at: null,
+				billing_mode: 'per_channel',
+				stripe_subscription_id: 'sub_live_1',
+				subscription_status: 'active'
+			})
+		).toBe(true);
 	});
 });

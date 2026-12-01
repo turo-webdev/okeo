@@ -53,12 +53,37 @@ export function hasMinRole(role: OrgRole | null | undefined, minRole: OrgRole): 
 	return ROLE_RANK[role] >= ROLE_RANK[minRole];
 }
 
+export type BotGoal =
+	| 'book_appointments'
+	| 'quote_and_sell'
+	| 'support_and_handoff'
+	| 'qualify_leads';
+
+export type OfferType = 'services' | 'products' | 'both';
+
+export interface OnboardingProfile {
+	owner_name?: string;
+	owner_email?: string;
+	owner_whatsapp?: string;
+	offer_type?: OfferType;
+	offer_summary?: string;
+	price_range?: string;
+	business_hours?: string;
+	bot_goal?: BotGoal;
+	tone?: AiSettings['tone'];
+	auto_reply_enabled?: boolean;
+	used_platforms?: Platform[];
+	selected_platforms?: Platform[];
+	first_platform?: Platform;
+}
+
 export interface Profile {
 	id: string;
 	full_name: string;
 	initials: string;
 	avatar_url: string | null;
 	email: string;
+	whatsapp_phone?: string | null;
 	created_at: string;
 	updated_at: string;
 }
@@ -86,6 +111,8 @@ export interface Organization {
 	trial_ends_at: string | null;
 	current_period_start: string;
 	current_period_end: string;
+	onboarding_completed_at: string | null;
+	onboarding_profile?: OnboardingProfile | Record<string, unknown>;
 	created_at: string;
 }
 
