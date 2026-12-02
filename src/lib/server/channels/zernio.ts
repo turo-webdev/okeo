@@ -8,7 +8,6 @@ import type {
 	Platform
 } from '$lib/types/domain';
 import { formatPlatformLabel } from '$lib/utils/format';
-import { OKEO_CONNECT_BRANDING } from './config';
 import { MockChannelProvider } from './mock';
 import {
 	WebhookSignatureError,
@@ -25,6 +24,7 @@ import {
 	type ExternalPostResult,
 	type ExternalPostSummary,
 	type ExternalReviewSummary,
+	type ExternalWhatsAppPhone,
 	type GetConnectUrlInput,
 	type MediaPresignInput,
 	type MediaPresignResult,
@@ -240,9 +240,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 					profileId: params.profileId,
 					redirect_url: redirectUrl.toString(),
 					...(params.platform === 'metaads' ? { loginMode: 'business' } : {}),
-					welcome: true,
-					brandName: OKEO_CONNECT_BRANDING.brandName,
-					primaryColor: OKEO_CONNECT_BRANDING.primaryColor
+					welcome: false
 				}
 			});
 			const adsPayload = adsRes.data as
@@ -269,9 +267,11 @@ export class ZernioChannelProvider implements ChannelProvider {
 			!params.reconnectAccountId!.startsWith('acc_ws_') &&
 			!params.reconnectAccountId!.startsWith('acc_ct_');
 
-		const useHeadlessFacebook = Boolean(params.headless && params.platform === 'facebook');
+		const useHeadless = Boolean(
+			params.headless && (params.platform === 'facebook' || params.platform === 'whatsapp')
+		);
 		const useHostedWhatsApp = Boolean(
-			!useHeadlessFacebook && params.signupHosted && params.platform === 'whatsapp'
+			!useHeadless && params.signupHosted && params.platform === 'whatsapp'
 		);
 
 		const res = await this.client.connect.getConnectUrl({
@@ -281,15 +281,16 @@ export class ZernioChannelProvider implements ChannelProvider {
 				redirect_url: redirectUrl.toString(),
 				...(isRealZernioAccountId ? { reconnectAccountId: params.reconnectAccountId } : {}),
 				...(params.oauthAppId ? { oauthAppId: params.oauthAppId } : {}),
-				...(useHeadlessFacebook ? { headless: true } : {}),
-				...(useHostedWhatsApp
-					? {
-							signup: 'hosted',
-							...(params.brandName ? { brandName: params.brandName } : {}),
-							...(params.primaryColor ? { primaryColor: params.primaryColor } : {}),
-							...(params.language ? { language: params.language } : {})
-						}
-					: {})
+				...(useHeadless
+					? { headless: true }
+					: useHostedWhatsApp
+						? {
+								signup: 'hosted',
+								...(params.brandName ? { brandName: params.brandName } : {}),
+								...(params.primaryColor ? { primaryColor: params.primaryColor } : {}),
+								...(params.language ? { language: params.language } : {})
+							}
+						: { welcome: false })
 			}
 		});
 
@@ -361,6 +362,85 @@ export class ZernioChannelProvider implements ChannelProvider {
 			account.selectedPageName?.trim() || account.displayName?.trim() || 'Messenger';
 		const handleOrPhone =
 			account.username?.trim() || account.selectedPageName?.trim() || account.accountId;
+
+		return {
+			externalAccountId: account.accountId,
+			displayName,
+			handleOrPhone
+		};
+	}
+
+	async listPendingWhatsAppPhones(params: {
+		profileId: string;
+		tempToken: string;
+		connectToken?: string;
+	}): Promise<{ phones: ExternalWhatsAppPhone[] }> {
+		const res = await this.client.connect.listWhatsAppPhoneNumbers({
+			query: { profileId: params.profileId },
+			headers: {
+				'X-Temp-Token': params.tempToken,
+				...(params.connectToken ? { 'X-Connect-Token': params.connectToken } : {})
+			}
+		});
+		if (res.error && !res.data) {
+			throw new Error('No se pudieron consultar los números de WhatsApp Business');
+		}
+
+		const phones: ExternalWhatsAppPhone[] = [];
+		for (const item of res.data?.phoneNumbers ?? []) {
+			if (!item.id || !item.wabaId) continue;
+			phones.push({
+				phoneNumberId: item.id,
+				wabaId: item.wabaId,
+				displayPhoneNumber: item.display_phone_number?.trim() || item.id,
+				...(item.verified_name ? { verifiedName: item.verified_name } : {}),
+				...(item.wabaName ? { wabaName: item.wabaName } : {}),
+				...(item.quality_rating ? { qualityRating: item.quality_rating } : {})
+			});
+		}
+
+		return { phones };
+	}
+
+	async selectPendingWhatsAppPhone(params: {
+		profileId: string;
+		phoneNumberId: string;
+		wabaId: string;
+		tempToken: string;
+		connectToken?: string;
+		userProfile?: { id?: string; name?: string; profilePicture?: string };
+	}): Promise<SelectedChannelAccount> {
+		const res = await this.client.connect.completeWhatsAppPhoneSelection({
+			body: {
+				profileId: params.profileId,
+				phoneNumberId: params.phoneNumberId,
+				wabaId: params.wabaId,
+				...(params.userProfile ? { userProfile: params.userProfile } : {})
+			},
+			headers: {
+				'X-Temp-Token': params.tempToken,
+				...(params.connectToken ? { 'X-Connect-Token': params.connectToken } : {})
+			}
+		});
+		const payload = res.data as
+			| {
+					account?: {
+						accountId?: string;
+						displayName?: string;
+						username?: string;
+						selectedPhoneNumber?: string;
+					};
+			  }
+			| undefined;
+		const account = payload?.account;
+		if (!account?.accountId) {
+			throw new Error('No se pudo completar la selección del número de WhatsApp');
+		}
+
+		const displayName =
+			account.displayName?.trim() || account.selectedPhoneNumber?.trim() || 'WhatsApp';
+		const handleOrPhone =
+			account.username?.trim() || account.selectedPhoneNumber?.trim() || account.accountId;
 
 		return {
 			externalAccountId: account.accountId,

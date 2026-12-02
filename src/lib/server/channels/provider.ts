@@ -20,6 +20,15 @@ export interface ExternalFacebookPage {
 	category?: string;
 }
 
+export interface ExternalWhatsAppPhone {
+	phoneNumberId: string;
+	wabaId: string;
+	displayPhoneNumber: string;
+	verifiedName?: string;
+	wabaName?: string;
+	qualityRating?: string;
+}
+
 export interface GetConnectUrlInput {
 	profileId: string;
 	platform: Platform;
@@ -285,6 +294,19 @@ export interface ChannelProvider {
 		tempToken: string;
 		userProfile: { id?: string; name?: string; profilePicture?: string };
 		scopes?: string;
+	}): Promise<SelectedChannelAccount>;
+	listPendingWhatsAppPhones(params: {
+		profileId: string;
+		tempToken: string;
+		connectToken?: string;
+	}): Promise<{ phones: ExternalWhatsAppPhone[] }>;
+	selectPendingWhatsAppPhone(params: {
+		profileId: string;
+		phoneNumberId: string;
+		wabaId: string;
+		tempToken: string;
+		connectToken?: string;
+		userProfile?: { id?: string; name?: string; profilePicture?: string };
 	}): Promise<SelectedChannelAccount>;
 	listAccounts(profileId: string): Promise<ExternalChannelAccount[]>;
 	disconnectAccount(externalAccountId: string): Promise<void>;

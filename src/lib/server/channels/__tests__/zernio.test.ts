@@ -940,7 +940,11 @@ describe('Multi-tenant Zernio repository behaviors', () => {
 		expect(connectAdsSpy).toHaveBeenCalledWith(
 			expect.objectContaining({
 				path: { platform: 'facebook' },
-				query: expect.objectContaining({ loginMode: 'business', profileId: 'prof_1' })
+				query: expect.objectContaining({
+					loginMode: 'business',
+					profileId: 'prof_1',
+					welcome: false
+				})
 			})
 		);
 
@@ -1036,5 +1040,118 @@ describe('Multi-tenant Zernio repository behaviors', () => {
 			3,
 			expect.objectContaining({ body: expect.objectContaining({ platform: 'tiktok', status: 'paused' }) })
 		);
+	});
+
+	it('uses headless mode + welcome:false and maps WhatsApp pending phone selection on ZernioChannelProvider', async () => {
+		const getConnectUrlSpy = vi
+			.fn()
+			.mockResolvedValue({ data: { authUrl: 'https://www.facebook.com/v22.0/dialog/oauth?client_id=test' } });
+		const listWhatsAppPhoneNumbersSpy = vi.fn().mockResolvedValue({
+			data: {
+				phoneNumbers: [
+					{
+						id: 'pn_123',
+						wabaId: 'waba_456',
+						display_phone_number: '+52 55 9999 0000',
+						verified_name: 'Okeo QA',
+						wabaName: 'Okeo Business',
+						quality_rating: 'GREEN'
+					}
+				]
+			}
+		});
+		const completeWhatsAppPhoneSelectionSpy = vi.fn().mockResolvedValue({
+			data: {
+				account: {
+					accountId: 'acc_wa_999',
+					displayName: 'Okeo QA',
+					username: '+52 55 9999 0000',
+					selectedPhoneNumber: '+52 55 9999 0000'
+				}
+			}
+		});
+
+		const provider = new ZernioChannelProvider('zrn_test_key', {
+			connect: {
+				getConnectUrl: getConnectUrlSpy,
+				listWhatsAppPhoneNumbers: listWhatsAppPhoneNumbersSpy,
+				completeWhatsAppPhoneSelection: completeWhatsAppPhoneSelectionSpy
+			}
+		} as unknown as Zernio);
+
+		await provider.getConnectUrl({
+			platform: 'whatsapp',
+			profileId: 'prof_1',
+			redirectUri: 'https://app.okeo.ai/api/channels/connect/callback?sid=cs_1',
+			headless: true
+		});
+		expect(getConnectUrlSpy).toHaveBeenNthCalledWith(
+			1,
+			expect.objectContaining({
+				path: { platform: 'whatsapp' },
+				query: expect.objectContaining({
+					profileId: 'prof_1',
+					headless: true
+				})
+			})
+		);
+
+		await provider.getConnectUrl({
+			platform: 'instagram',
+			profileId: 'prof_1',
+			redirectUri: 'https://app.okeo.ai/api/channels/connect/callback?sid=cs_2',
+			headless: false
+		});
+		expect(getConnectUrlSpy).toHaveBeenNthCalledWith(
+			2,
+			expect.objectContaining({
+				path: { platform: 'instagram' },
+				query: expect.objectContaining({
+					profileId: 'prof_1',
+					welcome: false
+				})
+			})
+		);
+
+		const { phones } = await provider.listPendingWhatsAppPhones({
+			profileId: 'prof_1',
+			tempToken: 'tmp_tok_1',
+			connectToken: 'ct_tok_1'
+		});
+		expect(phones).toEqual([
+			{
+				phoneNumberId: 'pn_123',
+				wabaId: 'waba_456',
+				displayPhoneNumber: '+52 55 9999 0000',
+				verifiedName: 'Okeo QA',
+				wabaName: 'Okeo Business',
+				qualityRating: 'GREEN'
+			}
+		]);
+		expect(listWhatsAppPhoneNumbersSpy).toHaveBeenCalledWith({
+			query: { profileId: 'prof_1' },
+			headers: { 'X-Temp-Token': 'tmp_tok_1', 'X-Connect-Token': 'ct_tok_1' }
+		});
+
+		const selected = await provider.selectPendingWhatsAppPhone({
+			profileId: 'prof_1',
+			phoneNumberId: 'pn_123',
+			wabaId: 'waba_456',
+			tempToken: 'tmp_tok_1',
+			connectToken: 'ct_tok_1'
+		});
+		expect(selected).toEqual({
+			externalAccountId: 'acc_wa_999',
+			displayName: 'Okeo QA',
+			handleOrPhone: '+52 55 9999 0000'
+		});
+		expect(completeWhatsAppPhoneSelectionSpy).toHaveBeenCalledWith({
+			body: {
+				profileId: 'prof_1',
+				phoneNumberId: 'pn_123',
+				wabaId: 'waba_456'
+			},
+			headers: { 'X-Temp-Token': 'tmp_tok_1', 'X-Connect-Token': 'ct_tok_1' }
+		});
 	});
 });

@@ -9,22 +9,43 @@
 
 	let org = $derived(!data.accessDenied && 'org' in data && data.org ? data.org : null);
 	let selectedPageId = $state('');
+	let selectedPhoneId = $state('');
 	let submitting = $state(false);
 	let cancelling = $state(false);
 	let retryingConnect = $state(false);
 	let retryError = $state<string | null>(null);
 
 	$effect(() => {
-		if (data.state === 'ready' && data.pages.length === 1 && !selectedPageId) {
+		if (data.state === 'ready' && data.platform === 'facebook' && data.pages.length === 1 && !selectedPageId) {
 			selectedPageId = data.pages[0].pageId;
 		}
+		if (data.state === 'ready' && data.platform === 'whatsapp' && data.phones.length === 1 && !selectedPhoneId) {
+			selectedPhoneId = data.phones[0].phoneNumberId;
+		}
 	});
+
+	let selectedWhatsAppPhone = $derived(
+		data.state === 'ready' && data.platform === 'whatsapp'
+			? (data.phones.find((p) => p.phoneNumberId === selectedPhoneId) ?? null)
+			: null
+	);
+
+	let activePlatform = $derived(
+		'platform' in data && data.platform ? data.platform : ('facebook' as const)
+	);
+	let pageTitleLabel = $derived(
+		activePlatform === 'whatsapp'
+			? 'Conectar WhatsApp'
+			: activePlatform === 'instagram'
+				? 'Conectar Instagram'
+				: 'Conectar Messenger'
+	);
 
 	let formError = $derived(
 		retryError ?? (form && 'error' in form && typeof form.error === 'string' ? form.error : null)
 	);
 
-	async function restartFacebookConnect() {
+	async function restartChannelConnect() {
 		if (!org || retryingConnect) return;
 		retryError = null;
 		retryingConnect = true;
@@ -34,12 +55,12 @@
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
 					organizationId: org.id,
-					platform: 'facebook'
+					platform: activePlatform
 				})
 			});
 			const payload = (await res.json()) as { authUrl?: string; error?: string };
 			if (!res.ok || !payload.authUrl) {
-				retryError = payload.error ?? 'No se pudo reiniciar la conexión con Facebook.';
+				retryError = payload.error ?? 'No se pudo reiniciar la conexión del canal.';
 				return;
 			}
 			window.location.href = payload.authUrl;
@@ -52,7 +73,7 @@
 </script>
 
 <svelte:head>
-	<title>Conectar Messenger · {org ? org.name : 'okeo'}</title>
+	<title>{pageTitleLabel} · {org ? org.name : 'okeo'}</title>
 </svelte:head>
 
 {#if org}
@@ -74,14 +95,16 @@
 				{#if data.state === 'ready'}
 					<div class="flex items-center gap-2.5">
 						<span class="flex size-9 items-center justify-center rounded-xl bg-surface">
-							<ChannelIcon platform="facebook" class="size-4.5 text-ink" />
+							<ChannelIcon platform={data.platform} class="size-4.5 text-ink" />
 						</span>
 						<div>
 							<p class="text-[11px] font-medium tracking-wide text-ink-muted uppercase">
 								{data.isReconnect ? 'Reconectar canal' : 'Conectar canal'}
 							</p>
 							<h1 class="text-xl font-semibold tracking-tight text-ink">
-								Elige tu Página de Facebook
+								{data.platform === 'whatsapp'
+									? 'Elige tu número de WhatsApp Business'
+									: 'Elige tu Página de Facebook'}
 							</h1>
 						</div>
 					</div>
@@ -90,11 +113,16 @@
 						{#if data.userDisplayName}
 							Autorizado como <strong class="font-medium text-ink">{data.userDisplayName}</strong>.
 						{/if}
-						Selecciona la Página que conectaremos a Messenger en
-						<strong class="font-medium text-ink">{currentOrg.name}</strong>.
+						{#if data.platform === 'whatsapp'}
+							Selecciona el número que conectaremos a WhatsApp en
+							<strong class="font-medium text-ink">{currentOrg.name}</strong>.
+						{:else}
+							Selecciona la Página que conectaremos a Messenger en
+							<strong class="font-medium text-ink">{currentOrg.name}</strong>.
+						{/if}
 					</p>
 
-					{#if data.truncated}
+					{#if data.platform === 'facebook' && data.truncated}
 						<p class="mt-4 rounded-lg border border-note-border bg-note-soft px-3.5 py-2.5 text-xs text-amber-ink">
 							Meta limitó la lista visible porque administras muchas Páginas. Si no ves la que buscas, revisa tus permisos de Página e inténtalo de nuevo.
 						</p>
@@ -106,71 +134,140 @@
 						</p>
 					{/if}
 
-					<form
-						method="POST"
-						action="?/selectPage"
-						use:enhance={() => {
-							submitting = true;
-							return async ({ result, update }) => {
-								submitting = false;
-								if (result.type === 'redirect') {
-									markWorkspaceViewsStale(currentOrg.slug, ['settings', 'inbox']);
-								}
-								await update();
-							};
-						}}
-						class="mt-5 space-y-5"
-					>
-						<input type="hidden" name="organizationId" value={currentOrg.id} />
+					{#if data.platform === 'whatsapp'}
+						<form
+							method="POST"
+							action="?/selectPhone"
+							use:enhance={() => {
+								submitting = true;
+								return async ({ result, update }) => {
+									submitting = false;
+									if (result.type === 'redirect') {
+										markWorkspaceViewsStale(currentOrg.slug, ['settings', 'inbox']);
+									}
+									await update();
+								};
+							}}
+							class="mt-5 space-y-5"
+						>
+							<input type="hidden" name="organizationId" value={currentOrg.id} />
+							<input type="hidden" name="wabaId" value={selectedWhatsAppPhone?.wabaId ?? ''} />
 
-						<fieldset class="space-y-2.5">
-							<legend class="visually-hidden">Páginas de Facebook disponibles</legend>
-							{#each data.pages as fbPage (fbPage.pageId)}
-								{@const checked = selectedPageId === fbPage.pageId}
-								<label
-									class="flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-4 py-3.5 transition-colors {checked
-										? 'border-ink bg-surface'
-										: 'border-border bg-canvas hover:bg-sidebar/70'}"
-								>
-									<span class="flex min-w-0 items-center gap-3">
-										<input
-											type="radio"
-											name="pageId"
-											value={fbPage.pageId}
-											bind:group={selectedPageId}
-											required
-											class="size-4 accent-cta"
-										/>
-										<span class="min-w-0">
-											<span class="block truncate text-sm font-medium text-ink">
-												{fbPage.name}
-											</span>
-											<span class="block truncate text-xs text-ink-muted">
-												{fbPage.username ? `@${fbPage.username}` : 'Sin usuario público'}
-												{fbPage.category ? ` · ${fbPage.category}` : ''}
+							<fieldset class="space-y-2.5">
+								<legend class="visually-hidden">Números de WhatsApp disponibles</legend>
+								{#each data.phones as waPhone (waPhone.phoneNumberId)}
+									{@const checked = selectedPhoneId === waPhone.phoneNumberId}
+									<label
+										class="flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-4 py-3.5 transition-colors {checked
+											? 'border-ink bg-surface'
+											: 'border-border bg-canvas hover:bg-sidebar/70'}"
+									>
+										<span class="flex min-w-0 items-center gap-3">
+											<input
+												type="radio"
+												name="phoneNumberId"
+												value={waPhone.phoneNumberId}
+												bind:group={selectedPhoneId}
+												required
+												class="size-4 accent-cta"
+											/>
+											<span class="min-w-0">
+												<span class="block truncate text-sm font-medium text-ink">
+													{waPhone.verifiedName || waPhone.displayPhoneNumber}
+												</span>
+												<span class="block truncate text-xs text-ink-muted">
+													{waPhone.displayPhoneNumber}
+													{waPhone.wabaName ? ` · ${waPhone.wabaName}` : ''}
+												</span>
 											</span>
 										</span>
-									</span>
-									{#if checked}
-										<Check class="size-4 shrink-0 text-sage-ink" aria-hidden="true" />
-									{/if}
-								</label>
-							{/each}
-						</fieldset>
+										{#if checked}
+											<Check class="size-4 shrink-0 text-sage-ink" aria-hidden="true" />
+										{/if}
+									</label>
+								{/each}
+							</fieldset>
 
-						<button
-							type="submit"
-							disabled={!selectedPageId || submitting || cancelling}
-							class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-cta px-4 text-sm font-medium text-white transition-colors hover:bg-cta-hover disabled:opacity-50"
+							<button
+								type="submit"
+								disabled={!selectedPhoneId || submitting || cancelling}
+								class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-cta px-4 text-sm font-medium text-white transition-colors hover:bg-cta-hover disabled:opacity-50"
+							>
+								{#if submitting}
+									<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+									<span>Conectando número...</span>
+								{:else}
+									<span>Conectar número</span>
+								{/if}
+							</button>
+						</form>
+					{:else}
+						<form
+							method="POST"
+							action="?/selectPage"
+							use:enhance={() => {
+								submitting = true;
+								return async ({ result, update }) => {
+									submitting = false;
+									if (result.type === 'redirect') {
+										markWorkspaceViewsStale(currentOrg.slug, ['settings', 'inbox']);
+									}
+									await update();
+								};
+							}}
+							class="mt-5 space-y-5"
 						>
-							{#if submitting}
-								<Loader2 class="size-4 animate-spin" aria-hidden="true" />
-								<span>Conectando página...</span>
-							{:else}
-								<span>Conectar página</span>
-							{/if}
-						</button>
-					</form>
+							<input type="hidden" name="organizationId" value={currentOrg.id} />
+
+							<fieldset class="space-y-2.5">
+								<legend class="visually-hidden">Páginas de Facebook disponibles</legend>
+								{#each data.pages as fbPage (fbPage.pageId)}
+									{@const checked = selectedPageId === fbPage.pageId}
+									<label
+										class="flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-4 py-3.5 transition-colors {checked
+											? 'border-ink bg-surface'
+											: 'border-border bg-canvas hover:bg-sidebar/70'}"
+									>
+										<span class="flex min-w-0 items-center gap-3">
+											<input
+												type="radio"
+												name="pageId"
+												value={fbPage.pageId}
+												bind:group={selectedPageId}
+												required
+												class="size-4 accent-cta"
+											/>
+											<span class="min-w-0">
+												<span class="block truncate text-sm font-medium text-ink">
+													{fbPage.name}
+												</span>
+												<span class="block truncate text-xs text-ink-muted">
+													{fbPage.username ? `@${fbPage.username}` : 'Sin usuario público'}
+													{fbPage.category ? ` · ${fbPage.category}` : ''}
+												</span>
+											</span>
+										</span>
+										{#if checked}
+											<Check class="size-4 shrink-0 text-sage-ink" aria-hidden="true" />
+										{/if}
+									</label>
+								{/each}
+							</fieldset>
+
+							<button
+								type="submit"
+								disabled={!selectedPageId || submitting || cancelling}
+								class="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-cta px-4 text-sm font-medium text-white transition-colors hover:bg-cta-hover disabled:opacity-50"
+							>
+								{#if submitting}
+									<Loader2 class="size-4 animate-spin" aria-hidden="true" />
+									<span>Conectando página...</span>
+								{:else}
+									<span>Conectar página</span>
+								{/if}
+							</button>
+						</form>
+					{/if}
 
 					<form
 						method="POST"
@@ -198,14 +295,16 @@
 							<Check class="size-5" aria-hidden="true" />
 						</span>
 						<h1 class="mt-4 text-xl font-semibold tracking-tight text-ink">
-							Messenger conectado
+							{data.platform === 'whatsapp' ? 'WhatsApp conectado' : 'Messenger conectado'}
 						</h1>
 						<p class="mt-2 text-sm leading-relaxed text-ink-secondary">
-							La Página <strong class="font-medium text-ink">{data.channelName}</strong>
+							{data.platform === 'whatsapp' ? 'El número' : 'La Página'}
+							<strong class="font-medium text-ink">{data.channelName}</strong>
 							{#if data.channelHandle}
 								({data.channelHandle})
 							{/if}
-							ya está activa en <strong class="font-medium text-ink">{currentOrg.name}</strong> y lista para recibir mensajes en tu Inbox.
+							ya está {data.platform === 'whatsapp' ? 'activo' : 'activa'} en
+							<strong class="font-medium text-ink">{currentOrg.name}</strong> y listo para recibir mensajes en tu Inbox.
 						</p>
 
 						<div class="mt-6 flex w-full flex-col gap-2.5 sm:flex-row">
@@ -229,11 +328,18 @@
 							<AlertCircle class="size-5" aria-hidden="true" />
 						</span>
 						<h1 class="mt-4 text-xl font-semibold tracking-tight text-ink">
-							No encontramos Páginas disponibles
+							{data.platform === 'whatsapp'
+								? 'No encontramos números disponibles'
+								: 'No encontramos Páginas disponibles'}
 						</h1>
 						<p class="mt-2 text-sm leading-relaxed text-ink-secondary">
-							Tu cuenta autorizó el acceso, pero no recibimos Páginas de Facebook administradas con permisos de mensajería.
-							En Meta, asegúrate de marcar al menos una Página antes de continuar.
+							{#if data.platform === 'whatsapp'}
+								Tu cuenta autorizó el acceso, pero no recibimos números de WhatsApp Business disponibles.
+								En Meta, asegúrate de seleccionar o registrar al menos un número antes de continuar.
+							{:else}
+								Tu cuenta autorizó el acceso, pero no recibimos Páginas de Facebook administradas con permisos de mensajería.
+								En Meta, asegúrate de marcar al menos una Página antes de continuar.
+							{/if}
 						</p>
 						{#if formError}
 							<p class="mt-4 w-full rounded-lg border border-note-border bg-note-soft px-3.5 py-2.5 text-xs text-amber-ink">
@@ -244,7 +350,7 @@
 							<button
 								type="button"
 								disabled={retryingConnect}
-								onclick={restartFacebookConnect}
+								onclick={restartChannelConnect}
 								class="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-cta px-4 text-xs font-medium text-white transition-colors hover:bg-cta-hover disabled:opacity-50"
 							>
 								<RefreshCw class="size-3.5" aria-hidden="true" />
@@ -321,7 +427,7 @@
 							<button
 								type="button"
 								disabled={retryingConnect}
-								onclick={restartFacebookConnect}
+								onclick={restartChannelConnect}
 								class="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-cta px-4 text-xs font-medium text-white transition-colors hover:bg-cta-hover disabled:opacity-50"
 							>
 								<RefreshCw class="size-3.5" aria-hidden="true" />

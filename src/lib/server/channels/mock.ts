@@ -13,6 +13,7 @@ import {
 	type ExternalPostResult,
 	type ExternalPostSummary,
 	type ExternalReviewSummary,
+	type ExternalWhatsAppPhone,
 	type GetConnectUrlInput,
 	type MediaPresignInput,
 	type MediaPresignResult,
@@ -43,6 +44,25 @@ const MOCK_FACEBOOK_PAGES: ExternalFacebookPage[] = [
 	}
 ];
 
+const MOCK_WHATSAPP_PHONES: ExternalWhatsAppPhone[] = [
+	{
+		phoneNumberId: 'wa_phone_mock_ventas',
+		wabaId: 'waba_mock_okeo_1',
+		displayPhoneNumber: '+52 55 1234 5678',
+		verifiedName: 'Okeo Ventas',
+		wabaName: 'Okeo.ai Business',
+		qualityRating: 'GREEN'
+	},
+	{
+		phoneNumberId: 'wa_phone_mock_soporte',
+		wabaId: 'waba_mock_okeo_1',
+		displayPhoneNumber: '+52 55 8765 4321',
+		verifiedName: 'Okeo Soporte',
+		wabaName: 'Okeo.ai Business',
+		qualityRating: 'GREEN'
+	}
+];
+
 export class MockChannelProvider implements ChannelProvider {
 	async createProfile(orgName: string): Promise<{ profileId: string }> {
 		const slug = orgName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24);
@@ -64,6 +84,15 @@ export class MockChannelProvider implements ChannelProvider {
 				'userProfile',
 				encodeURIComponent(JSON.stringify({ id: 'fb_user_mock_1', name: 'Equipo Okeo' }))
 			);
+			return { authUrl: url.toString() };
+		}
+
+		if (params.headless && params.platform === 'whatsapp') {
+			url.searchParams.set('step', 'select_phone');
+			url.searchParams.set('platform', 'whatsapp');
+			url.searchParams.set('profileId', params.profileId);
+			url.searchParams.set('tempToken', 'mock_temp_wa_token');
+			url.searchParams.set('connect_token', 'mock_wa_connect_token');
 			return { authUrl: url.toString() };
 		}
 
@@ -100,6 +129,37 @@ export class MockChannelProvider implements ChannelProvider {
 		const handleOrPhone = matched?.username ?? params.pageId;
 		return {
 			externalAccountId: `acc_mock_facebook_${params.pageId}`,
+			displayName,
+			handleOrPhone
+		};
+	}
+
+	async listPendingWhatsAppPhones(params: {
+		profileId: string;
+		tempToken: string;
+		connectToken?: string;
+	}): Promise<{ phones: ExternalWhatsAppPhone[] }> {
+		if (!params.tempToken) {
+			throw new Error('Token temporal faltante');
+		}
+		return { phones: MOCK_WHATSAPP_PHONES };
+	}
+
+	async selectPendingWhatsAppPhone(params: {
+		profileId: string;
+		phoneNumberId: string;
+		wabaId: string;
+		tempToken: string;
+		connectToken?: string;
+		userProfile?: { id?: string; name?: string; profilePicture?: string };
+	}): Promise<SelectedChannelAccount> {
+		const matched = MOCK_WHATSAPP_PHONES.find(
+			(p) => p.phoneNumberId === params.phoneNumberId && p.wabaId === params.wabaId
+		);
+		const displayName = matched?.verifiedName ?? 'WhatsApp';
+		const handleOrPhone = matched?.displayPhoneNumber ?? params.phoneNumberId;
+		return {
+			externalAccountId: `acc_mock_whatsapp_${params.phoneNumberId}`,
 			displayName,
 			handleOrPhone
 		};

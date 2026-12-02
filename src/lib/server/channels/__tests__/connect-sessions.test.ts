@@ -199,16 +199,49 @@ describe('Provider config & Mock headless Messenger flow', () => {
 		expect(fb.brandName).toBeUndefined();
 
 		const wa = getChannelConnectOptions('whatsapp');
-		expect(wa.headless).toBe(false);
-		expect(wa.signupHosted).toBe(true);
-		expect(wa.brandName).toBe('Okeo');
-		expect(wa.primaryColor).toBe('#30312E');
-		expect(wa.language).toBe('es');
+		expect(wa.headless).toBe(true);
+		expect(wa.signupHosted).toBe(false);
+		expect(wa.brandName).toBeUndefined();
 
 		const ig = getChannelConnectOptions('instagram');
 		expect(ig.headless).toBe(false);
 		expect(ig.signupHosted).toBe(false);
 		expect(ig.brandName).toBeUndefined();
+	});
+
+	it('runs end-to-end MockChannelProvider headless WhatsApp phone discovery & selection', async () => {
+		const provider = new MockChannelProvider();
+		const { authUrl } = await provider.getConnectUrl({
+			profileId: 'prof_mock_1',
+			platform: 'whatsapp',
+			redirectUri: 'https://app.okeo.ai/api/channels/connect/callback?sid=cs_wa_1',
+			headless: true
+		});
+
+		const callbackUrl = new URL(authUrl);
+		expect(callbackUrl.searchParams.get('step')).toBe('select_phone');
+		expect(callbackUrl.searchParams.get('platform')).toBe('whatsapp');
+		const tempToken = callbackUrl.searchParams.get('tempToken') ?? '';
+		const connectToken = callbackUrl.searchParams.get('connect_token') ?? '';
+		expect(tempToken).toBe('mock_temp_wa_token');
+		expect(connectToken).toBe('mock_wa_connect_token');
+
+		const { phones } = await provider.listPendingWhatsAppPhones({
+			profileId: 'prof_mock_1',
+			tempToken,
+			connectToken
+		});
+		expect(phones.length).toBeGreaterThanOrEqual(2);
+
+		const selected = await provider.selectPendingWhatsAppPhone({
+			profileId: 'prof_mock_1',
+			phoneNumberId: phones[0].phoneNumberId,
+			wabaId: phones[0].wabaId,
+			tempToken,
+			connectToken
+		});
+		expect(selected.externalAccountId).toBe(`acc_mock_whatsapp_${phones[0].phoneNumberId}`);
+		expect(selected.handleOrPhone).toBe(phones[0].displayPhoneNumber);
 	});
 
 	it('runs end-to-end MockChannelProvider headless page discovery & selection', async () => {

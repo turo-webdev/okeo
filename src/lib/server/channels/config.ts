@@ -33,8 +33,12 @@ export function isFacebookHeadlessEnabled(): boolean {
 	return parseBoolEnv(env.CHANNEL_HEADLESS_FACEBOOK, true);
 }
 
+export function isWhatsAppHeadlessEnabled(): boolean {
+	return parseBoolEnv(env.CHANNEL_HEADLESS_WHATSAPP, true);
+}
+
 export function isWhatsAppHostedSignupEnabled(): boolean {
-	return parseBoolEnv(env.CHANNEL_WHATSAPP_HOSTED_SIGNUP, true);
+	return parseBoolEnv(env.CHANNEL_WHATSAPP_HOSTED_SIGNUP, false);
 }
 
 export function getConfiguredOAuthAppId(platform: Platform): string | undefined {
@@ -43,6 +47,21 @@ export function getConfiguredOAuthAppId(platform: Platform): string | undefined 
 	}
 	if (platform === 'instagram') {
 		return env.ZERNIO_INSTAGRAM_OAUTH_APP_ID?.trim() || undefined;
+	}
+	if (platform === 'whatsapp') {
+		return env.ZERNIO_WHATSAPP_OAUTH_APP_ID?.trim() || undefined;
+	}
+	if (platform === 'tiktok') {
+		return env.ZERNIO_TIKTOK_OAUTH_APP_ID?.trim() || undefined;
+	}
+	if (platform === 'youtube') {
+		return env.ZERNIO_YOUTUBE_OAUTH_APP_ID?.trim() || undefined;
+	}
+	if (platform === 'linkedin') {
+		return env.ZERNIO_LINKEDIN_OAUTH_APP_ID?.trim() || undefined;
+	}
+	if (platform === 'googlebusiness') {
+		return env.ZERNIO_GOOGLEBUSINESS_OAUTH_APP_ID?.trim() || undefined;
 	}
 	return undefined;
 }
@@ -80,11 +99,16 @@ export function getChannelConnectOptions(platform: Platform): ChannelConnectOpti
 				language: OKEO_CONNECT_BRANDING.language
 			};
 		}
+		return {
+			headless: isWhatsAppHeadlessEnabled(),
+			oauthAppId: getConfiguredOAuthAppId('whatsapp'),
+			signupHosted: false
+		};
 	}
 
 	return {
 		headless: false,
-		oauthAppId: undefined,
+		oauthAppId: getConfiguredOAuthAppId(platform),
 		signupHosted: false
 	};
 }

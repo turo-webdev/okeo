@@ -11,18 +11,139 @@ import {
 	failChannelConnectSession,
 	getChannelConnectSession,
 	isConnectSessionExpired,
-	revertConnectSessionToPendingSelection
+	revertConnectSessionToPendingSelection,
+	type EncryptedProviderPayload
 } from '$lib/server/channels/connect-sessions';
+import type { SelectedChannelAccount } from '$lib/server/channels/provider';
 import { getOAuthStateSecret } from '$lib/server/channels/state';
 import { getChannelProvider } from '$lib/server/channels/zernio';
 import { requireMemberForAction } from '$lib/server/crm/actions';
 import { listWorkspaceChannels, upsertConnectedChannel } from '$lib/server/crm/repository';
-import { hasMinRole } from '$lib/types/domain';
+import { hasMinRole, type Organization } from '$lib/types/domain';
+import { formatPlatformLabel } from '$lib/utils/format';
 
 const selectFacebookPageSchema = z.object({
 	organizationId: z.string().min(1),
 	pageId: z.string().trim().min(1, 'Selecciona una Página de Facebook').max(120)
 });
+
+const selectWhatsAppPhoneSchema = z.object({
+	organizationId: z.string().min(1),
+	phoneNumberId: z.string().trim().min(1, 'Selecciona un número de WhatsApp').max(120),
+	wabaId: z.string().trim().min(1, 'Falta el identificador de cuenta WhatsApp Business').max(120)
+});
+
+async function completePendingSelection(params: {
+	sessionId: string;
+	org: Organization;
+	userId: string;
+	platform: 'facebook' | 'whatsapp';
+	locals: App.Locals;
+	completeWithProvider: (payload: EncryptedProviderPayload) => Promise<SelectedChannelAccount>;
+	providerFailMessage: string;
+}) {
+	const session = await getChannelConnectSession(params.sessionId);
+	if (
+		!session ||
+		session.organizationId !== params.org.id ||
+		session.userId !== params.userId ||
+		session.platform !== params.platform
+	) {
+		return fail(404, { error: 'Sesión de conexión no encontrada o no autorizada.' });
+	}
+
+	if (session.status === 'completed') {
+		throw redirect(303, `/${params.org.slug}/settings/channels/connect/${session.id}`);
+	}
+
+	if (isConnectSessionExpired(session)) {
+		await expireChannelConnectSession(session.id);
+		return fail(410, {
+			error: 'La sesión de conexión expiró. Inicia el proceso nuevamente.'
+		});
+	}
+
+	if (!canOrganizationConnectRealChannels(params.org)) {
+		return fail(402, {
+			error: 'Activa tu plan ($9 USD/canal/mes) en Configuración → Plan para conectar canales reales.'
+		});
+	}
+
+	const channels = await listWorkspaceChannels(params.org.id, params.locals);
+	const targetChannel = session.targetChannelId
+		? channels.find((c) => c.id === session.targetChannelId)
+		: undefined;
+	const activeCount = channels.filter((c) => c.status === 'active').length;
+	const needsNewSlot = !targetChannel || targetChannel.status !== 'active';
+	if (needsNewSlot && activeCount >= params.org.channel_slots) {
+		return fail(403, {
+			error: 'Alcanzaste el límite de canales contratados en este workspace.'
+		});
+	}
+
+	const claimed = await claimConnectSessionForCompletion({
+		sessionId: session.id,
+		expectedStatus: 'pending_selection'
+	});
+	if (!claimed || !claimed.encryptedProviderPayload) {
+		return fail(409, {
+			error: 'Ya estamos completando esta conexión. Espera un momento o recarga la página.'
+		});
+	}
+
+	let secret: string;
+	try {
+		secret = getOAuthStateSecret();
+	} catch {
+		await revertConnectSessionToPendingSelection(session.id);
+		return fail(503, { error: 'Servicio de conexión no disponible temporalmente.' });
+	}
+
+	const payload = await decryptProviderPayload(claimed.encryptedProviderPayload, secret);
+	if (!payload) {
+		await failChannelConnectSession({
+			sessionId: session.id,
+			errorCode: 'connect_session_invalid'
+		});
+		return fail(400, { error: 'La sesión de conexión ya no es válida. Inicia de nuevo.' });
+	}
+
+	let selected: SelectedChannelAccount;
+	try {
+		selected = await params.completeWithProvider(payload);
+	} catch (err) {
+		console.error('[channels/connect/picker] selection failed:', err);
+		await revertConnectSessionToPendingSelection(session.id);
+		return fail(502, { error: params.providerFailMessage });
+	}
+
+	const upsertResult = await upsertConnectedChannel(
+		{
+			organizationId: params.org.id,
+			platform: params.platform,
+			externalAccountId: selected.externalAccountId,
+			displayName: selected.displayName,
+			handleOrPhone: selected.handleOrPhone,
+			channelId: session.targetChannelId ?? undefined
+		},
+		params.locals
+	);
+
+	if (!upsertResult.ok) {
+		await failChannelConnectSession({
+			sessionId: session.id,
+			errorCode: upsertResult.code.toLowerCase()
+		});
+		return fail(409, { error: upsertResult.error });
+	}
+
+	await completeChannelConnectSession({
+		sessionId: session.id,
+		connectedChannelId: upsertResult.channel.id
+	});
+
+	throw redirect(303, `/${params.org.slug}/settings/channels/connect/${session.id}`);
+}
 
 export const load: PageServerLoad = async ({ parent, params }) => {
 	const parentData = await parent();
@@ -48,7 +169,7 @@ export const load: PageServerLoad = async ({ parent, params }) => {
 		return {
 			state: 'completed' as const,
 			platform: session.platform,
-			channelName: connected?.display_name ?? 'Messenger',
+			channelName: connected?.display_name ?? formatPlatformLabel(session.platform),
 			channelHandle: connected?.handle_or_phone ?? ''
 		};
 	}
@@ -105,6 +226,31 @@ export const load: PageServerLoad = async ({ parent, params }) => {
 	}
 
 	try {
+		if (session.platform === 'whatsapp') {
+			const { phones } = await getChannelProvider().listPendingWhatsAppPhones({
+				profileId: parentData.org.zernio_profile_id,
+				tempToken: payload.tempToken,
+				connectToken: payload.connectToken
+			});
+
+			if (phones.length === 0) {
+				return {
+					state: 'empty' as const,
+					platform: 'whatsapp' as const,
+					userDisplayName: payload.userProfile?.name ?? ''
+				};
+			}
+
+			return {
+				state: 'ready' as const,
+				sessionId: session.id,
+				platform: 'whatsapp' as const,
+				isReconnect: Boolean(session.targetChannelId),
+				userDisplayName: payload.userProfile?.name ?? '',
+				phones
+			};
+		}
+
 		const { pages, truncated } = await getChannelProvider().listPendingFacebookPages({
 			profileId: parentData.org.zernio_profile_id,
 			tempToken: payload.tempToken
@@ -128,10 +274,10 @@ export const load: PageServerLoad = async ({ parent, params }) => {
 			truncated
 		};
 	} catch (err) {
-		console.error('[channels/connect/picker] listPendingFacebookPages failed:', err);
+		console.error('[channels/connect/picker] list pending failed:', err);
 		return {
 			state: 'load_error' as const,
-			platform: 'facebook' as const
+			platform: session.platform === 'whatsapp' ? ('whatsapp' as const) : ('facebook' as const)
 		};
 	}
 };
@@ -152,115 +298,57 @@ export const actions: Actions = {
 			});
 		}
 
-		const session = await getChannelConnectSession(params.sessionId);
-		if (
-			!session ||
-			session.organizationId !== org.id ||
-			session.userId !== user.id ||
-			session.platform !== 'facebook'
-		) {
-			return fail(404, { error: 'Sesión de conexión no encontrada o no autorizada.' });
-		}
-
-		if (session.status === 'completed') {
-			throw redirect(303, `/${org.slug}/settings/channels/connect/${session.id}`);
-		}
-
-		if (isConnectSessionExpired(session)) {
-			await expireChannelConnectSession(session.id);
-			return fail(410, {
-				error: 'La sesión de conexión expiró. Inicia el proceso nuevamente.'
-			});
-		}
-
-		if (!canOrganizationConnectRealChannels(org)) {
-			return fail(402, {
-				error: 'Activa tu plan ($9 USD/canal/mes) en Configuración → Plan para conectar canales reales.'
-			});
-		}
-
-		const channels = await listWorkspaceChannels(org.id, locals);
-		const targetChannel = session.targetChannelId
-			? channels.find((c) => c.id === session.targetChannelId)
-			: undefined;
-		const activeCount = channels.filter((c) => c.status === 'active').length;
-		const needsNewSlot = !targetChannel || targetChannel.status !== 'active';
-		if (needsNewSlot && activeCount >= org.channel_slots) {
-			return fail(403, {
-				error: 'Alcanzaste el límite de canales contratados en este workspace.'
-			});
-		}
-
-		const claimed = await claimConnectSessionForCompletion({
-			sessionId: session.id,
-			expectedStatus: 'pending_selection'
+		return completePendingSelection({
+			sessionId: params.sessionId,
+			org,
+			userId: user.id,
+			platform: 'facebook',
+			locals,
+			providerFailMessage: 'No pudimos conectar esa Página de Facebook. Intenta de nuevo.',
+			completeWithProvider: (payload) =>
+				getChannelProvider().selectPendingFacebookPage({
+					profileId: org.zernio_profile_id,
+					pageId: parsed.data.pageId,
+					tempToken: payload.tempToken,
+					userProfile: payload.userProfile ?? {},
+					scopes: payload.scopes
+				})
 		});
-		if (!claimed || !claimed.encryptedProviderPayload) {
-			return fail(409, {
-				error: 'Ya estamos completando esta conexión. Espera un momento o recarga la página.'
-			});
-		}
+	},
 
-		let secret: string;
-		try {
-			secret = getOAuthStateSecret();
-		} catch {
-			await revertConnectSessionToPendingSelection(session.id);
-			return fail(503, { error: 'Servicio de conexión no disponible temporalmente.' });
-		}
-
-		const payload = await decryptProviderPayload(claimed.encryptedProviderPayload, secret);
-		if (!payload) {
-			await failChannelConnectSession({
-				sessionId: session.id,
-				errorCode: 'connect_session_invalid'
-			});
-			return fail(400, { error: 'La sesión de conexión ya no es válida. Inicia de nuevo.' });
-		}
-
-		let selected: { externalAccountId: string; displayName: string; handleOrPhone: string };
-		try {
-			selected = await getChannelProvider().selectPendingFacebookPage({
-				profileId: org.zernio_profile_id,
-				pageId: parsed.data.pageId,
-				tempToken: payload.tempToken,
-				userProfile: payload.userProfile ?? {},
-				scopes: payload.scopes
-			});
-		} catch (err) {
-			console.error('[channels/connect/picker] selectPendingFacebookPage failed:', err);
-			await revertConnectSessionToPendingSelection(session.id);
-			return fail(502, {
-				error: 'No pudimos conectar esa Página de Facebook. Intenta de nuevo.'
-			});
-		}
-
-		const upsertResult = await upsertConnectedChannel(
-			{
-				organizationId: org.id,
-				platform: 'facebook',
-				externalAccountId: selected.externalAccountId,
-				displayName: selected.displayName,
-				handleOrPhone: selected.handleOrPhone,
-				channelId: session.targetChannelId ?? undefined
-			},
-			locals
-		);
-
-		if (!upsertResult.ok) {
-			await failChannelConnectSession({
-				sessionId: session.id,
-				errorCode: upsertResult.code.toLowerCase()
-			});
-			return fail(409, { error: upsertResult.error });
-		}
-
-		await completeChannelConnectSession({
-			sessionId: session.id,
-			connectedChannelId: upsertResult.channel.id
+	selectPhone: async ({ request, params, locals }) => {
+		const { user, org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
+		const fd = await request.formData();
+		const parsed = selectWhatsAppPhoneSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			phoneNumberId: fd.get('phoneNumberId'),
+			wabaId: fd.get('wabaId')
 		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, {
+				error: parsed.success
+					? 'Workspace inválido'
+					: (parsed.error.issues[0]?.message ?? 'Selecciona un número de WhatsApp')
+			});
+		}
 
-		throw redirect(303, `/${org.slug}/settings/channels/connect/${session.id}`);
+		return completePendingSelection({
+			sessionId: params.sessionId,
+			org,
+			userId: user.id,
+			platform: 'whatsapp',
+			locals,
+			providerFailMessage: 'No pudimos conectar ese número de WhatsApp. Intenta de nuevo.',
+			completeWithProvider: (payload) =>
+				getChannelProvider().selectPendingWhatsAppPhone({
+					profileId: org.zernio_profile_id,
+					phoneNumberId: parsed.data.phoneNumberId,
+					wabaId: parsed.data.wabaId,
+					tempToken: payload.tempToken,
+					connectToken: payload.connectToken,
+					userProfile: payload.userProfile
+				})
+		});
 	},
 
 	cancel: async ({ params, locals }) => {

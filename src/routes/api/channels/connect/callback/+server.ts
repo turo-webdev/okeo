@@ -47,6 +47,14 @@ function mapProviderCallbackError(rawError: string): {
 	if (normalized === 'no_facebook_pages') {
 		return { cancelled: false, code: 'no_facebook_pages' };
 	}
+	if (
+		normalized === 'whatsapp_coexistence_not_registered' ||
+		normalized === 'one_whatsapp_per_profile' ||
+		normalized === 'whatsapp_number_already_connected' ||
+		normalized === 'whatsapp_number_pinned_to_profile'
+	) {
+		return { cancelled: false, code: normalized };
+	}
 	return { cancelled: false, code: 'provider_error' };
 }
 
@@ -125,18 +133,26 @@ export const GET: RequestHandler = async (event) => {
 	const tempTokenParam = event.url.searchParams.get('tempToken')?.trim();
 	const accountIdParam = event.url.searchParams.get('accountId')?.trim();
 
-	// Flujo headless de Messenger / Facebook Page Picker: cifrar credenciales en servidor y continuar dentro de Okeo.
-	if (
+	// Flujo headless de Messenger / WhatsApp: cifrar credenciales temporales en servidor y continuar dentro de Okeo.
+	const isPendingSelection =
 		stepParam === 'select_page' ||
-		(session.platform === 'facebook' && Boolean(tempTokenParam) && !accountIdParam)
-	) {
+		stepParam === 'select_phone' ||
+		stepParam === 'select_phone_number' ||
+		((session.platform === 'facebook' || session.platform === 'whatsapp') &&
+			Boolean(tempTokenParam) &&
+			!accountIdParam);
+
+	if (isPendingSelection) {
 		if (session.status === 'pending_selection' || session.status === 'completed') {
 			throw redirect(303, `/${org.slug}/settings/channels/connect/${session.id}`);
 		}
 		if (session.status !== 'initiated') {
 			throw redirect(303, `/${org.slug}/settings?panel=canales&error=connect_session_invalid`);
 		}
-		if (session.platform !== 'facebook' || !tempTokenParam) {
+		const validPlatformForStep =
+			(session.platform === 'facebook' && stepParam !== 'select_phone' && stepParam !== 'select_phone_number') ||
+			(session.platform === 'whatsapp' && stepParam !== 'select_page');
+		if (!validPlatformForStep || !tempTokenParam) {
 			await failChannelConnectSession({
 				sessionId: session.id,
 				errorCode: 'connect_session_invalid'
