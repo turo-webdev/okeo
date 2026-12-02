@@ -123,17 +123,18 @@ export async function pgUpdateContentPost(
 	if (params.timezone !== undefined) patch.timezone = params.timezone;
 	if (params.externalPostId !== undefined) patch.external_post_id = params.externalPostId;
 	if (params.publishError !== undefined) patch.publish_error = params.publishError;
+	const effectiveStatus = params.status ?? existing.status;
+	if (params.scheduledAt !== undefined) {
+		patch.scheduled_at = params.scheduledAt;
+	}
 	if (params.status !== undefined) {
 		patch.status = params.status;
 		if (params.status === 'published' && !existing.published_at) {
 			patch.published_at = nowIso;
 		}
-		if (params.status === 'draft') {
-			patch.scheduled_at = null;
-		}
 	}
-	if (params.scheduledAt !== undefined) {
-		patch.scheduled_at = params.scheduledAt;
+	if (effectiveStatus === 'draft' || effectiveStatus === 'published') {
+		patch.scheduled_at = null;
 	}
 
 	const { data, error } = await supabase
@@ -464,6 +465,7 @@ export async function pgUpdateContentPostByExternalId(params: {
 		.from('content_posts')
 		.update({
 			status: params.status,
+			...(params.status === 'published' ? { scheduled_at: null } : {}),
 			published_at:
 				params.publishedAt ??
 				(params.status === 'published'

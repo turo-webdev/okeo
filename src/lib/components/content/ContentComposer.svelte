@@ -49,21 +49,28 @@
 	let customMediaUrl = $state('');
 	let scheduledDate = $state('');
 	let scheduledTime = $state('10:00');
-	let submitStatus = $state<'draft' | 'scheduled' | 'published'>('scheduled');
 	let errorMsg = $state('');
 	let submitting = $state(false);
 	let uploadingMedia = $state(false);
 	let uploadError = $state('');
 	let fileInputEl = $state<HTMLInputElement | null>(null);
+	let initializedKey = '';
 
 	$effect(() => {
+		const nextKey = `${editingPost?.id ?? 'new'}:${editingPost?.updated_at ?? ''}:${initialDay ?? ''}:${initialMediaUrl ?? ''}`;
+		if (nextKey === initializedKey) return;
+		initializedKey = nextKey;
+
 		const defaultSlot = getDefaultScheduleSlot(timezone);
 		if (editingPost) {
 			title = editingPost.title;
 			caption = editingPost.caption;
 			platform = editingPost.platform;
 			selectedMedia = editingPost.media_urls[0] ?? '';
-			const refIso = editingPost.scheduled_at ?? editingPost.published_at;
+			const refIso =
+				editingPost.status === 'published'
+					? (editingPost.published_at ?? editingPost.scheduled_at)
+					: (editingPost.scheduled_at ?? editingPost.published_at);
 			if (refIso) {
 				const dayKey = formatDayKeyInTimezone(refIso, timezone);
 				const timeKey = formatTimeInTimezone(refIso, timezone);
@@ -163,7 +170,17 @@
 		<form
 			method="POST"
 			action={editingPost ? '?/updatePost' : '?/createPost'}
-			use:enhance={() => {
+			use:enhance={({ formData, submitter }) => {
+				const chosenStatus =
+					(submitter instanceof HTMLButtonElement && submitter.value
+						? submitter.value
+						: null) ??
+					(editingPost?.status === 'published' ? 'published' : 'scheduled');
+				formData.set('status', chosenStatus);
+				formData.set(
+					'scheduledAt',
+					chosenStatus === 'scheduled' ? computedScheduledAt : ''
+				);
 				submitting = true;
 				errorMsg = '';
 				return async ({ result }) => {
@@ -191,7 +208,6 @@
 				<input type="hidden" name="channelId" value={matchedLiveChannel.id} />
 			{/if}
 			<input type="hidden" name="mediaUrl" value={activeMedia} />
-			<input type="hidden" name="status" value={submitStatus} />
 			<input type="hidden" name="scheduledAt" value={computedScheduledAt} />
 			<input type="hidden" name="timezone" value={timezone} />
 
@@ -341,76 +357,103 @@
 				{/if}
 			</div>
 
-			<!-- Schedule Date & Time -->
-			<div class="grid gap-3 sm:grid-cols-2">
-				<div>
-					<label for="post-date" class="block text-xs font-medium text-ink-secondary">
-						Fecha
-					</label>
-					<input
-						id="post-date"
-						type="date"
-						bind:value={scheduledDate}
-						class="mt-1.5 h-10 w-full rounded-xl border border-border bg-canvas px-3 text-xs font-medium text-ink"
-					/>
-				</div>
-				<div>
-					<label for="post-time" class="block text-xs font-medium text-ink-secondary">
-						Hora ({timezone})
-					</label>
-					<input
-						id="post-time"
-						type="time"
-						bind:value={scheduledTime}
-						class="mt-1.5 h-10 w-full rounded-xl border border-border bg-canvas px-3 text-xs font-medium text-ink"
-					/>
-				</div>
-			</div>
-
-			<p class="rounded-xl bg-surface px-3.5 py-2.5 text-[11px] text-ink-secondary">
-				{#if scheduledSummaryLabel}
-					Se programará para el <strong>{scheduledSummaryLabel}</strong> ({timezone}).
-				{:else}
-					Se guarda en el calendario de Okeo respetando la zona horaria <strong>{timezone}</strong>.
-				{/if}
-				Podrás promoverla como anuncio apenas quede guardada.
-			</p>
-
-			{#if errorMsg}
-				<p role="alert" class="rounded-xl bg-peach-soft px-3.5 py-2 text-xs font-medium text-amber-ink">
-					{errorMsg}
+			{#if editingPost?.status === 'published'}
+				<p class="rounded-xl bg-mint-soft/70 px-3.5 py-2.5 text-[11px] text-sage-ink">
+					Publicada el <strong>{formatScheduledSummary(editingPost.published_at ?? editingPost.created_at, timezone)}</strong> ({timezone}).
 				</p>
-			{/if}
 
-			<div class="flex flex-wrap items-center justify-between gap-2.5 pt-2">
-				<div class="flex flex-wrap items-center gap-2">
+				{#if errorMsg}
+					<p role="alert" class="rounded-xl bg-peach-soft px-3.5 py-2 text-xs font-medium text-amber-ink">
+						{errorMsg}
+					</p>
+				{/if}
+
+				<div class="flex flex-wrap items-center justify-end gap-2.5 pt-2">
 					<button
 						type="submit"
+						name="status"
+						value="published"
 						disabled={submitting}
-						onclick={() => (submitStatus = 'draft')}
-						class="h-10 rounded-full border border-border bg-canvas px-4 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+						class="h-10 rounded-full bg-cta px-5 text-xs font-semibold text-white transition-colors hover:bg-cta-hover disabled:opacity-50"
 					>
-						Guardar borrador
-					</button>
-					<button
-						type="submit"
-						disabled={submitting}
-						onclick={() => (submitStatus = 'published')}
-						class="h-10 rounded-full border border-border bg-canvas px-4 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
-					>
-						Publicar ahora
+						{submitting ? 'Guardando...' : 'Guardar cambios'}
 					</button>
 				</div>
+			{:else}
+				<!-- Schedule Date & Time -->
+				<div class="grid gap-3 sm:grid-cols-2">
+					<div>
+						<label for="post-date" class="block text-xs font-medium text-ink-secondary">
+							Fecha
+						</label>
+						<input
+							id="post-date"
+							type="date"
+							bind:value={scheduledDate}
+							class="mt-1.5 h-10 w-full rounded-xl border border-border bg-canvas px-3 text-xs font-medium text-ink"
+						/>
+					</div>
+					<div>
+						<label for="post-time" class="block text-xs font-medium text-ink-secondary">
+							Hora ({timezone})
+						</label>
+						<input
+							id="post-time"
+							type="time"
+							bind:value={scheduledTime}
+							class="mt-1.5 h-10 w-full rounded-xl border border-border bg-canvas px-3 text-xs font-medium text-ink"
+						/>
+					</div>
+				</div>
 
-				<button
-					type="submit"
-					disabled={submitting}
-					onclick={() => (submitStatus = 'scheduled')}
-					class="h-10 rounded-full bg-accent px-5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
-				>
-					{submitting ? 'Guardando...' : 'Programar publicación'}
-				</button>
-			</div>
+				<p class="rounded-xl bg-surface px-3.5 py-2.5 text-[11px] text-ink-secondary">
+					{#if scheduledSummaryLabel}
+						Se programará para el <strong>{scheduledSummaryLabel}</strong> ({timezone}).
+					{:else}
+						Se guarda en el calendario de Okeo respetando la zona horaria <strong>{timezone}</strong>.
+					{/if}
+					Podrás promoverla como anuncio apenas quede guardada.
+				</p>
+
+				{#if errorMsg}
+					<p role="alert" class="rounded-xl bg-peach-soft px-3.5 py-2 text-xs font-medium text-amber-ink">
+						{errorMsg}
+					</p>
+				{/if}
+
+				<div class="flex flex-wrap items-center justify-between gap-2.5 pt-2">
+					<div class="flex flex-wrap items-center gap-2">
+						<button
+							type="submit"
+							name="status"
+							value="draft"
+							disabled={submitting}
+							class="h-10 rounded-full border border-border bg-canvas px-4 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+						>
+							Guardar borrador
+						</button>
+						<button
+							type="submit"
+							name="status"
+							value="published"
+							disabled={submitting}
+							class="h-10 rounded-full border border-border bg-canvas px-4 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+						>
+							Publicar ahora
+						</button>
+					</div>
+
+					<button
+						type="submit"
+						name="status"
+						value="scheduled"
+						disabled={submitting}
+						class="h-10 rounded-full bg-accent px-5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+					>
+						{submitting ? 'Guardando...' : 'Programar publicación'}
+					</button>
+				</div>
+			{/if}
 		</form>
 
 		<!-- Live Preview card + delete option -->

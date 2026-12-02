@@ -275,8 +275,12 @@ export const actions: Actions = {
 		const nextCaption = parsed.data.caption ?? existing.caption;
 		const nextMediaUrls = parsed.data.mediaUrls ?? existing.media_urls;
 		const nextStatus = parsed.data.status ?? existing.status;
-		const nextScheduledAt =
-			parsed.data.scheduledAt !== undefined ? parsed.data.scheduledAt : existing.scheduled_at;
+		let nextScheduledAt =
+			nextStatus === 'published' || nextStatus === 'draft'
+				? null
+				: parsed.data.scheduledAt !== undefined
+					? parsed.data.scheduledAt
+					: existing.scheduled_at;
 		const nextTimezone = parsed.data.timezone ?? existing.timezone;
 
 		let externalPostIdPatch: string | undefined;
@@ -313,6 +317,11 @@ export const actions: Actions = {
 					externalPostIdPatch = createdExt.externalPostId;
 					channelIdsPatch = [check.channel.id];
 					finalStatus = createdExt.status === 'failed' ? existing.status : createdExt.status;
+					if (finalStatus === 'published' || finalStatus === 'draft') {
+						nextScheduledAt = null;
+					} else if (createdExt.scheduledAt) {
+						nextScheduledAt = createdExt.scheduledAt;
+					}
 				} catch (err) {
 					return fail(502, {
 						error:
@@ -351,6 +360,11 @@ export const actions: Actions = {
 						timezone: nextTimezone
 					});
 					finalStatus = updatedExt.status;
+					if (finalStatus === 'published' || finalStatus === 'draft') {
+						nextScheduledAt = null;
+					} else if (updatedExt.scheduledAt) {
+						nextScheduledAt = updatedExt.scheduledAt;
+					}
 					if (matchedChannel) channelIdsPatch = [matchedChannel.id];
 				} catch (err) {
 					return fail(502, {
@@ -366,6 +380,7 @@ export const actions: Actions = {
 		const post = await updateContentPost(
 			{
 				...parsed.data,
+				scheduledAt: nextScheduledAt,
 				...(finalStatus !== undefined ? { status: finalStatus } : {}),
 				...(externalPostIdPatch !== undefined ? { externalPostId: externalPostIdPatch } : {}),
 				...(channelIdsPatch !== undefined ? { channelIds: channelIdsPatch } : {}),

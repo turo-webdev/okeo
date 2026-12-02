@@ -158,6 +158,19 @@ export function getDefaultScheduleSlot(
 	};
 }
 
+export function resolvePostDisplayIso(post: {
+	status: 'draft' | 'scheduled' | 'published' | 'failed';
+	scheduled_at: string | null;
+	published_at: string | null;
+	created_at: string;
+}): string | null {
+	if (post.status === 'draft') return null;
+	if (post.status === 'published') {
+		return post.published_at ?? post.scheduled_at ?? post.created_at;
+	}
+	return post.scheduled_at ?? post.published_at ?? post.created_at;
+}
+
 export function formatScheduledSummary(iso: string | null | undefined, timezone: string): string {
 	if (!iso) return '';
 	const date = new Date(iso);

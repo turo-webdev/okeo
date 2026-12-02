@@ -4,6 +4,7 @@ import {
 	formatScheduledSummary,
 	formatTimeInTimezone,
 	getDefaultScheduleSlot,
+	resolvePostDisplayIso,
 	zonedDateTimeToIso
 } from '$lib/utils/content-schedule';
 
@@ -49,5 +50,34 @@ describe('content-schedule helpers', () => {
 			date: '2026-12-02',
 			time: '10:00'
 		});
+	});
+
+	it('prioritizes published_at for published posts even if a stale scheduled_at exists', () => {
+		expect(
+			resolvePostDisplayIso({
+				status: 'published',
+				scheduled_at: '2026-12-03T08:53:00.000Z',
+				published_at: '2026-12-02T02:53:42.353Z',
+				created_at: '2026-12-01T23:40:39.943Z'
+			})
+		).toBe('2026-12-02T02:53:42.353Z');
+
+		expect(
+			resolvePostDisplayIso({
+				status: 'scheduled',
+				scheduled_at: '2026-12-02T02:00:00.000Z',
+				published_at: null,
+				created_at: '2026-12-01T23:40:39.943Z'
+			})
+		).toBe('2026-12-02T02:00:00.000Z');
+
+		expect(
+			resolvePostDisplayIso({
+				status: 'draft',
+				scheduled_at: null,
+				published_at: null,
+				created_at: '2026-12-01T23:40:39.943Z'
+			})
+		).toBeNull();
 	});
 });

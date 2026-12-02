@@ -4,7 +4,8 @@
 	import {
 		formatDayKeyInTimezone,
 		formatScheduledSummary,
-		formatTimeInTimezone
+		formatTimeInTimezone,
+		resolvePostDisplayIso
 	} from '$lib/utils/content-schedule';
 	import {
 		ChevronLeft,
@@ -83,8 +84,7 @@
 	}
 
 	function postDateIso(post: ContentPost): string | null {
-		if (post.status === 'draft') return null;
-		return post.scheduled_at ?? post.published_at ?? post.created_at;
+		return resolvePostDisplayIso(post);
 	}
 
 	function formatTimeInTz(iso: string | null): string {
@@ -97,6 +97,7 @@
 		const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
 		try {
 			const formatted = new Intl.DateTimeFormat('es-MX', {
+				timeZone: 'UTC',
 				weekday: 'long',
 				day: 'numeric',
 				month: 'long'

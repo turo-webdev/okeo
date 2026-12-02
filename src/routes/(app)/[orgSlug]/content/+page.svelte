@@ -4,7 +4,11 @@
 	import ContentCalendar from '$lib/components/content/ContentCalendar.svelte';
 	import ContentComposer from '$lib/components/content/ContentComposer.svelte';
 	import { subscribeOrgRealtime } from '$lib/supabase/realtime';
-	import { formatDayKeyInTimezone, formatScheduledSummary } from '$lib/utils/content-schedule';
+	import {
+		formatDayKeyInTimezone,
+		formatScheduledSummary,
+		resolvePostDisplayIso
+	} from '$lib/utils/content-schedule';
 	import { hasMinRole, type ContentPost } from '$lib/types/domain';
 	import { Image as ImageIcon, FileText, Plus, Megaphone, Pencil, CalendarCheck, RefreshCw } from 'lucide-svelte';
 
@@ -90,7 +94,7 @@
 		prefillDay = null;
 		if (!data.denied) {
 			const tz = post.timezone || data.org.timezone || 'America/Mexico_City';
-			const refIso = post.scheduled_at ?? post.published_at ?? post.created_at;
+			const refIso = resolvePostDisplayIso(post) ?? post.created_at;
 			lastSavedDayKey =
 				post.status === 'draft' ? null : formatDayKeyInTimezone(refIso, tz) || null;
 			const summary = formatScheduledSummary(refIso, tz);

@@ -2148,17 +2148,18 @@ export function updateContentPost(params: {
 	if (params.timezone !== undefined) post.timezone = params.timezone;
 	if (params.externalPostId !== undefined) post.external_post_id = params.externalPostId;
 	if (params.publishError !== undefined) post.publish_error = params.publishError;
+	const effectiveStatus = params.status ?? post.status;
+	if (params.scheduledAt !== undefined) {
+		post.scheduled_at = params.scheduledAt;
+	}
 	if (params.status !== undefined) {
 		post.status = params.status;
 		if (params.status === 'published' && !post.published_at) {
 			post.published_at = nowIso;
 		}
-		if (params.status === 'draft') {
-			post.scheduled_at = null;
-		}
 	}
-	if (params.scheduledAt !== undefined) {
-		post.scheduled_at = params.scheduledAt;
+	if (effectiveStatus === 'draft' || effectiveStatus === 'published') {
+		post.scheduled_at = null;
 	}
 	post.updated_at = nowIso;
 	return post;
@@ -2410,6 +2411,9 @@ export function updateContentPostByExternalId(params: {
 	const post = s.contentPosts.find((p) => p.external_post_id === params.externalPostId);
 	if (!post) return false;
 	post.status = params.status;
+	if (params.status === 'published') {
+		post.scheduled_at = null;
+	}
 	if (params.publishedAt) {
 		post.published_at = params.publishedAt;
 	} else if (params.status === 'published' && !post.published_at) {

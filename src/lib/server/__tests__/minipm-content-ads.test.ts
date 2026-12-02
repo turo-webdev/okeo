@@ -344,4 +344,28 @@ describe('MiniPM Phase 2: Content & Ads domain CRUD and validation', () => {
 			})
 		).toThrow();
 	});
+
+	it('clears scheduled_at and sets published_at when promoting a scheduled post to published', () => {
+		const scheduled = createContentPost({
+			organizationId: 'org_wunderside',
+			userId: 'usr_arturo',
+			title: 'Post programado a publicar ahora',
+			caption: 'Contenido de prueba',
+			platform: 'instagram',
+			mediaUrls: ['https://cdn.example.com/promote.jpg'],
+			status: 'scheduled',
+			scheduledAt: '2026-12-03T08:53:00.000Z'
+		});
+		expect(scheduled.scheduled_at).toBe('2026-12-03T08:53:00.000Z');
+
+		const published = updateContentPost({
+			organizationId: 'org_wunderside',
+			postId: scheduled.id,
+			status: 'published',
+			scheduledAt: '2026-12-03T08:53:00.000Z'
+		});
+		expect(published.status).toBe('published');
+		expect(published.scheduled_at).toBeNull();
+		expect(published.published_at).toBeTruthy();
+	});
 });
