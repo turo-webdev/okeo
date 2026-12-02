@@ -158,7 +158,7 @@
 >
 	<div
 		bind:this={groupEl}
-		aria-labelledby={triggerId}
+		aria-labelledby={menuLabel ? undefined : triggerId}
 		aria-label={menuLabel}
 		{...({ focusgroup: 'menu nomemory' } as Record<string, string>)}
 		class="flex flex-col gap-0.5"

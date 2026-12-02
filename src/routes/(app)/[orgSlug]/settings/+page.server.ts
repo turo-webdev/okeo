@@ -1,7 +1,7 @@
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions } from './$types';
 import { getChannelProvider } from '$lib/server/channels/zernio';
-import { requireMemberForAction } from '$lib/server/crm/actions';
+import { parseOrgFormData, requireMemberForAction } from '$lib/server/crm/actions';
 import {
 	createInvitation,
 	disconnectChannel,
@@ -14,8 +14,12 @@ import {
 	updateWorkspaceInfo
 } from '$lib/server/crm/repository';
 import { sendTeamInvitationEmail } from '$lib/server/email/invitations';
+import { logEvent } from '$lib/server/observability';
 import {
+	disconnectChannelSchema,
 	inviteMemberSchema,
+	resolveRoleRequestSchema,
+	revokeInvitationSchema,
 	updateMemberRoleSchema,
 	updateProfileSchema,
 	updateWorkspaceSchema
@@ -69,13 +73,18 @@ export const actions: Actions = {
 	disconnectChannel: async ({ request, params, locals }) => {
 		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
 		const fd = await request.formData();
-		const channelId = String(fd.get('channelId') ?? '');
-		const orgIdField = fd.get('organizationId');
-		if (!channelId || (orgIdField !== null && String(orgIdField) !== org.id)) {
-			return fail(400, { error: 'Canal inválido' });
-		}
+		const parsed = parseOrgFormData(
+			org.id,
+			disconnectChannelSchema,
+			{
+				organizationId: fd.get('organizationId'),
+				channelId: fd.get('channelId')
+			},
+			{ actionName: 'disconnectChannel', fallbackError: 'Canal inválido' }
+		);
+		if (!parsed.ok) return parsed.failure;
 
-		const existing = await getChannelById(org.id, channelId, locals);
+		const existing = await getChannelById(org.id, parsed.data.channelId, locals);
 		if (!existing) {
 			return fail(404, { error: 'Canal no encontrado' });
 		}
@@ -83,13 +92,17 @@ export const actions: Actions = {
 		try {
 			await getChannelProvider().disconnectAccount(existing.external_account_id);
 		} catch (err) {
-			console.error('[channels] disconnect failed:', err);
+			logEvent('error', 'channels.disconnect_failed', {
+				organizationId: org.id,
+				channelId: parsed.data.channelId,
+				error: err
+			});
 			return fail(502, {
 				error: 'No se pudo desconectar el canal. Intenta de nuevo.'
 			});
 		}
 
-		await disconnectChannel(org.id, channelId, locals);
+		await disconnectChannel(org.id, parsed.data.channelId, locals);
 		return { ok: true, action: 'disconnectChannel' };
 	},
 
@@ -167,8 +180,17 @@ export const actions: Actions = {
 	revokeInvitation: async ({ request, params, locals }) => {
 		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
 		const fd = await request.formData();
-		const invitationId = String(fd.get('invitationId') ?? '');
-		if (invitationId) await revokeInvitation(org.id, invitationId, locals);
+		const parsed = parseOrgFormData(
+			org.id,
+			revokeInvitationSchema,
+			{
+				organizationId: fd.get('organizationId'),
+				invitationId: fd.get('invitationId')
+			},
+			{ actionName: 'revokeInvitation', fallbackError: 'Invitación inválida' }
+		);
+		if (!parsed.ok) return parsed.failure;
+		await revokeInvitation(org.id, parsed.data.invitationId, locals);
 		return { ok: true, action: 'revokeInvitation' };
 	},
 
@@ -196,9 +218,18 @@ export const actions: Actions = {
 	resolveRoleRequest: async ({ request, params, locals }) => {
 		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
 		const fd = await request.formData();
-		const requestId = String(fd.get('requestId') ?? '');
-		const approve = fd.get('approve') === 'true';
-		if (requestId) await resolveRoleChangeRequest(org.id, requestId, approve, locals);
+		const parsed = parseOrgFormData(
+			org.id,
+			resolveRoleRequestSchema,
+			{
+				organizationId: fd.get('organizationId'),
+				requestId: fd.get('requestId'),
+				approve: fd.get('approve') === 'true'
+			},
+			{ actionName: 'resolveRoleRequest', fallbackError: 'Solicitud inválida' }
+		);
+		if (!parsed.ok) return parsed.failure;
+		await resolveRoleChangeRequest(org.id, parsed.data.requestId, parsed.data.approve, locals);
 		return { ok: true, action: 'resolveRoleRequest' };
 	}
 };

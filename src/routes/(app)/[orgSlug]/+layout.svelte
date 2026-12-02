@@ -25,10 +25,25 @@
 		const warmKey = `${data.user.id}:${data.org.slug}:${data.loadNonce}`;
 		if (warmKey === lastWarmedKey) return;
 
-		const timer = window.setTimeout(() => {
+		const userId = data.user.id;
+		const orgSlug = data.org.slug;
+		const loadNonce = data.loadNonce;
+		const runWarmup = () => {
+			if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
 			lastWarmedKey = warmKey;
-			void warmWorkspaceCache(data.user.id, data.org.slug, data.loadNonce);
-		}, 80);
+			void warmWorkspaceCache(userId, orgSlug, loadNonce);
+		};
+
+		type IdleWindow = Window & {
+			requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+			cancelIdleCallback?: (id: number) => void;
+		};
+		const win = window as IdleWindow;
+		if (typeof win.requestIdleCallback === 'function') {
+			const idleId = win.requestIdleCallback(runWarmup, { timeout: 4000 });
+			return () => win.cancelIdleCallback?.(idleId);
+		}
+		const timer = window.setTimeout(runWarmup, 2500);
 		return () => window.clearTimeout(timer);
 	});
 

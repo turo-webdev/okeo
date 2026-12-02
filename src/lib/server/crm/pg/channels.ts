@@ -224,25 +224,50 @@ async function resolveOrCreateWebhookConversationPg(
 	}
 
 	const threadId = params.externalThreadId ?? `thr_${channel.id}_${Date.now()}`;
+	const { data: existingConv, error: existingConvError } = await admin
+		.from('conversations')
+		.select('*')
+		.eq('channel_id', channel.id)
+		.eq('external_thread_id', threadId)
+		.maybeSingle();
+
+	if (existingConvError) {
+		throw new Error(existingConvError.message ?? 'No se pudo consultar conversación desde webhook');
+	}
+	if (existingConv) {
+		return { conv: existingConv, contactName };
+	}
+
+	const nowIso = new Date().toISOString();
 	const { data: convRow, error: convError } = await admin
 		.from('conversations')
-		.upsert(
-			{
-				organization_id: orgId,
-				channel_id: channel.id,
-				contact_id: contactId,
-				external_thread_id: threadId,
-				platform: channel.platform,
-				status: 'open',
-				needs_reply: true,
-				ai_paused: false,
-				last_inbound_at: new Date().toISOString(),
-				last_message_at: new Date().toISOString()
-			},
-			{ onConflict: 'channel_id,external_thread_id' }
-		)
+		.insert({
+			organization_id: orgId,
+			channel_id: channel.id,
+			contact_id: contactId,
+			external_thread_id: threadId,
+			platform: channel.platform,
+			status: 'open',
+			needs_reply: true,
+			ai_paused: false,
+			last_inbound_at: nowIso,
+			last_message_at: nowIso
+		})
 		.select('*')
 		.single();
+
+	if (convError?.code === '23505') {
+		const { data: racedConv, error: racedError } = await admin
+			.from('conversations')
+			.select('*')
+			.eq('channel_id', channel.id)
+			.eq('external_thread_id', threadId)
+			.single();
+		if (racedError || !racedConv) {
+			throw new Error(racedError?.message ?? 'No se pudo resolver conversación concurrente');
+		}
+		return { conv: racedConv, contactName };
+	}
 
 	if (convError || !convRow) {
 		throw new Error(convError?.message ?? 'No se pudo crear conversación desde webhook');
@@ -268,8 +293,7 @@ export async function pgTryClaimZernioWebhookEvent(
 	if (error.code === '23505') {
 		return false;
 	}
-	console.warn('[webhook/zernio] No se pudo registrar event_id en zernio_webhook_events:', error.message);
-	return true;
+	throw new Error(`Error registrando evento webhook Zernio: ${error.message}`);
 }
 
 export async function pgReleaseZernioWebhookEvent(eventId: string): Promise<void> {

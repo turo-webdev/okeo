@@ -55,6 +55,8 @@
 	--color-cta: #30312E;
 	--color-cta-hover: #454641;
 	--color-amber-ink: #9D713D;
+	--color-amber-soft: #FBE8CF;
+	--color-coral: #D9483B;
 }
 
 @layer base {

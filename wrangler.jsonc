@@ -22,7 +22,7 @@
 	],
 	"queues": {
 		"producers": [{ "binding": "AI_JOBS", "queue": "okeo-ai-jobs" }],
-		"consumers": [{ "queue": "okeo-ai-jobs", "max_batch_size": 5, "max_retries": 3 }]
+		"consumers": [{ "queue": "okeo-ai-jobs", "max_batch_size": 5, "max_batch_timeout": 1, "max_retries": 3 }]
 	},
 	"triggers": {
 		"crons": ["0 6 * * *", "0 */6 * * *"]

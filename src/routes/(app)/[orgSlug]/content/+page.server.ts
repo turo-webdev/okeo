@@ -1,5 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
+import { isMockExternalAccountId } from '$lib/server/channels/config';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
 import { materializeContentMediaUrlsForExternal } from '$lib/server/content-media';
 import { requireMemberForAction } from '$lib/server/crm/actions';
@@ -7,10 +8,9 @@ import {
 	createContentPost,
 	deleteContentPost,
 	deleteMediaAsset,
+	getContentPageData,
 	getContentPostById,
-	getWorkspaceSnapshot,
 	isUuid,
-	listMediaAssets,
 	listWorkspaceChannels,
 	updateContentPost,
 	upsertSyncedContentPosts
@@ -39,10 +39,7 @@ function isLiveSocialChannel(channel: ConnectedChannel): boolean {
 		channel.status === 'active' &&
 		LIVE_CONTENT_PLATFORMS.has(channel.platform as ContentPlatform) &&
 		channel.platform !== 'whatsapp' &&
-		Boolean(channel.external_account_id) &&
-		!channel.external_account_id.startsWith('acc_mock_') &&
-		!channel.external_account_id.startsWith('acc_ws_') &&
-		!channel.external_account_id.startsWith('acc_ct_')
+		!isMockExternalAccountId(channel.external_account_id)
 	);
 }
 
@@ -59,7 +56,8 @@ function resolveSocialChannelForPost(
 	return live.find((c) => c.platform === platform) ?? null;
 }
 
-export const load: PageServerLoad = async ({ parent, url, locals }) => {
+export const load: PageServerLoad = async ({ parent, url, locals, depends }) => {
+	depends('app:content');
 	const parentData = await parent();
 	if (parentData.accessDenied) {
 		return { denied: true as const };
@@ -69,11 +67,8 @@ export const load: PageServerLoad = async ({ parent, url, locals }) => {
 	const activeTab: 'calendar' | 'drafts' | 'media' =
 		rawTab === 'drafts' || rawTab === 'media' ? rawTab : 'calendar';
 
-	const [snapshot, mediaAssets] = await Promise.all([
-		getWorkspaceSnapshot(parentData.org.id, locals, parentData.org),
-		listMediaAssets(parentData.org.id, locals)
-	]);
-	const channels = snapshot?.channels ?? [];
+	const channels = parentData.channels;
+	const contentData = await getContentPageData(parentData.org.id, locals);
 	const zernioLive =
 		isZernioConfigured() && locals.authMode === 'supabase' && isUuid(parentData.org.id);
 
@@ -88,11 +83,11 @@ export const load: PageServerLoad = async ({ parent, url, locals }) => {
 		initialMedia: url.searchParams.get('media') || null,
 		initialPostId: url.searchParams.get('postId') || null,
 		initialDay: url.searchParams.get('day') || null,
-		posts: snapshot?.contentPosts ?? [],
-		mediaAssets,
-		campaigns: snapshot?.adCampaigns ?? [],
-		conversations: snapshot?.conversations ?? [],
-		deals: snapshot?.deals ?? [],
+		posts: contentData.posts,
+		mediaAssets: contentData.mediaAssets,
+		campaigns: contentData.campaigns,
+		conversations: contentData.conversations,
+		deals: contentData.deals,
 		channels
 	};
 };

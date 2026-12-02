@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { invalidateAll } from '$app/navigation';
+	import { invalidate } from '$app/navigation';
 	import AdCampaignWizard from '$lib/components/ads/AdCampaignWizard.svelte';
 	import AdCampaignDetail from '$lib/components/ads/AdCampaignDetail.svelte';
 	import { subscribeOrgRealtime } from '$lib/supabase/realtime';
@@ -74,7 +74,7 @@
 		return subscribeOrgRealtime({
 			organizationId: data.org.id,
 			tables: ['ad_campaigns', 'ad_conversion_events'],
-			onChange: () => void invalidateAll()
+			onChange: () => void invalidate('app:ads')
 		});
 	});
 
@@ -142,17 +142,32 @@
 		}).format(cents / 100);
 	}
 
+	let postsById = $derived(new Map(data.denied ? [] : data.posts.map((p) => [p.id, p])));
+	let statsByCampaignId = $derived.by(() => {
+		const map = new Map<string, { conversations: number; deals: number }>();
+		if (data.denied) return map;
+		for (const c of data.conversations) {
+			if (!c.source_ad_id) continue;
+			const entry = map.get(c.source_ad_id);
+			if (entry) entry.conversations += 1;
+			else map.set(c.source_ad_id, { conversations: 1, deals: 0 });
+		}
+		for (const d of data.deals) {
+			if (!d.source_ad_id) continue;
+			const entry = map.get(d.source_ad_id);
+			if (entry) entry.deals += 1;
+			else map.set(d.source_ad_id, { conversations: 0, deals: 1 });
+		}
+		return map;
+	});
+
 	function postFor(postId: string | null) {
 		if (data.denied || !postId) return null;
-		return data.posts.find((p) => p.id === postId) ?? null;
+		return postsById.get(postId) ?? null;
 	}
 
 	function statsForCampaign(campaignId: string) {
-		if (data.denied) return { conversations: 0, deals: 0 };
-		return {
-			conversations: data.conversations.filter((c) => c.source_ad_id === campaignId).length,
-			deals: data.deals.filter((d) => d.source_ad_id === campaignId).length
-		};
+		return statsByCampaignId.get(campaignId) ?? { conversations: 0, deals: 0 };
 	}
 
 	function statusBadge(status: AdCampaign['status']): { label: string; cls: string } {
@@ -165,7 +180,7 @@
 	async function handleCampaignCreated(campaign: AdCampaign) {
 		composing = false;
 		editingDraft = null;
-		await invalidateAll();
+		await invalidate('app:ads');
 		selectedCampaignId = campaign.id;
 	}
 
@@ -173,7 +188,7 @@
 		selectedCampaignId = null;
 		editingDraft = null;
 		adsFeedback = { ok: true, text: 'Borrador de campaña eliminado.' };
-		await invalidateAll();
+		await invalidate('app:ads');
 	}
 </script>
 
@@ -213,7 +228,7 @@
 					stages={data.stages}
 					{canAct}
 					onBack={() => (selectedCampaignId = null)}
-					onStatusChanged={() => void invalidateAll()}
+					onStatusChanged={() => void invalidate('app:ads')}
 					onEditDraft={(draft) => {
 						editingDraft = draft;
 						composing = true;
@@ -374,7 +389,7 @@
 															capiBusy = false;
 															if (result.type === 'success') {
 																capiFeedback = { ok: true, text: 'Destino CAPI eliminado.' };
-																await invalidateAll();
+																await invalidate('app:ads');
 															}
 														};
 													}}
@@ -413,7 +428,7 @@
 												capiDestinationId = '';
 												capiLabel = '';
 												capiFeedback = { ok: true, text: 'Destino CAPI guardado.' };
-												await invalidateAll();
+												await invalidate('app:ads');
 											} else if (result.type === 'failure') {
 												capiFeedback = {
 													ok: false,
@@ -544,7 +559,7 @@
 										capiBusy = false;
 										if (result.type === 'success') {
 											capiFeedback = { ok: true, text: 'Mapeo de etapas CAPI guardado.' };
-											await invalidateAll();
+											await invalidate('app:ads');
 										} else if (result.type === 'failure') {
 											capiFeedback = {
 												ok: false,
@@ -618,10 +633,10 @@
 												<th scope="row" class="py-2.5 pr-4 font-medium text-ink">
 													{ev.event_name}
 												</th>
-												<td class="py-2.5 pr-4 text-ink-secondary">
+												<td data-label="Valor" class="py-2.5 pr-4 text-ink-secondary">
 													{ev.value_cents > 0 ? formatCurrencyCents(ev.value_cents, ev.currency) : '—'}
 												</td>
-												<td class="py-2.5 pr-4">
+												<td data-label="Estado" class="py-2.5 pr-4">
 													<span
 														class="rounded-full px-2 py-0.5 text-[11px] font-medium {ev.status === 'sent'
 															? 'bg-mint-soft text-sage-ink'
@@ -638,10 +653,10 @@
 																	: 'Error'}
 													</span>
 												</td>
-												<td class="max-w-xs truncate py-2.5 pr-4 text-ink-muted">
+												<td data-label="Detalle" class="max-w-xs truncate py-2.5 pr-4 text-ink-muted">
 													{ev.error_detail ?? ev.event_id}
 												</td>
-												<td class="py-2.5 text-ink-muted">
+												<td data-label="Fecha" class="py-2.5 text-ink-muted">
 													{formatSyncTimestamp(ev.sent_at ?? ev.created_at)}
 												</td>
 											</tr>
@@ -703,7 +718,7 @@
 															? `${count} campañas sincronizadas desde Zernio.`
 															: 'Campañas al día con Zernio.'
 												};
-												await invalidateAll();
+												await invalidate('app:ads');
 											} else if (result.type === 'failure') {
 												adsFeedback = {
 													ok: false,

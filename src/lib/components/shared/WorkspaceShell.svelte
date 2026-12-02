@@ -44,6 +44,44 @@
 	function isPath(prefix: string): boolean {
 		return pathname === `${base}${prefix}` || pathname.startsWith(`${base}${prefix}/`);
 	}
+
+	interface ContextualNavItem {
+		href: string;
+		label: string;
+		active: boolean;
+		badge?: number;
+		backArrow?: boolean;
+	}
+
+	let contextualNavItems = $derived.by<ContextualNavItem[]>(() => {
+		if (section === 'crm') {
+			return [
+				{ href: `${base}/crm/inbox`, label: 'Inbox', active: isPath('/crm/inbox'), badge: unreadBadge },
+				{ href: `${base}/crm/pipeline`, label: 'Pipeline', active: isPath('/crm/pipeline') },
+				{ href: `${base}/crm/contacts`, label: 'Contactos', active: isPath('/crm/contacts') }
+			];
+		}
+		if (section === 'content') {
+			const contentTab = currentSearch.get('tab') || 'calendar';
+			return [
+				{ href: `${base}/content?tab=calendar`, label: 'Calendario', active: contentTab === 'calendar' },
+				{ href: `${base}/content?tab=drafts`, label: 'Borradores', active: contentTab === 'drafts' },
+				{ href: `${base}/content?tab=media`, label: 'Medios', active: contentTab === 'media' }
+			];
+		}
+		if (section === 'ads') {
+			const adsTab = currentSearch.get('tab') || 'campaigns';
+			return [
+				{ href: `${base}/ads?tab=campaigns`, label: 'Campañas', active: adsTab === 'campaigns' },
+				{ href: `${base}/ads?tab=results`, label: 'Resultados', active: adsTab === 'results' }
+			];
+		}
+		return [
+			{ href: `${base}/crm/inbox`, label: 'Inbox', active: false, badge: unreadBadge, backArrow: true },
+			{ href: `${base}/ai`, label: 'Asistente IA', active: section === 'ai' },
+			{ href: `${base}/settings`, label: 'Ajustes', active: section === 'settings' }
+		];
+	});
 </script>
 
 <div class="flex h-dvh flex-col overflow-hidden bg-canvas text-ink">
@@ -82,114 +120,26 @@
 				aria-label="Subnavegación de sección"
 				class="hidden items-center gap-1 rounded-full p-1 okeo-glass-pill md:inline-flex"
 			>
-				{#if section === 'crm'}
+				{#each contextualNavItems as item (item.href)}
 					<a
-						href="{base}/crm/inbox"
-						class="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] transition-colors {isPath('/crm/inbox')
+						href={item.href}
+						class="inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[13px] transition-colors {item.active
 							? 'bg-accent-soft font-medium text-ink'
 							: 'text-ink-secondary hover:text-ink'}"
 					>
-						<span>Inbox</span>
-						{#if unreadBadge > 0}
+						{#if item.backArrow}
+							<ArrowLeft class="size-3.5" aria-hidden="true" />
+						{/if}
+						<span>{item.label}</span>
+						{#if item.badge && item.badge > 0}
 							<span
 								class="inline-flex min-w-4.5 items-center justify-center rounded-full bg-accent px-1.5 py-0.2 text-[10px] font-semibold text-white"
 							>
-								{unreadBadge}
+								{item.badge}
 							</span>
 						{/if}
 					</a>
-					<a
-						href="{base}/crm/pipeline"
-						class="rounded-full px-4 py-1.5 text-[13px] transition-colors {isPath('/crm/pipeline')
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary hover:text-ink'}"
-					>
-						Pipeline
-					</a>
-					<a
-						href="{base}/crm/contacts"
-						class="rounded-full px-4 py-1.5 text-[13px] transition-colors {isPath('/crm/contacts')
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary hover:text-ink'}"
-					>
-						Contactos
-					</a>
-				{:else if section === 'content'}
-					{@const contentTab = currentSearch.get('tab') || 'calendar'}
-					<a
-						href="{base}/content?tab=calendar"
-						class="rounded-full px-4 py-1.5 text-[13px] transition-colors {contentTab === 'calendar'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary hover:text-ink'}"
-					>
-						Calendario
-					</a>
-					<a
-						href="{base}/content?tab=drafts"
-						class="rounded-full px-4 py-1.5 text-[13px] transition-colors {contentTab === 'drafts'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary hover:text-ink'}"
-					>
-						Borradores
-					</a>
-					<a
-						href="{base}/content?tab=media"
-						class="rounded-full px-4 py-1.5 text-[13px] transition-colors {contentTab === 'media'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary hover:text-ink'}"
-					>
-						Medios
-					</a>
-				{:else if section === 'ads'}
-					{@const adsTab = currentSearch.get('tab') || 'campaigns'}
-					<a
-						href="{base}/ads?tab=campaigns"
-						class="rounded-full px-4 py-1.5 text-[13px] transition-colors {adsTab === 'campaigns'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary hover:text-ink'}"
-					>
-						Campañas
-					</a>
-					<a
-						href="{base}/ads?tab=results"
-						class="rounded-full px-4 py-1.5 text-[13px] transition-colors {adsTab === 'results'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary hover:text-ink'}"
-					>
-						Resultados
-					</a>
-				{:else}
-					<a
-						href="{base}/crm/inbox"
-						class="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] text-ink-secondary transition-colors hover:text-ink"
-					>
-						<ArrowLeft class="size-3.5" aria-hidden="true" />
-						<span>Inbox</span>
-						{#if unreadBadge > 0}
-							<span
-								class="inline-flex min-w-4.5 items-center justify-center rounded-full bg-accent px-1.5 py-0.2 text-[10px] font-semibold text-white"
-							>
-								{unreadBadge}
-							</span>
-						{/if}
-					</a>
-					<a
-						href="{base}/ai"
-						class="rounded-full px-4 py-1.5 text-[13px] transition-colors {section === 'ai'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary hover:text-ink'}"
-					>
-						Asistente IA
-					</a>
-					<a
-						href="{base}/settings"
-						class="rounded-full px-4 py-1.5 text-[13px] transition-colors {section === 'settings'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary hover:text-ink'}"
-					>
-						Ajustes
-					</a>
-				{/if}
+				{/each}
 			</nav>
 
 			<!-- Right: Greeting + Gear menu (Asistente IA, Ajustes, Workspace switcher, Logout) -->
@@ -335,109 +285,24 @@
 			class="mt-2.5 flex items-center justify-center md:hidden"
 		>
 			<div class="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1 okeo-glass-pill">
-				{#if section === 'crm'}
+				{#each contextualNavItems as item (item.href)}
 					<a
-						href="{base}/crm/inbox"
-						class="inline-flex shrink-0 items-center gap-1 rounded-full px-3.5 py-1 text-xs transition-colors {isPath('/crm/inbox')
+						href={item.href}
+						class="inline-flex shrink-0 items-center gap-1 rounded-full px-3.5 py-1 text-xs transition-colors {item.active
 							? 'bg-accent-soft font-medium text-ink'
 							: 'text-ink-secondary'}"
 					>
-						<span>Inbox</span>
-						{#if unreadBadge > 0}
+						{#if item.backArrow}
+							<ArrowLeft class="size-3" aria-hidden="true" />
+						{/if}
+						<span>{item.label}</span>
+						{#if item.badge && item.badge > 0}
 							<span class="rounded-full bg-accent px-1.5 text-[10px] font-semibold text-white">
-								{unreadBadge}
+								{item.badge}
 							</span>
 						{/if}
 					</a>
-					<a
-						href="{base}/crm/pipeline"
-						class="shrink-0 rounded-full px-3.5 py-1 text-xs transition-colors {isPath('/crm/pipeline')
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary'}"
-					>
-						Pipeline
-					</a>
-					<a
-						href="{base}/crm/contacts"
-						class="shrink-0 rounded-full px-3.5 py-1 text-xs transition-colors {isPath('/crm/contacts')
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary'}"
-					>
-						Contactos
-					</a>
-				{:else if section === 'content'}
-					{@const contentTab = currentSearch.get('tab') || 'calendar'}
-					<a
-						href="{base}/content?tab=calendar"
-						class="shrink-0 rounded-full px-3.5 py-1 text-xs {contentTab === 'calendar'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary'}"
-					>
-						Calendario
-					</a>
-					<a
-						href="{base}/content?tab=drafts"
-						class="shrink-0 rounded-full px-3.5 py-1 text-xs {contentTab === 'drafts'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary'}"
-					>
-						Borradores
-					</a>
-					<a
-						href="{base}/content?tab=media"
-						class="shrink-0 rounded-full px-3.5 py-1 text-xs {contentTab === 'media'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary'}"
-					>
-						Medios
-					</a>
-				{:else if section === 'ads'}
-					{@const adsTab = currentSearch.get('tab') || 'campaigns'}
-					<a
-						href="{base}/ads?tab=campaigns"
-						class="shrink-0 rounded-full px-3.5 py-1 text-xs {adsTab === 'campaigns'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary'}"
-					>
-						Campañas
-					</a>
-					<a
-						href="{base}/ads?tab=results"
-						class="shrink-0 rounded-full px-3.5 py-1 text-xs {adsTab === 'results'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary'}"
-					>
-						Resultados
-					</a>
-				{:else}
-					<a
-						href="{base}/crm/inbox"
-						class="inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1 text-xs text-ink-secondary"
-					>
-						<span>← Inbox</span>
-						{#if unreadBadge > 0}
-							<span class="rounded-full bg-accent px-1.5 text-[10px] font-semibold text-white">
-								{unreadBadge}
-							</span>
-						{/if}
-					</a>
-					<a
-						href="{base}/ai"
-						class="shrink-0 rounded-full px-3.5 py-1 text-xs {section === 'ai'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary'}"
-					>
-						Asistente IA
-					</a>
-					<a
-						href="{base}/settings"
-						class="shrink-0 rounded-full px-3.5 py-1 text-xs {section === 'settings'
-							? 'bg-accent-soft font-medium text-ink'
-							: 'text-ink-secondary'}"
-					>
-						Ajustes
-					</a>
-				{/if}
+				{/each}
 			</div>
 		</nav>
 	</header>

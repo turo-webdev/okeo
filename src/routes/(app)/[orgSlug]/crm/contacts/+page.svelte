@@ -20,6 +20,20 @@
 	let sortBy = $state<'recent' | 'oldest'>('recent');
 
 	let canAct = $derived(!data.denied && hasMinRole(data.effectiveRole, 'agent'));
+	let membersById = $derived(new Map(data.denied ? [] : data.members.map((m) => [m.user_id, m])));
+	let platformsByContactId = $derived.by(() => {
+		const map = new Map<string, Set<Platform>>();
+		if (data.denied) return map;
+		for (const identity of data.identities) {
+			let set = map.get(identity.contact_id);
+			if (!set) {
+				set = new Set<Platform>();
+				map.set(identity.contact_id, set);
+			}
+			set.add(identity.platform);
+		}
+		return map;
+	});
 
 	let filteredContacts = $derived.by(() => {
 		if (data.denied) return [];
@@ -29,10 +43,7 @@
 			if (filterFollowUp === 'overdue' && !c.next_step_overdue) return false;
 			if (filterData === 'incomplete' && c.email && c.phone) return false;
 			if (filterChannel !== 'all') {
-				const hasPlatform = data.identities.some(
-					(i) => i.contact_id === c.id && i.platform === filterChannel
-				);
-				if (!hasPlatform) return false;
+				if (!platformsByContactId.get(c.id)?.has(filterChannel)) return false;
 			}
 			if (q) {
 				const hay = `${c.name} ${c.company ?? ''} ${c.email ?? ''}`.toLowerCase();
@@ -154,7 +165,7 @@
 						</thead>
 						<tbody class="divide-y divide-border text-sm">
 							{#each filteredContacts as contact (contact.id)}
-								{@const owner = data.members.find((m) => m.user_id === contact.owner_user_id)}
+								{@const owner = contact.owner_user_id ? membersById.get(contact.owner_user_id) : undefined}
 								<tr
 									onclick={() => goto(`/${data.org.slug}/crm/contacts/${contact.id}`)}
 									class="cursor-pointer transition-colors hover:bg-surface/60"

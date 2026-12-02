@@ -8,6 +8,7 @@ import type {
 	Platform
 } from '$lib/types/domain';
 import { formatPlatformLabel } from '$lib/utils/format';
+import { isMockExternalAccountId } from './config';
 import { MockChannelProvider } from './mock';
 import {
 	WebhookSignatureError,
@@ -263,11 +264,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			throw new Error('No se recibió authUrl para conectar la cuenta publicitaria');
 		}
 
-		const isRealZernioAccountId =
-			Boolean(params.reconnectAccountId) &&
-			!params.reconnectAccountId!.startsWith('acc_mock_') &&
-			!params.reconnectAccountId!.startsWith('acc_ws_') &&
-			!params.reconnectAccountId!.startsWith('acc_ct_');
+		const isRealZernioAccountId = !isMockExternalAccountId(params.reconnectAccountId);
 
 		const useHeadless = Boolean(
 			params.headless && (params.platform === 'facebook' || params.platform === 'whatsapp')
@@ -474,12 +471,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 	}
 
 	async disconnectAccount(externalAccountId: string): Promise<void> {
-		if (
-			!externalAccountId ||
-			externalAccountId.startsWith('acc_mock_') ||
-			externalAccountId.startsWith('acc_ws_') ||
-			externalAccountId.startsWith('acc_ct_')
-		) {
+		if (isMockExternalAccountId(externalAccountId)) {
 			return;
 		}
 		try {

@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from '$lib/server/concurrency';
 import type { Database, Json } from '$lib/types/database.types';
 import { pgFindChannelByExternalAccountId } from './channels';
 import {
@@ -7,8 +8,11 @@ import {
 	type AdConversionEvent,
 	type AdsPlatform,
 	type CapiEventName,
+	type Contact,
 	type ContentPlatform,
 	type ContentPost,
+	type Conversation,
+	type Deal,
 	type MediaAsset,
 	type MediaAssetKind,
 	type PipelineStage
@@ -18,7 +22,10 @@ import {
 	mapAdCampaign,
 	mapAdCapiDestination,
 	mapAdConversionEvent,
+	mapContact,
 	mapContentPost,
+	mapConversation,
+	mapDeal,
 	mapMediaAsset,
 	mapStage,
 	requireAdminDb,
@@ -320,45 +327,50 @@ export async function pgUpsertSyncedContentPosts(
 		channelByExtId.set(ch.external_account_id, ch.id);
 	}
 
+	const dedupedPosts = Array.from(
+		new Map(posts.map((item) => [item.externalPostId, item])).values()
+	);
+	const externalIds = dedupedPosts.map((p) => p.externalPostId);
+	const { data: existingRows } = await supabase
+		.from('content_posts')
+		.select('id, external_post_id, published_at, channel_ids')
+		.eq('organization_id', organizationId)
+		.in('external_post_id', externalIds);
+
+	const existingByExt = new Map<
+		string,
+		{ id: string; published_at: string | null; channel_ids: string[] | null }
+	>();
+	for (const row of existingRows ?? []) {
+		if (row.external_post_id) {
+			existingByExt.set(row.external_post_id, {
+				id: row.id,
+				published_at: row.published_at,
+				channel_ids: row.channel_ids
+			});
+		}
+	}
+
 	const nowIso = new Date().toISOString();
-	let synced = 0;
+	const createdBy = isUuid(userId) ? userId : null;
+	const toInsert: Array<Tables['content_posts']['Insert']> = [];
+	const toUpdate: Array<{
+		existing: { id: string; published_at: string | null; channel_ids: string[] | null };
+		item: (typeof dedupedPosts)[number];
+		nextChannelIds: string[];
+	}> = [];
 
-	for (const item of posts) {
-		const { data: existing } = await supabase
-			.from('content_posts')
-			.select('id, published_at, channel_ids')
-			.eq('organization_id', organizationId)
-			.eq('external_post_id', item.externalPostId)
-			.maybeSingle();
-
+	for (const item of dedupedPosts) {
 		const matchedChannelId = item.externalAccountId
 			? channelByExtId.get(item.externalAccountId)
 			: undefined;
 		const nextChannelIds = matchedChannelId ? [matchedChannelId] : [];
+		const existing = existingByExt.get(item.externalPostId);
 
 		if (existing) {
-			await supabase
-				.from('content_posts')
-				.update({
-					title: item.title,
-					caption: item.content,
-					platform: item.platform,
-					media_urls: item.mediaUrls as unknown as NonNullable<Json>,
-					status: item.status,
-					scheduled_at: item.scheduledAt,
-					published_at: item.publishedAt ?? existing.published_at,
-					timezone: item.timezone,
-					publish_error: item.status === 'failed' ? 'Error al publicar en plataforma' : null,
-					...(nextChannelIds.length > 0 && (!existing.channel_ids || existing.channel_ids.length === 0)
-						? { channel_ids: nextChannelIds }
-						: {}),
-					updated_at: nowIso
-				})
-				.eq('id', existing.id)
-				.eq('organization_id', organizationId);
-			synced++;
+			toUpdate.push({ existing, item, nextChannelIds });
 		} else {
-			await supabase.from('content_posts').insert({
+			toInsert.push({
 				organization_id: organizationId,
 				title: item.title,
 				caption: item.content,
@@ -372,13 +384,38 @@ export async function pgUpsertSyncedContentPosts(
 				external_post_id: item.externalPostId,
 				publish_error: null,
 				is_demo: false,
-				created_by: isUuid(userId) ? userId : null
+				created_by: createdBy
 			});
-			synced++;
 		}
 	}
 
-	return synced;
+	if (toInsert.length > 0) {
+		await supabase.from('content_posts').insert(toInsert);
+	}
+
+	await mapWithConcurrency(toUpdate, 8, async ({ existing, item, nextChannelIds }) => {
+		await supabase
+			.from('content_posts')
+			.update({
+				title: item.title,
+				caption: item.content,
+				platform: item.platform,
+				media_urls: item.mediaUrls as unknown as NonNullable<Json>,
+				status: item.status,
+				scheduled_at: item.scheduledAt,
+				published_at: item.publishedAt ?? existing.published_at,
+				timezone: item.timezone,
+				publish_error: item.status === 'failed' ? 'Error al publicar en plataforma' : null,
+				...(nextChannelIds.length > 0 && (!existing.channel_ids || existing.channel_ids.length === 0)
+					? { channel_ids: nextChannelIds }
+					: {}),
+				updated_at: nowIso
+			})
+			.eq('id', existing.id)
+			.eq('organization_id', organizationId);
+	});
+
+	return toInsert.length + toUpdate.length;
 }
 
 export async function pgUpsertSyncedAdCampaigns(
@@ -398,40 +435,41 @@ export async function pgUpsertSyncedAdCampaigns(
 	}>
 ): Promise<number> {
 	if (campaigns.length === 0) return 0;
+	const dedupedCampaigns = Array.from(
+		new Map(campaigns.map((item) => [item.externalCampaignId, item])).values()
+	);
+	const externalIds = dedupedCampaigns.map((c) => c.externalCampaignId);
+	const { data: existingRows } = await supabase
+		.from('ad_campaigns')
+		.select('id, external_campaign_id, metrics, daily_budget_cents')
+		.eq('organization_id', organizationId)
+		.in('external_campaign_id', externalIds);
+
+	const existingByExt = new Map<string, { id: string; metrics: Json; daily_budget_cents: number }>();
+	for (const row of existingRows ?? []) {
+		if (row.external_campaign_id) {
+			existingByExt.set(row.external_campaign_id, {
+				id: row.id,
+				metrics: row.metrics,
+				daily_budget_cents: row.daily_budget_cents
+			});
+		}
+	}
+
 	const nowIso = new Date().toISOString();
-	let synced = 0;
+	const createdBy = isUuid(userId) ? userId : null;
+	const toInsert: Array<Tables['ad_campaigns']['Insert']> = [];
+	const toUpdate: Array<{
+		existing: { id: string; metrics: Json; daily_budget_cents: number };
+		item: (typeof dedupedCampaigns)[number];
+	}> = [];
 
-	for (const item of campaigns) {
-		const { data: existing } = await supabase
-			.from('ad_campaigns')
-			.select('id, metrics, daily_budget_cents')
-			.eq('organization_id', organizationId)
-			.eq('external_campaign_id', item.externalCampaignId)
-			.maybeSingle();
-
+	for (const item of dedupedCampaigns) {
+		const existing = existingByExt.get(item.externalCampaignId);
 		if (existing) {
-			const prevMetrics =
-				typeof existing.metrics === 'object' &&
-				existing.metrics !== null &&
-				!Array.isArray(existing.metrics)
-					? (existing.metrics as Record<string, unknown>)
-					: {};
-			await supabase
-				.from('ad_campaigns')
-				.update({
-					name: item.name,
-					status: item.status,
-					...(item.dailyBudgetCents > 0 ? { daily_budget_cents: item.dailyBudgetCents } : {}),
-					...(item.adAccountId ? { external_ad_account_id: item.adAccountId } : {}),
-					external_account_id: item.externalAccountId,
-					metrics: { ...prevMetrics, ...item.metrics } as unknown as NonNullable<Json>,
-					updated_at: nowIso
-				})
-				.eq('id', existing.id)
-				.eq('organization_id', organizationId);
-			synced++;
+			toUpdate.push({ existing, item });
 		} else {
-			await supabase.from('ad_campaigns').insert({
+			toInsert.push({
 				organization_id: organizationId,
 				source_post_id: null,
 				name: item.name,
@@ -449,27 +487,63 @@ export async function pgUpsertSyncedAdCampaigns(
 				starts_at: item.status === 'active' ? nowIso : null,
 				ends_at: null,
 				is_demo: false,
-				created_by: isUuid(userId) ? userId : null
+				created_by: createdBy
 			});
-			synced++;
 		}
 	}
 
-	return synced;
+	if (toInsert.length > 0) {
+		await supabase.from('ad_campaigns').insert(toInsert);
+	}
+
+	await mapWithConcurrency(toUpdate, 8, async ({ existing, item }) => {
+		const prevMetrics =
+			typeof existing.metrics === 'object' &&
+			existing.metrics !== null &&
+			!Array.isArray(existing.metrics)
+				? (existing.metrics as Record<string, unknown>)
+				: {};
+		await supabase
+			.from('ad_campaigns')
+			.update({
+				name: item.name,
+				status: item.status,
+				...(item.dailyBudgetCents > 0 ? { daily_budget_cents: item.dailyBudgetCents } : {}),
+				...(item.adAccountId ? { external_ad_account_id: item.adAccountId } : {}),
+				external_account_id: item.externalAccountId,
+				metrics: { ...prevMetrics, ...item.metrics } as unknown as NonNullable<Json>,
+				updated_at: nowIso
+			})
+			.eq('id', existing.id)
+			.eq('organization_id', organizationId);
+	});
+
+	return toInsert.length + toUpdate.length;
 }
 
 export async function pgUpdateContentPostByExternalId(params: {
 	externalPostId: string;
+	externalAccountId?: string;
 	status: ContentPost['status'];
 	publishedAt?: string;
 	publishError?: string | null;
 }): Promise<boolean> {
+	let organizationId: string | null = null;
+	if (params.externalAccountId) {
+		const channel = await pgFindChannelByExternalAccountId(params.externalAccountId);
+		if (!channel) return false;
+		organizationId = channel.organization_id;
+	}
+
 	const admin = requireAdminDb();
-	const { data: existing } = await admin
+	let selectQuery = admin
 		.from('content_posts')
-		.select('id, published_at')
-		.eq('external_post_id', params.externalPostId)
-		.maybeSingle();
+		.select('id, organization_id, published_at')
+		.eq('external_post_id', params.externalPostId);
+	if (organizationId) {
+		selectQuery = selectQuery.eq('organization_id', organizationId);
+	}
+	const { data: existing } = await selectQuery.maybeSingle();
 	if (!existing) return false;
 
 	await admin
@@ -488,20 +562,32 @@ export async function pgUpdateContentPostByExternalId(params: {
 					: null,
 			updated_at: new Date().toISOString()
 		})
-		.eq('id', existing.id);
+		.eq('id', existing.id)
+		.eq('organization_id', existing.organization_id);
 	return true;
 }
 
 export async function pgUpdateAdCampaignStatusByExternalId(params: {
 	externalCampaignId: string;
+	externalAccountId?: string;
 	status: AdCampaign['status'];
 }): Promise<boolean> {
+	let organizationId: string | null = null;
+	if (params.externalAccountId) {
+		const channel = await pgFindChannelByExternalAccountId(params.externalAccountId);
+		if (!channel) return false;
+		organizationId = channel.organization_id;
+	}
+
 	const admin = requireAdminDb();
-	const { data: existing } = await admin
+	let selectQuery = admin
 		.from('ad_campaigns')
-		.select('id')
-		.eq('external_campaign_id', params.externalCampaignId)
-		.maybeSingle();
+		.select('id, organization_id')
+		.eq('external_campaign_id', params.externalCampaignId);
+	if (organizationId) {
+		selectQuery = selectQuery.eq('organization_id', organizationId);
+	}
+	const { data: existing } = await selectQuery.maybeSingle();
 	if (!existing) return false;
 
 	await admin
@@ -510,7 +596,8 @@ export async function pgUpdateAdCampaignStatusByExternalId(params: {
 			status: params.status,
 			updated_at: new Date().toISOString()
 		})
-		.eq('id', existing.id);
+		.eq('id', existing.id)
+		.eq('organization_id', existing.organization_id);
 	return true;
 }
 
@@ -535,15 +622,23 @@ export async function pgAttributeConversationFromReferral(params: {
 		.maybeSingle();
 	if (!conv || conv.source_ad_id) return false;
 
-	const { data: campaign } = await admin
-		.from('ad_campaigns')
-		.select('id, name, source_post_id')
-		.eq('organization_id', channel.organization_id)
-		.or(
-			`external_ad_id.eq.${params.referralAdId},external_campaign_id.eq.${params.referralAdId}`
-		)
-		.limit(1)
-		.maybeSingle();
+	const [byAdRes, byCampaignRes] = await Promise.all([
+		admin
+			.from('ad_campaigns')
+			.select('id, name, source_post_id')
+			.eq('organization_id', channel.organization_id)
+			.eq('external_ad_id', params.referralAdId)
+			.limit(1)
+			.maybeSingle(),
+		admin
+			.from('ad_campaigns')
+			.select('id, name, source_post_id')
+			.eq('organization_id', channel.organization_id)
+			.eq('external_campaign_id', params.referralAdId)
+			.limit(1)
+			.maybeSingle()
+	]);
+	const campaign = byAdRes.data ?? byCampaignRes.data;
 	if (!campaign) return false;
 
 	await admin
@@ -729,19 +824,143 @@ export async function pgUpdateStageCapiMappings(
 	organizationId: string,
 	mappings: Record<string, CapiEventName | ''>
 ): Promise<PipelineStage[]> {
-	for (const [stageId, rawEvent] of Object.entries(mappings)) {
-		if (!isUuid(stageId)) continue;
-		const value = rawEvent === '' ? null : rawEvent;
-		await supabase
-			.from('pipeline_stages')
-			.update({ capi_event_name: value })
-			.eq('id', stageId)
-			.eq('organization_id', organizationId);
-	}
+	await Promise.all(
+		Object.entries(mappings)
+			.filter(([stageId]) => isUuid(stageId))
+			.map(([stageId, rawEvent]) => {
+				const value = rawEvent === '' ? null : rawEvent;
+				return supabase
+					.from('pipeline_stages')
+					.update({ capi_event_name: value })
+					.eq('id', stageId)
+					.eq('organization_id', organizationId);
+			})
+	);
 	const { data } = await supabase
 		.from('pipeline_stages')
 		.select('*')
 		.eq('organization_id', organizationId)
 		.order('position', { ascending: true });
 	return (data ?? []).map(mapStage);
+}
+
+export async function pgGetContentPageData(
+	supabase: DbClient,
+	organizationId: string
+): Promise<{
+	posts: ContentPost[];
+	mediaAssets: MediaAsset[];
+	campaigns: AdCampaign[];
+	conversations: Conversation[];
+	deals: Deal[];
+}> {
+	const [postsRes, mediaAssets, campaignsRes, convsRes, dealsRes] = await Promise.all([
+		supabase
+			.from('content_posts')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: false })
+			.limit(50),
+		pgListMediaAssets(supabase, organizationId),
+		supabase
+			.from('ad_campaigns')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: false })
+			.limit(50),
+		supabase
+			.from('conversations')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('last_message_at', { ascending: false })
+			.limit(100),
+		supabase
+			.from('deals')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('position', { ascending: true })
+			.limit(200)
+	]);
+
+	return {
+		posts: (postsRes.data ?? []).map(mapContentPost),
+		mediaAssets,
+		campaigns: (campaignsRes.data ?? []).map(mapAdCampaign),
+		conversations: (convsRes.data ?? []).map(mapConversation),
+		deals: (dealsRes.data ?? []).map(mapDeal)
+	};
+}
+
+export async function pgGetAdsPageData(
+	supabase: DbClient,
+	organizationId: string
+): Promise<{
+	campaigns: AdCampaign[];
+	posts: ContentPost[];
+	conversations: Conversation[];
+	contacts: Contact[];
+	deals: Deal[];
+	stages: PipelineStage[];
+	capiDestinations: AdCapiDestination[];
+	conversionEvents: AdConversionEvent[];
+}> {
+	const [
+		campaignsRes,
+		postsRes,
+		convsRes,
+		contactsRes,
+		dealsRes,
+		stagesRes,
+		capiDestinations,
+		conversionEvents
+	] = await Promise.all([
+		supabase
+			.from('ad_campaigns')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: false })
+			.limit(50),
+		supabase
+			.from('content_posts')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: false })
+			.limit(50),
+		supabase
+			.from('conversations')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('last_message_at', { ascending: false })
+			.limit(150),
+		supabase
+			.from('contacts')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: false })
+			.limit(250),
+		supabase
+			.from('deals')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('position', { ascending: true })
+			.limit(200),
+		supabase
+			.from('pipeline_stages')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('position', { ascending: true }),
+		pgListAdCapiDestinations(supabase, organizationId),
+		pgListAdConversionEvents(supabase, organizationId, 20)
+	]);
+
+	return {
+		campaigns: (campaignsRes.data ?? []).map(mapAdCampaign),
+		posts: (postsRes.data ?? []).map(mapContentPost),
+		conversations: (convsRes.data ?? []).map(mapConversation),
+		contacts: (contactsRes.data ?? []).map(mapContact),
+		deals: (dealsRes.data ?? []).map(mapDeal),
+		stages: (stagesRes.data ?? []).map(mapStage),
+		capiDestinations,
+		conversionEvents
+	};
 }

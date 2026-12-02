@@ -1,20 +1,21 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { z } from 'zod';
-import { assertApiOrgMember, parseValidatedBody, requireApiSession } from '$lib/server/auth';
+import { requireOrgApiRequest } from '$lib/server/auth';
 import {
 	createCustomerPortalSession,
 	isStripeConfigured
 } from '$lib/server/billing/stripe';
+import { logEvent } from '$lib/server/observability';
 
 const portalSchema = z.object({
 	organizationId: z.string().min(1)
 });
 
 export const POST: RequestHandler = async (event) => {
-	const user = await requireApiSession(event);
-	const body = await parseValidatedBody(event.request, portalSchema);
-	const { org } = await assertApiOrgMember(event, body.organizationId, user.id, 'admin');
+	const {
+		membership: { org }
+	} = await requireOrgApiRequest(event, portalSchema, 'admin');
 
 	if (!isStripeConfigured()) {
 		return json(
@@ -44,7 +45,11 @@ export const POST: RequestHandler = async (event) => {
 
 		return json({ ok: true, portalUrl: portal.portalUrl, mode: 'stripe' });
 	} catch (err) {
-		console.error('[billing/portal] createCustomerPortalSession failed:', err);
+		logEvent('error', 'billing.portal.create_failed', {
+			requestId: event.locals.requestId,
+			organizationId: org.id,
+			error: err
+		});
 		return json(
 			{
 				error: 'No se pudo abrir el portal de facturación. Intenta de nuevo.'

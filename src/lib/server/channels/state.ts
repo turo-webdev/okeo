@@ -21,13 +21,13 @@ export function getOAuthStateSecret(): string {
 	return DEV_FALLBACK_STATE_SECRET;
 }
 
-function toBase64Url(bytes: Uint8Array): string {
+export function toBase64Url(bytes: Uint8Array): string {
 	let bin = '';
 	for (const b of bytes) bin += String.fromCharCode(b);
 	return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function fromBase64Url(value: string): Uint8Array {
+export function fromBase64Url(value: string): Uint8Array {
 	const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
 	const padLen = (4 - (normalized.length % 4)) % 4;
 	const padded = normalized + '='.repeat(padLen);

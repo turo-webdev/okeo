@@ -24,13 +24,21 @@
 	let billingError = $state<string | null>(null);
 	let billingNotice = $state<string | null>(null);
 
+	let lastAppliedInitialPanel = '';
+	let lastOrgSlots: number | null = null;
 	$effect(() => {
 		if (data.denied) return;
 		const p = data.initialPanel;
-		if (p === 'perfil' || p === 'workspace' || p === 'canales' || p === 'equipo' || p === 'plan') {
-			activePanel = p;
+		if (p !== lastAppliedInitialPanel) {
+			lastAppliedInitialPanel = p;
+			if (p === 'perfil' || p === 'workspace' || p === 'canales' || p === 'equipo' || p === 'plan') {
+				activePanel = p;
+			}
 		}
-		desiredSlots = data.org.channel_slots;
+		if (data.org.channel_slots !== lastOrgSlots) {
+			lastOrgSlots = data.org.channel_slots;
+			desiredSlots = data.org.channel_slots;
+		}
 	});
 
 	let canManage = $derived(!data.denied && hasMinRole(data.effectiveRole, 'admin'));

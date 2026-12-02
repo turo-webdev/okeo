@@ -1,4 +1,4 @@
-declare module '../.svelte-kit/cloudflare/_worker.js' {
+declare module '*/.svelte-kit/cloudflare/_worker.js' {
 	const worker: {
 		fetch(
 			request: Request,

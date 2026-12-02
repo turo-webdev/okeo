@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import {
@@ -12,6 +13,7 @@
 	import PopupMenu from '$lib/components/ui/PopupMenu.svelte';
 	import SidePanel from '$lib/components/ui/SidePanel.svelte';
 	import { DEMO_SIM_CONTACT_EMAIL, hasMinRole, type Deal } from '$lib/types/domain';
+	import { postFormAction } from '$lib/client/form-action';
 	import { formatMoneyCents, formatMoneyShort } from '$lib/utils/format';
 	import { Plus, Check, ChevronRight, MessageSquare, Sparkles, GitBranch } from 'lucide-svelte';
 
@@ -44,6 +46,36 @@
 	});
 
 	let canAct = $derived(!data.denied && hasMinRole(data.effectiveRole, 'agent'));
+
+	let stagesById = $derived(new Map(data.denied ? [] : data.stages.map((s) => [s.id, s])));
+	let contactsById = $derived(new Map(data.denied ? [] : data.contacts.map((c) => [c.id, c])));
+	let membersById = $derived(new Map(data.denied ? [] : data.members.map((m) => [m.user_id, m])));
+	let postsById = $derived(new Map(data.denied ? [] : data.posts.map((p) => [p.id, p])));
+	let campaignsById = $derived(new Map(data.denied ? [] : data.campaigns.map((c) => [c.id, c])));
+	let conversationsById = $derived(
+		new Map(data.denied ? [] : data.conversations.map((c) => [c.id, c]))
+	);
+
+	$effect(() => {
+		if (data.denied) return;
+		const serverDeals = data.deals;
+		untrack(() => {
+			const keys = Object.keys(optimisticStages);
+			if (keys.length === 0) return;
+			const dealById = new Map(serverDeals.map((d) => [d.id, d.stage_id]));
+			let changed = false;
+			const next: Record<string, string> = {};
+			for (const dealId of keys) {
+				const optStage = optimisticStages[dealId];
+				if (dealById.get(dealId) === optStage) {
+					changed = true;
+				} else {
+					next[dealId] = optStage;
+				}
+			}
+			if (changed) optimisticStages = next;
+		});
+	});
 
 	let effectiveDeals = $derived.by(() => {
 		if (data.denied) return [];
@@ -79,6 +111,25 @@
 		});
 	});
 
+	let openDealsCount = $derived.by(() => {
+		if (data.denied) return 0;
+		let count = 0;
+		for (const d of effectiveDeals) {
+			if (!stagesById.get(d.stage_id)?.is_terminal) count += 1;
+		}
+		return count;
+	});
+
+	let dealsByStageId = $derived.by(() => {
+		const map = new Map<string, Deal[]>();
+		for (const deal of filteredDeals) {
+			const list = map.get(deal.stage_id);
+			if (list) list.push(deal);
+			else map.set(deal.stage_id, [deal]);
+		}
+		return map;
+	});
+
 	let totalPipelineCents = $derived(
 		filteredDeals.reduce((sum, d) => sum + d.value_cents, 0)
 	);
@@ -90,7 +141,7 @@
 
 	let activeContact = $derived.by(() => {
 		if (data.denied || !activeDeal) return null;
-		return data.contacts.find((c) => c.id === activeDeal.contact_id) ?? null;
+		return contactsById.get(activeDeal.contact_id) ?? null;
 	});
 
 	let activeOrigin = $derived.by(() => {
@@ -98,13 +149,13 @@
 			return { post: null, campaign: null, conversation: null, hasAny: false };
 		}
 		const conversation = activeDeal.conversation_id
-			? (data.conversations.find((c) => c.id === activeDeal.conversation_id) ?? null)
+			? (conversationsById.get(activeDeal.conversation_id) ?? null)
 			: null;
 		const postId = activeDeal.source_post_id ?? conversation?.source_post_id ?? null;
 		const adId = activeDeal.source_ad_id ?? conversation?.source_ad_id ?? null;
 		const commentId = activeDeal.source_comment_id ?? conversation?.source_comment_id ?? null;
-		const post = postId ? (data.posts.find((p) => p.id === postId) ?? null) : null;
-		const campaign = adId ? (data.campaigns.find((c) => c.id === adId) ?? null) : null;
+		const post = postId ? (postsById.get(postId) ?? null) : null;
+		const campaign = adId ? (campaignsById.get(adId) ?? null) : null;
 		return {
 			post,
 			campaign,
@@ -118,10 +169,7 @@
 		if (data.denied) return 'Todo el equipo';
 		if (selectedOwnerFilter === 'all') return 'Todo el equipo';
 		if (selectedOwnerFilter === 'unassigned') return 'Sin asignar';
-		return (
-			data.members.find((m) => m.user_id === selectedOwnerFilter)?.profile.full_name ??
-			'Todo el equipo'
-		);
+		return membersById.get(selectedOwnerFilter)?.profile.full_name ?? 'Todo el equipo';
 	});
 
 	function dealOriginBadge(deal: Deal): string | null {
@@ -133,10 +181,13 @@
 
 	function countDealsForOwner(ownerId: string | null): number {
 		if (data.denied) return 0;
-		const openStageIds = new Set(data.stages.filter((s) => !s.is_terminal).map((s) => s.id));
-		return effectiveDeals.filter(
-			(d) => openStageIds.has(d.stage_id) && d.owner_user_id === ownerId
-		).length;
+		let count = 0;
+		for (const d of effectiveDeals) {
+			if (!stagesById.get(d.stage_id)?.is_terminal && d.owner_user_id === ownerId) {
+				count += 1;
+			}
+		}
+		return count;
 	}
 
 	function restoreOptimisticStage(dealId: string, previousStageId: string | undefined) {
@@ -170,20 +221,9 @@
 		formData.set('stageId', stageId);
 
 		try {
-			const res = await fetch(`/${orgSlug}/crm/pipeline?/updateDeal`, {
-				method: 'POST',
-				headers: { 'x-sveltekit-action': 'true' },
-				body: formData
-			});
-			let actionType: string | undefined;
-			try {
-				const payload = (await res.json()) as { type?: string };
-				actionType = payload?.type;
-			} catch {
-				actionType = undefined;
-			}
+			const result = await postFormAction(`/${orgSlug}/crm/pipeline?/updateDeal`, formData);
 			if (moveSeqByDeal[dealId] !== seq) return;
-			if (!res.ok || actionType === 'failure' || actionType === 'error') {
+			if (!result.ok) {
 				throw new Error('Action failed');
 			}
 			markWorkspaceViewsStale(orgSlug, ['inbox', 'contacts', 'ai']);
@@ -228,7 +268,7 @@
 					<PopupMenu
 						label={selectedStageFilter === 'all'
 							? 'Todas las etapas'
-							: data.stages.find((s) => s.id === selectedStageFilter)?.name ?? 'Etapa'}
+							: stagesById.get(selectedStageFilter)?.name ?? 'Etapa'}
 						menuLabel="Filtrar por etapa"
 						triggerClass="h-9 rounded-full border border-border bg-canvas px-3.5 text-xs font-medium text-ink-secondary hover:bg-surface"
 					>
@@ -280,7 +320,7 @@
 								class="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs hover:bg-surface"
 							>
 								<span class="font-medium text-ink">Todo el equipo</span>
-								<span class="text-ink-muted">{effectiveDeals.filter((d) => !data.stages.find((s) => s.id === d.stage_id)?.is_terminal).length}</span>
+								<span class="text-ink-muted">{openDealsCount}</span>
 							</button>
 							{#each data.members as member (member.user_id)}
 								<button
@@ -347,7 +387,7 @@
 						style="grid-template-columns: repeat({visibleStages.length}, minmax(230px, 1fr));"
 					>
 						{#each visibleStages as stage (stage.id)}
-							{@const stageDeals = filteredDeals.filter((d) => d.stage_id === stage.id)}
+							{@const stageDeals = dealsByStageId.get(stage.id) ?? []}
 							{@const stageSum = stageDeals.reduce((s, d) => s + d.value_cents, 0)}
 							<section
 								aria-label={stage.name}
@@ -384,8 +424,8 @@
 
 								<div class="space-y-2.5">
 									{#each stageDeals as deal (deal.id)}
-										{@const contact = data.contacts.find((c) => c.id === deal.contact_id)}
-										{@const owner = data.members.find((m) => m.user_id === deal.owner_user_id)}
+										{@const contact = contactsById.get(deal.contact_id)}
+										{@const owner = deal.owner_user_id ? membersById.get(deal.owner_user_id) : undefined}
 										{@const isSelected = selectedDealId === deal.id}
 										{@const originLabel = dealOriginBadge(deal)}
 										<button

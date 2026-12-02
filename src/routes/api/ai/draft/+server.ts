@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { assertApiOrgMember, parseValidatedBody, requireApiSession } from '$lib/server/auth';
+import { requireOrgApiRequest } from '$lib/server/auth';
 import { generateAiSimulationTurn } from '$lib/server/ai/client';
 import { searchWorkspaceKnowledge } from '$lib/server/ai/rag';
 import { consumeAiQuota, recordAiUsageLedger } from '$lib/server/ai/usage';
@@ -9,9 +9,10 @@ import { getAiDraftContext } from '$lib/server/crm/repository';
 import { aiDraftSchema } from '$lib/validation/schemas';
 
 export const POST: RequestHandler = async (event) => {
-	const user = await requireApiSession(event);
-	const body = await parseValidatedBody(event.request, aiDraftSchema);
-	const { org } = await assertApiOrgMember(event, body.organizationId, user.id, 'agent');
+	const {
+		body,
+		membership: { org }
+	} = await requireOrgApiRequest(event, aiDraftSchema, 'agent');
 
 	if (isOrganizationSubscriptionBlocked(org)) {
 		return json(
@@ -51,12 +52,15 @@ export const POST: RequestHandler = async (event) => {
 			? `Saluda cordialmente a ${firstName} y retoma su consulta.`
 			: 'Hola, me gustaría recibir más información.');
 
-	const kbHits = await searchWorkspaceKnowledge({
-		organizationId: org.id,
-		query: userMessage,
-		fallbackDocs: ctx.readyDocs,
-		limit: 5
-	});
+	const kbHits =
+		ctx.readyDocs.length > 0
+			? await searchWorkspaceKnowledge({
+					organizationId: org.id,
+					query: userMessage,
+					fallbackDocs: ctx.readyDocs,
+					limit: 5
+				})
+			: [];
 
 	try {
 		const { result, provider, model, usage } = await generateAiSimulationTurn({

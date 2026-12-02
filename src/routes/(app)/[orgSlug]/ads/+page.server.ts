@@ -11,11 +11,9 @@ import {
 	deleteAdCampaign,
 	deleteAdCapiDestination,
 	getAdCampaignById,
+	getAdsPageData,
 	getContentPostById,
-	getWorkspaceSnapshot,
 	isUuid,
-	listAdCapiDestinations,
-	listAdConversionEvents,
 	listWorkspaceChannels,
 	updateAdCampaignStatus,
 	updateStageCapiMappings,
@@ -31,7 +29,8 @@ import {
 	upsertCapiDestinationSchema
 } from '$lib/validation/schemas';
 
-export const load: PageServerLoad = async ({ parent, url, locals }) => {
+export const load: PageServerLoad = async ({ parent, url, locals, depends }) => {
+	depends('app:ads');
 	const parentData = await parent();
 	if (parentData.accessDenied) {
 		return { denied: true as const };
@@ -40,16 +39,18 @@ export const load: PageServerLoad = async ({ parent, url, locals }) => {
 	const rawTab = url.searchParams.get('tab');
 	const activeTab: 'campaigns' | 'results' = rawTab === 'results' ? 'results' : 'campaigns';
 
-	const snapshot = await getWorkspaceSnapshot(parentData.org.id, locals, parentData.org);
-	const channels = snapshot?.channels ?? [];
+	const channels = parentData.channels;
 	const liveAdsChannels = channels.filter(isLiveAdsChannel);
 	const zernioLive =
 		isZernioConfigured() && locals.authMode === 'supabase' && isUuid(parentData.org.id);
 
-	let adAccounts: ExternalAdAccount[] = [];
-	let adAccountsError: string | null = null;
-
-	if (zernioLive && liveAdsChannels.length > 0) {
+	const adAccountsPromise = (async (): Promise<{
+		adAccounts: ExternalAdAccount[];
+		adAccountsError: string | null;
+	}> => {
+		if (!zernioLive || liveAdsChannels.length === 0) {
+			return { adAccounts: [], adAccountsError: null };
+		}
 		const provider = getChannelProvider();
 		const settled = await Promise.allSettled(
 			liveAdsChannels.map((ch) =>
@@ -72,15 +73,16 @@ export const load: PageServerLoad = async ({ parent, url, locals }) => {
 				errors.push(res.reason.message);
 			}
 		}
-		adAccounts = Array.from(dedup.values());
-		if (adAccounts.length === 0 && errors.length > 0) {
-			adAccountsError = errors[0];
-		}
-	}
+		const adAccounts = Array.from(dedup.values());
+		return {
+			adAccounts,
+			adAccountsError: adAccounts.length === 0 && errors.length > 0 ? errors[0] : null
+		};
+	})();
 
-	const [capiDestinations, conversionEvents] = await Promise.all([
-		listAdCapiDestinations(parentData.org.id, locals),
-		listAdConversionEvents(parentData.org.id, 20, locals)
+	const [adsData, { adAccounts, adAccountsError }] = await Promise.all([
+		getAdsPageData(parentData.org.id, locals),
+		adAccountsPromise
 	]);
 
 	return {
@@ -95,14 +97,14 @@ export const load: PageServerLoad = async ({ parent, url, locals }) => {
 		initialCompose: url.searchParams.get('compose') === '1',
 		initialPostId: url.searchParams.get('postId') || null,
 		initialCampaignId: url.searchParams.get('campaignId') || null,
-		campaigns: snapshot?.adCampaigns ?? [],
-		posts: snapshot?.contentPosts ?? [],
-		conversations: snapshot?.conversations ?? [],
-		contacts: snapshot?.contacts ?? [],
-		deals: snapshot?.deals ?? [],
-		stages: snapshot?.stages ?? [],
-		capiDestinations,
-		conversionEvents
+		campaigns: adsData.campaigns,
+		posts: adsData.posts,
+		conversations: adsData.conversations,
+		contacts: adsData.contacts,
+		deals: adsData.deals,
+		stages: adsData.stages,
+		capiDestinations: adsData.capiDestinations,
+		conversionEvents: adsData.conversionEvents
 	};
 };
 

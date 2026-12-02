@@ -1,4 +1,5 @@
-import { validateSafeExternalUrl } from '$lib/server/ai/rag';
+import { readResponseBytesWithLimit, validateSafeExternalUrl } from '$lib/server/ai/rag';
+import { logEvent } from '$lib/server/observability';
 import type { MessageAttachment } from '$lib/types/domain';
 import { getSupabaseAdminClient } from './supabase-admin';
 
@@ -245,7 +246,10 @@ export async function mirrorExternalMediaToPrivateStorage(params: {
 }): Promise<{ attachment: MessageAttachment; base64Data: string } | null> {
 	const urlCheck = validateSafeExternalUrl(params.sourceUrl);
 	if (!urlCheck.ok) {
-		console.warn('[storage] URL externa rechazada por anti-SSRF:', urlCheck.reason);
+		logEvent('warn', 'storage.mirror.ssrf_rejected', {
+			organizationId: params.organizationId,
+			reason: urlCheck.reason
+		});
 		return null;
 	}
 
@@ -256,22 +260,26 @@ export async function mirrorExternalMediaToPrivateStorage(params: {
 			signal: AbortSignal.timeout(10_000)
 		});
 		if (!res.ok) {
-			console.warn('[storage] Error HTTP al descargar adjunto entrante:', res.status);
+			logEvent('warn', 'storage.mirror.http_error', {
+				organizationId: params.organizationId,
+				status: res.status
+			});
 			return null;
 		}
 
 		const contentLen = Number(res.headers.get('content-length') ?? 0);
 		if (Number.isFinite(contentLen) && contentLen > MAX_UPLOAD_BYTES) {
-			console.warn('[storage] Adjunto entrante excede el límite de 10 MB');
+			logEvent('warn', 'storage.mirror.size_limit_exceeded', {
+				organizationId: params.organizationId,
+				contentLen
+			});
 			return null;
 		}
 
-		const buf = await res.arrayBuffer();
-		if (buf.byteLength === 0 || buf.byteLength > MAX_UPLOAD_BYTES) {
+		const bytes = await readResponseBytesWithLimit(res, MAX_UPLOAD_BYTES);
+		if (!bytes || bytes.byteLength === 0) {
 			return null;
 		}
-
-		const bytes = new Uint8Array(buf);
 		const mimeType =
 			params.mimeType?.trim() ||
 			res.headers.get('content-type')?.split(';')[0]?.trim() ||
@@ -288,7 +296,10 @@ export async function mirrorExternalMediaToPrivateStorage(params: {
 				.from('dm-media')
 				.upload(storagePath, bytes, { contentType: mimeType, upsert: true });
 			if (error) {
-				console.warn('[storage] Error subiendo adjunto a dm-media:', error.message);
+				logEvent('warn', 'storage.mirror.upload_failed', {
+					organizationId: params.organizationId,
+					error: error.message
+				});
 				return null;
 			}
 		}
@@ -304,10 +315,10 @@ export async function mirrorExternalMediaToPrivateStorage(params: {
 			base64Data: uint8ToBase64(bytes)
 		};
 	} catch (err) {
-		console.warn(
-			'[storage] No se pudo espejar media entrante a Storage privado:',
-			err instanceof Error ? err.message : err
-		);
+		logEvent('warn', 'storage.mirror.exception', {
+			organizationId: params.organizationId,
+			error: err
+		});
 		return null;
 	}
 }
@@ -368,10 +379,18 @@ export async function deletePrivateStorageFile(
 	try {
 		const { error } = await admin.storage.from(bucket).remove([storagePath]);
 		if (error) {
-			console.warn('[storage] Error eliminando archivo en Storage:', error.message);
+			logEvent('warn', 'storage.delete_failed', {
+				organizationId,
+				bucket,
+				error: error.message
+			});
 		}
 	} catch (err) {
-		console.warn('[storage] Fallo eliminando archivo en Storage:', err);
+		logEvent('warn', 'storage.delete_exception', {
+			organizationId,
+			bucket,
+			error: err
+		});
 	}
 }
 

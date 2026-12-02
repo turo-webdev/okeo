@@ -68,8 +68,11 @@
 	bind:this={dialogEl}
 	aria-labelledby={titleId}
 	{...({ closedby: closedBy } as Record<string, string>)}
+	oncancel={(e) => {
+		if (closedBy === 'none') e.preventDefault();
+	}}
 	onclose={handleClose}
-	class="m-auto w-[min(92vw,460px)] rounded-xl border border-border bg-canvas p-6 text-ink shadow-xl"
+	class="m-auto max-h-[90dvh] w-[min(92vw,460px)] overflow-y-auto rounded-xl border border-border bg-canvas p-6 text-ink shadow-xl"
 >
 	<div class="flex items-start justify-between gap-4">
 		<div>

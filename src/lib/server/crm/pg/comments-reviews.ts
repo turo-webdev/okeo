@@ -1,3 +1,4 @@
+import { mapWithConcurrency } from '$lib/server/concurrency';
 import { pgFindChannelByExternalAccountId } from './channels';
 import {
 	type CommentPlatform,
@@ -493,32 +494,34 @@ export async function pgUpsertSyncedComments(
 		if (p.external_post_id) postByExt.set(p.external_post_id, p.id);
 	}
 
-	let synced = 0;
-	for (const item of comments) {
-		const { data: existing } = await supabase
-			.from('public_comments')
-			.select('id')
-			.eq('organization_id', organizationId)
-			.eq('external_comment_id', item.externalCommentId)
-			.maybeSingle();
+	const dedupedComments = Array.from(
+		new Map(comments.map((item) => [item.externalCommentId, item])).values()
+	);
+	const externalIds = dedupedComments.map((c) => c.externalCommentId);
+	const { data: existingRows } = await supabase
+		.from('public_comments')
+		.select('id, external_comment_id')
+		.eq('organization_id', organizationId)
+		.in('external_comment_id', externalIds);
 
+	const existingIdByExt = new Map<string, string>();
+	for (const row of existingRows ?? []) {
+		if (row.external_comment_id) existingIdByExt.set(row.external_comment_id, row.id);
+	}
+
+	const nowIso = new Date().toISOString();
+	const toInsert: Array<Tables['public_comments']['Insert']> = [];
+	const toUpdate: Array<{ id: string; item: (typeof dedupedComments)[number]; postId: string | null }> = [];
+
+	for (const item of dedupedComments) {
 		const channelId = channelByExt.get(item.externalAccountId) ?? null;
 		const postId = postByExt.get(item.externalPostId) ?? null;
+		const existingId = existingIdByExt.get(item.externalCommentId);
 
-		if (existing) {
-			await supabase
-				.from('public_comments')
-				.update({
-					body: item.body,
-					...(postId ? { post_id: postId } : {}),
-					...(item.externalPostId ? { external_post_id: item.externalPostId } : {}),
-					updated_at: new Date().toISOString()
-				})
-				.eq('id', existing.id)
-				.eq('organization_id', organizationId);
-			synced++;
+		if (existingId) {
+			toUpdate.push({ id: existingId, item, postId });
 		} else {
-			await supabase.from('public_comments').insert({
+			toInsert.push({
 				organization_id: organizationId,
 				channel_id: channelId,
 				post_id: postId,
@@ -533,10 +536,27 @@ export async function pgUpsertSyncedComments(
 				is_demo: false,
 				created_at: item.createdAt
 			});
-			synced++;
 		}
 	}
-	return synced;
+
+	if (toInsert.length > 0) {
+		await supabase.from('public_comments').insert(toInsert);
+	}
+
+	await mapWithConcurrency(toUpdate, 8, async ({ id, item, postId }) => {
+		await supabase
+			.from('public_comments')
+			.update({
+				body: item.body,
+				...(postId ? { post_id: postId } : {}),
+				...(item.externalPostId ? { external_post_id: item.externalPostId } : {}),
+				updated_at: nowIso
+			})
+			.eq('id', id)
+			.eq('organization_id', organizationId);
+	});
+
+	return toInsert.length + toUpdate.length;
 }
 
 export async function pgUpsertSyncedReviews(
@@ -564,37 +584,41 @@ export async function pgUpsertSyncedReviews(
 		channelByExt.set(ch.external_account_id, ch.id);
 	}
 
-	let synced = 0;
-	for (const item of reviews) {
-		const { data: existing } = await supabase
-			.from('reviews')
-			.select('id, public_reply')
-			.eq('organization_id', organizationId)
-			.eq('external_review_id', item.externalReviewId)
-			.maybeSingle();
+	const dedupedReviews = Array.from(
+		new Map(reviews.map((item) => [item.externalReviewId, item])).values()
+	);
+	const externalIds = dedupedReviews.map((r) => r.externalReviewId);
+	const { data: existingRows } = await supabase
+		.from('reviews')
+		.select('id, external_review_id, public_reply')
+		.eq('organization_id', organizationId)
+		.in('external_review_id', externalIds);
 
+	const existingByExt = new Map<string, { id: string; public_reply: string | null }>();
+	for (const row of existingRows ?? []) {
+		if (row.external_review_id) {
+			existingByExt.set(row.external_review_id, {
+				id: row.id,
+				public_reply: row.public_reply
+			});
+		}
+	}
+
+	const nowIso = new Date().toISOString();
+	const toInsert: Array<Tables['reviews']['Insert']> = [];
+	const toUpdate: Array<{
+		existing: { id: string; public_reply: string | null };
+		item: (typeof dedupedReviews)[number];
+	}> = [];
+
+	for (const item of dedupedReviews) {
 		const channelId = channelByExt.get(item.externalAccountId) ?? null;
+		const existing = existingByExt.get(item.externalReviewId);
 
 		if (existing) {
-			await supabase
-				.from('reviews')
-				.update({
-					body: item.body,
-					rating: item.rating,
-					...(item.publicReply && !existing.public_reply
-						? {
-								public_reply: item.publicReply,
-								reply_status: 'published',
-								replied_at: item.repliedAt ?? new Date().toISOString()
-							}
-						: {}),
-					updated_at: new Date().toISOString()
-				})
-				.eq('id', existing.id)
-				.eq('organization_id', organizationId);
-			synced++;
+			toUpdate.push({ existing, item });
 		} else {
-			await supabase.from('reviews').insert({
+			toInsert.push({
 				organization_id: organizationId,
 				channel_id: channelId,
 				external_review_id: item.externalReviewId,
@@ -608,8 +632,31 @@ export async function pgUpsertSyncedReviews(
 				is_demo: false,
 				created_at: item.createdAt
 			});
-			synced++;
 		}
 	}
-	return synced;
+
+	if (toInsert.length > 0) {
+		await supabase.from('reviews').insert(toInsert);
+	}
+
+	await mapWithConcurrency(toUpdate, 8, async ({ existing, item }) => {
+		await supabase
+			.from('reviews')
+			.update({
+				body: item.body,
+				rating: item.rating,
+				...(item.publicReply && !existing.public_reply
+					? {
+							public_reply: item.publicReply,
+							reply_status: 'published',
+							replied_at: item.repliedAt ?? nowIso
+						}
+					: {}),
+				updated_at: nowIso
+			})
+			.eq('id', existing.id)
+			.eq('organization_id', organizationId);
+	});
+
+	return toInsert.length + toUpdate.length;
 }

@@ -92,7 +92,9 @@ export async function deliverManualMessage(
 						attachmentName: params.attachment.file_name
 					}
 				: {}),
-			idempotencyKey: crypto.randomUUID()
+			idempotencyKey: params.retryMessageId
+				? `retry-${params.organizationId}-${params.conversationId}-${params.retryMessageId}`
+				: crypto.randomUUID()
 		});
 		externalMessageId = sent.externalMessageId;
 	} catch (err) {

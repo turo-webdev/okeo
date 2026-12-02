@@ -2,6 +2,7 @@ import { fail } from '@sveltejs/kit';
 import type { Actions } from './$types';
 import { queueDealStageConversionEvent } from '$lib/server/ads/capi';
 import { requireMemberForAction } from '$lib/server/crm/actions';
+import { logEvent } from '$lib/server/observability';
 import {
 	addInternalNote,
 	createDeal,
@@ -72,7 +73,11 @@ export const actions: Actions = {
 				stageId: parsed.data.stageId,
 				platform
 			}).catch((err) => {
-				console.error('[crm/pipeline] Error encolando evento CAPI tras mover etapa:', err);
+				logEvent('error', 'crm.pipeline.capi_queue_error', {
+					organizationId: org.id,
+					dealId: parsed.data.dealId,
+					error: err
+				});
 			});
 		}
 		return { ok: true };

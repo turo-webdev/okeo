@@ -1,13 +1,11 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { assertApiOrgMember, parseValidatedBody, requireApiSession } from '$lib/server/auth';
+import { requireOrgApiRequest } from '$lib/server/auth';
 import { deliverManualMessage, OutboundDeliveryError } from '$lib/server/crm/outbound';
 import { sendMessageSchema } from '$lib/validation/schemas';
 
 export const POST: RequestHandler = async (event) => {
-	const user = await requireApiSession(event);
-	const body = await parseValidatedBody(event.request, sendMessageSchema);
-	await assertApiOrgMember(event, body.organizationId, user.id, 'agent');
+	const { user, body } = await requireOrgApiRequest(event, sendMessageSchema, 'agent');
 
 	try {
 		const message = await deliverManualMessage(

@@ -1,13 +1,12 @@
 import { env as privateEnv } from '$env/dynamic/private';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
+import { NO_STORE_HEADERS } from '$lib/server/auth';
 import { isGeminiConfigured } from '$lib/server/ai/client';
 import { isStripeConfigured, isStripeWebhookConfigured } from '$lib/server/billing/stripe';
 import { getZernioWebhookSecret, isZernioConfigured } from '$lib/server/channels/zernio';
 import { isEmailDeliveryConfigured } from '$lib/server/email/invitations';
 import { isSupabaseAdminConfigured, isSupabaseConfigured } from '$lib/server/supabase-admin';
-
-const NO_STORE_HEADERS = { 'cache-control': 'private, no-store' } as const;
 
 export const GET: RequestHandler = async ({ platform }) => {
 	const checks = {

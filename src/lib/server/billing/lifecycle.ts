@@ -1,6 +1,7 @@
 import type Stripe from 'stripe';
 import { creditAiBonusReplies, syncUsagePeriodQuota } from '$lib/server/ai/usage';
 import { getChannelProvider } from '$lib/server/channels/zernio';
+import { mapWithConcurrency } from '$lib/server/concurrency';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { Json } from '$lib/types/database.types';
 import type { ConnectedChannel, SubscriptionStatus } from '$lib/types/domain';
@@ -234,17 +235,19 @@ export async function reconcileChannelsForSubscription(
 	const activeChannels = channels.filter((c) => c.status === 'active');
 
 	if (params.subscriptionStatus === 'canceled' || params.subscriptionStatus === 'expired') {
-		for (const ch of activeChannels) {
-			const pausedAt =
-				typeof ch.metadata.paused_billing_at === 'string' && ch.metadata.paused_billing_at
-					? ch.metadata.paused_billing_at
-					: nowIso;
-			await deps.updateChannelState(params.organizationId, ch.id, 'paused_billing', {
-				...ch.metadata,
-				paused_billing_at: pausedAt
-			});
-			pausedChannelIds.push(ch.id);
-		}
+		await Promise.all(
+			activeChannels.map(async (ch) => {
+				const pausedAt =
+					typeof ch.metadata.paused_billing_at === 'string' && ch.metadata.paused_billing_at
+						? ch.metadata.paused_billing_at
+						: nowIso;
+				await deps.updateChannelState(params.organizationId, ch.id, 'paused_billing', {
+					...ch.metadata,
+					paused_billing_at: pausedAt
+				});
+				pausedChannelIds.push(ch.id);
+			})
+		);
 		return { pausedChannelIds, reactivatedChannelIds };
 	}
 
@@ -273,13 +276,15 @@ export async function reconcileChannelsForSubscription(
 				toPause.push(...fallback);
 			}
 
-			for (const ch of toPause) {
-				await deps.updateChannelState(params.organizationId, ch.id, 'paused_billing', {
-					...ch.metadata,
-					paused_billing_at: nowIso
-				});
-				pausedChannelIds.push(ch.id);
-			}
+			await Promise.all(
+				toPause.map(async (ch) => {
+					await deps.updateChannelState(params.organizationId, ch.id, 'paused_billing', {
+						...ch.metadata,
+						paused_billing_at: nowIso
+					});
+					pausedChannelIds.push(ch.id);
+				})
+			);
 			return { pausedChannelIds, reactivatedChannelIds };
 		}
 
@@ -289,12 +294,14 @@ export async function reconcileChannelsForSubscription(
 				(c) =>
 					c.status === 'paused_billing' && c.metadata.zernio_disconnected_for_billing !== true
 			);
-			for (const ch of eligiblePaused.slice(0, freeSlots)) {
-				const nextMeta = { ...ch.metadata };
-				delete nextMeta.paused_billing_at;
-				await deps.updateChannelState(params.organizationId, ch.id, 'active', nextMeta);
-				reactivatedChannelIds.push(ch.id);
-			}
+			await Promise.all(
+				eligiblePaused.slice(0, freeSlots).map(async (ch) => {
+					const nextMeta = { ...ch.metadata };
+					delete nextMeta.paused_billing_at;
+					await deps.updateChannelState(params.organizationId, ch.id, 'active', nextMeta);
+					reactivatedChannelIds.push(ch.id);
+				})
+			);
 		}
 	}
 
@@ -609,7 +616,7 @@ export async function runBillingLifecycleSweep(options?: {
 	const errors: string[] = [];
 
 	const overdueOrgIds = await deps.listOverdueTrialOrgIds(nowIso);
-	for (const orgId of overdueOrgIds) {
+	await mapWithConcurrency(overdueOrgIds, 5, async (orgId) => {
 		try {
 			await deps.updateOrgSubscription(orgId, {
 				subscription_status: 'expired'
@@ -630,18 +637,18 @@ export async function runBillingLifecycleSweep(options?: {
 				`Trial org ${orgId}: ${err instanceof Error ? err.message : 'error expirando trial'}`
 			);
 		}
-	}
+	});
 
 	const pausedChannels = await deps.listPausedBillingChannels();
-	for (const ch of pausedChannels) {
-		if (ch.metadata.zernio_disconnected_for_billing === true) continue;
+	const channelsToDisconnect = pausedChannels.filter((ch) => {
+		if (ch.metadata.zernio_disconnected_for_billing === true) return false;
 		const pausedAtRaw =
 			typeof ch.metadata.paused_billing_at === 'string' ? ch.metadata.paused_billing_at : null;
 		const pausedAtMs = pausedAtRaw ? Date.parse(pausedAtRaw) : NaN;
-		if (!Number.isFinite(pausedAtMs) || pausedAtMs > cutoffMs) {
-			continue;
-		}
+		return Number.isFinite(pausedAtMs) && pausedAtMs <= cutoffMs;
+	});
 
+	await mapWithConcurrency(channelsToDisconnect, 5, async (ch) => {
 		try {
 			await deps.disconnectZernioAccount(ch.external_account_id);
 			await deps.updateChannelState(ch.organization_id, ch.id, 'disconnected', {
@@ -655,7 +662,7 @@ export async function runBillingLifecycleSweep(options?: {
 				`Zernio disconnect ${ch.id}: ${err instanceof Error ? err.message : 'error desconectando cuenta'}`
 			);
 		}
-	}
+	});
 
 	return {
 		expiredTrialsCount,

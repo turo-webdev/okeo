@@ -1,4 +1,7 @@
 import type { MediaAsset } from '$lib/types/domain';
+import { formatBytesCompact } from '$lib/utils/format';
+
+export { formatBytesCompact };
 
 export const MAX_IMAGE_DIMENSION = 2048;
 export const JPEG_QUALITY = 0.9;
@@ -270,13 +273,6 @@ export function isVideoMediaUrl(rawUrl: string): boolean {
 	} catch {
 		return /\.(mp4|mov)(\?|$|#)/i.test(trimmed);
 	}
-}
-
-export function formatBytesCompact(bytes: number): string {
-	if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export async function uploadOptimizedContentMedia(

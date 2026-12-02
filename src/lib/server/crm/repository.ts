@@ -1,3 +1,4 @@
+import { isMockExternalAccountId } from '$lib/server/channels/config';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { OnboardingPayload } from '$lib/constants/onboarding';
 import type { KnowledgeUploadedFile } from '$lib/server/ai/knowledge-ingest';
@@ -88,15 +89,6 @@ function resolveDbForOrg(organizationId: string, ctx?: RepoContext): SupabaseCli
 		return getSupabaseAdminClient();
 	}
 	return null;
-}
-
-function isMockExternalAccountId(externalAccountId: string): boolean {
-	return (
-		!externalAccountId ||
-		externalAccountId.startsWith('acc_mock_') ||
-		externalAccountId.startsWith('acc_ws_') ||
-		externalAccountId.startsWith('acc_ct_')
-	);
 }
 
 let testMemoryBackend: typeof MemModule | null = null;
@@ -398,6 +390,39 @@ export async function getAiPageData(organizationId: string, ctx?: RepoContext) {
 		stages: openStages,
 		initialDemoLead,
 		events: snapshot.workspaceEvents
+	};
+}
+
+export async function getContentPageData(organizationId: string, ctx?: RepoContext) {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgGetContentPageData(db, organizationId);
+	}
+	const snapshot = requireMem().getWorkspaceSnapshot(organizationId);
+	return {
+		posts: snapshot?.contentPosts ?? [],
+		mediaAssets: requireMem().listMediaAssets(organizationId),
+		campaigns: snapshot?.adCampaigns ?? [],
+		conversations: snapshot?.conversations ?? [],
+		deals: snapshot?.deals ?? []
+	};
+}
+
+export async function getAdsPageData(organizationId: string, ctx?: RepoContext) {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgGetAdsPageData(db, organizationId);
+	}
+	const snapshot = requireMem().getWorkspaceSnapshot(organizationId);
+	return {
+		campaigns: snapshot?.adCampaigns ?? [],
+		posts: snapshot?.contentPosts ?? [],
+		conversations: snapshot?.conversations ?? [],
+		contacts: snapshot?.contacts ?? [],
+		deals: snapshot?.deals ?? [],
+		stages: snapshot?.stages ?? [],
+		capiDestinations: requireMem().listAdCapiDestinations(organizationId),
+		conversionEvents: requireMem().listAdConversionEvents(organizationId, 20)
 	};
 }
 

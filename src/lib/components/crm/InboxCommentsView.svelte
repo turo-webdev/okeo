@@ -78,8 +78,12 @@
 		return localDmConvByComment[activeComment.id] ?? activeComment.dm_conversation_id ?? null;
 	});
 
+	let lastCommentId: string | null = null;
 	$effect(() => {
-		if (!activeComment) return;
+		const id = activeComment?.id ?? null;
+		if (id === lastCommentId) return;
+		lastCommentId = id;
+		if (!id) return;
 		publicReplyInput = '';
 		actionNotice = '';
 		actionError = '';

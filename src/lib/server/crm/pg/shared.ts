@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { buildContentMediaUrl } from '$lib/server/storage';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
+import { isUuid, UUID_REGEX } from '$lib/server/ids';
 import type { Database } from '$lib/types/database.types';
 import { formatPlatformLabel } from '$lib/utils/format';
 import type {
@@ -49,13 +50,9 @@ export function unwrapSingle<T>(val: T | T[] | null | undefined): T | null {
 	return val ?? null;
 }
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 const encoder = new TextEncoder();
 
-export function isUuid(value: string | null | undefined): boolean {
-	return Boolean(value && UUID_REGEX.test(value.trim()));
-}
+export { isUuid, UUID_REGEX };
 
 export async function hashTokenSha256(token: string): Promise<string> {
 	const digest = await crypto.subtle.digest('SHA-256', encoder.encode(token));
@@ -70,62 +67,135 @@ export function computeInitials(name: string): string {
 	return (parts[0]?.slice(0, 2) ?? 'OK').toUpperCase();
 }
 
-export function formatDisplayTime(iso: string): string {
-	const d = new Date(iso);
-	if (Number.isNaN(d.getTime())) return 'Ahora';
-	return d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false });
+export const DEFAULT_WORKSPACE_TIMEZONE = 'America/Mexico_City';
+
+function safeTimeZone(timeZone?: string | null): string {
+	const tz = timeZone?.trim() || DEFAULT_WORKSPACE_TIMEZONE;
+	try {
+		Intl.DateTimeFormat('en-US', { timeZone: tz }).format(new Date(0));
+		return tz;
+	} catch {
+		return DEFAULT_WORKSPACE_TIMEZONE;
+	}
 }
 
-export function formatDayGroup(iso: string): string {
+function getLocalDateParts(date: Date, timeZone: string): { year: number; month: number; day: number } {
+	const parts = new Intl.DateTimeFormat('en-US', {
+		timeZone,
+		year: 'numeric',
+		month: '2-digit',
+		day: '2-digit'
+	}).formatToParts(date);
+	const year = Number(parts.find((p) => p.type === 'year')?.value ?? date.getUTCFullYear());
+	const month = Number(parts.find((p) => p.type === 'month')?.value ?? date.getUTCMonth() + 1);
+	const day = Number(parts.find((p) => p.type === 'day')?.value ?? date.getUTCDate());
+	return { year, month, day };
+}
+
+function zonedLocalTimeToIso(
+	year: number,
+	month: number,
+	day: number,
+	hour: number,
+	minute: number,
+	timeZone: string
+): string {
+	const utcGuess = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+	const parts = new Intl.DateTimeFormat('en-US', {
+		timeZone,
+		year: 'numeric',
+		month: '2-digit',
+		day: '2-digit',
+		hour: '2-digit',
+		minute: '2-digit',
+		second: '2-digit',
+		hourCycle: 'h23'
+	}).formatToParts(new Date(utcGuess));
+	const y = Number(parts.find((p) => p.type === 'year')?.value ?? year);
+	const m = Number(parts.find((p) => p.type === 'month')?.value ?? month);
+	const d = Number(parts.find((p) => p.type === 'day')?.value ?? day);
+	const h = Number(parts.find((p) => p.type === 'hour')?.value ?? hour) % 24;
+	const min = Number(parts.find((p) => p.type === 'minute')?.value ?? minute);
+	const sec = Number(parts.find((p) => p.type === 'second')?.value ?? 0);
+	const tzRenderedAsUtc = Date.UTC(y, m - 1, d, h, min, sec, 0);
+	const offsetMs = tzRenderedAsUtc - utcGuess;
+	return new Date(utcGuess - offsetMs).toISOString();
+}
+
+export function formatDisplayTime(iso: string, timeZone = DEFAULT_WORKSPACE_TIMEZONE): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return 'Ahora';
+	return d.toLocaleTimeString('es-MX', {
+		hour: '2-digit',
+		minute: '2-digit',
+		hour12: false,
+		timeZone: safeTimeZone(timeZone)
+	});
+}
+
+export function formatDayGroup(iso: string, timeZone = DEFAULT_WORKSPACE_TIMEZONE): string {
 	const d = new Date(iso);
 	if (Number.isNaN(d.getTime())) return 'Hoy';
-	const now = new Date();
-	const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-	const startTarget = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+	const tz = safeTimeZone(timeZone);
+	const nowParts = getLocalDateParts(new Date(), tz);
+	const targetParts = getLocalDateParts(d, tz);
+	const startToday = Date.UTC(nowParts.year, nowParts.month - 1, nowParts.day);
+	const startTarget = Date.UTC(targetParts.year, targetParts.month - 1, targetParts.day);
 	const diffDays = Math.round((startToday - startTarget) / 86400_000);
 	if (diffDays <= 0) return 'Hoy';
 	if (diffDays === 1) return 'Ayer';
-	return d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' });
+	return d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short', timeZone: tz });
 }
 
-export function formatNextStepLabel(iso: string | null): { label: string | null; overdue: boolean } {
+export function formatNextStepLabel(
+	iso: string | null,
+	timeZone = DEFAULT_WORKSPACE_TIMEZONE
+): { label: string | null; overdue: boolean } {
 	if (!iso) return { label: null, overdue: false };
 	const ts = Date.parse(iso);
 	if (Number.isNaN(ts)) return { label: null, overdue: false };
 	const overdue = ts < Date.now();
 	const d = new Date(ts);
-	const now = new Date();
+	const tz = safeTimeZone(timeZone);
+	const nowParts = getLocalDateParts(new Date(), tz);
+	const targetParts = getLocalDateParts(d, tz);
 	const sameDay =
-		d.getFullYear() === now.getFullYear() &&
-		d.getMonth() === now.getMonth() &&
-		d.getDate() === now.getDate();
+		targetParts.year === nowParts.year &&
+		targetParts.month === nowParts.month &&
+		targetParts.day === nowParts.day;
 	if (sameDay) {
 		return {
-			label: `Hoy, ${d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false })}`,
+			label: `Hoy, ${d.toLocaleTimeString('es-MX', {
+				hour: '2-digit',
+				minute: '2-digit',
+				hour12: false,
+				timeZone: tz
+			})}`,
 			overdue
 		};
 	}
 	return {
-		label: d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }),
+		label: d.toLocaleDateString('es-MX', { day: 'numeric', month: 'short', timeZone: tz }),
 		overdue
 	};
 }
 
-export function parseNextStepAt(label: string | undefined): string | null {
+export function parseNextStepAt(
+	label: string | undefined,
+	timeZone = DEFAULT_WORKSPACE_TIMEZONE
+): string | null {
 	const trimmed = label?.trim() ?? '';
 	if (!trimmed) return null;
 	const lower = trimmed.toLowerCase();
 	const now = new Date();
+	const tz = safeTimeZone(timeZone);
 
 	if (lower.startsWith('hoy')) {
 		const timeMatch = lower.match(/(\d{1,2}):(\d{2})/);
-		const target = new Date(now);
-		if (timeMatch) {
-			target.setHours(Number(timeMatch[1]), Number(timeMatch[2]), 0, 0);
-		} else {
-			target.setHours(18, 0, 0, 0);
-		}
-		return target.toISOString();
+		const todayParts = getLocalDateParts(now, tz);
+		const hour = timeMatch ? Math.min(23, Math.max(0, Number(timeMatch[1]))) : 18;
+		const minute = timeMatch ? Math.min(59, Math.max(0, Number(timeMatch[2]))) : 0;
+		return zonedLocalTimeToIso(todayParts.year, todayParts.month, todayParts.day, hour, minute, tz);
 	}
 
 	if (lower.startsWith('mañana') || lower.startsWith('manana')) {

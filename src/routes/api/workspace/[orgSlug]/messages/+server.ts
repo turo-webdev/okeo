@@ -1,9 +1,8 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { z } from 'zod';
+import { NO_STORE_HEADERS } from '$lib/server/auth';
 import { getConversationMessagesPage, resolveWorkspaceAccess } from '$lib/server/crm/repository';
-
-const NO_STORE_HEADERS = { 'cache-control': 'private, no-store' } as const;
 
 const messagesQuerySchema = z.object({
 	conversationId: z.string().min(1),

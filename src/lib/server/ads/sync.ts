@@ -1,3 +1,4 @@
+import { isMockExternalAccountId } from '$lib/server/channels/config';
 import type { ChannelProvider, ExternalAdCampaignSummary } from '$lib/server/channels/provider';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
 import { pgUpsertSyncedAdCampaigns } from '$lib/server/crm/postgres';
@@ -51,10 +52,7 @@ export function isLiveAdsChannel(channel: LiveMetaChannelRef): boolean {
 			channel.platform === 'metaads' ||
 			channel.platform === 'googleads' ||
 			channel.platform === 'tiktokads') &&
-		Boolean(channel.external_account_id) &&
-		!channel.external_account_id.startsWith('acc_mock_') &&
-		!channel.external_account_id.startsWith('acc_ws_') &&
-		!channel.external_account_id.startsWith('acc_ct_')
+		!isMockExternalAccountId(channel.external_account_id)
 	);
 }
 

@@ -1,16 +1,19 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { assertApiOrgMember, parseValidatedBody, requireApiSession } from '$lib/server/auth';
+import { requireOrgApiRequest } from '$lib/server/auth';
 import {
 	createChannelCheckoutSession,
 	isStripeConfigured
 } from '$lib/server/billing/stripe';
+import { logEvent } from '$lib/server/observability';
 import { updateChannelSlotsSchema } from '$lib/validation/schemas';
 
 export const POST: RequestHandler = async (event) => {
-	const user = await requireApiSession(event);
-	const body = await parseValidatedBody(event.request, updateChannelSlotsSchema);
-	const { org } = await assertApiOrgMember(event, body.organizationId, user.id, 'admin');
+	const {
+		user,
+		body,
+		membership: { org }
+	} = await requireOrgApiRequest(event, updateChannelSlotsSchema, 'admin');
 
 	if (!isStripeConfigured()) {
 		return json(
@@ -55,7 +58,11 @@ export const POST: RequestHandler = async (event) => {
 			mode: 'stripe'
 		});
 	} catch (err) {
-		console.error('[billing/checkout] createChannelCheckoutSession failed:', err);
+		logEvent('error', 'billing.checkout.create_failed', {
+			requestId: event.locals.requestId,
+			organizationId: org.id,
+			error: err
+		});
 		return json(
 			{
 				error: 'No se pudo iniciar el proceso de pago. Intenta de nuevo.'

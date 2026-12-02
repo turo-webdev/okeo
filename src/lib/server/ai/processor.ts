@@ -1,17 +1,18 @@
 import type { NormalizedInboundAttachment } from '$lib/server/channels/provider';
 import { getChannelProvider } from '$lib/server/channels/zernio';
 import { isOrganizationSubscriptionBlocked } from '$lib/server/billing/plans';
+import { UUID_REGEX } from '$lib/server/ids';
 import {
 	downloadPrivateMediaAsBase64,
 	mirrorExternalMediaToPrivateStorage
 } from '$lib/server/storage';
+import { logEvent } from '$lib/server/observability';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { Database, Json } from '$lib/types/database.types';
 import type {
 	AiSettings,
 	ConnectedChannel,
 	Contact,
-	ContactLifecycle,
 	Conversation,
 	KnowledgeDocument,
 	MessageAttachment,
@@ -29,6 +30,13 @@ import {
 	type InboundAiTurnResult,
 	type InboundMediaPart
 } from './client';
+import {
+	deriveContactLifecycle,
+	isStageWonOutcome,
+	isWithinMeta24hWindow,
+	resolveQualificationPlan,
+	type QualificationPlan
+} from './qualification';
 import { searchWorkspaceKnowledge, selectRelevantKnowledge } from './rag';
 import {
 	consumeAiQuota,
@@ -36,7 +44,13 @@ import {
 	type ConsumeAiQuotaResult
 } from './usage';
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export {
+	deriveContactLifecycle,
+	isStageWonOutcome,
+	isWithinMeta24hWindow,
+	resolveQualificationPlan,
+	type QualificationPlan
+};
 
 export interface AiDebounceJob {
 	organizationId: string;
@@ -116,178 +130,12 @@ export interface AiProcessorContext {
 		value_cents: number;
 	} | null;
 	hasWonDeal?: boolean;
+	hasReadyKnowledge?: boolean;
 	activeEvents?: AiActiveEvent[];
 	usagePeriod: Pick<
 		OrgUsagePeriod,
 		'id' | 'used_ai_replies' | 'included_ai_replies' | 'bonus_ai_replies'
 	> | null;
-}
-
-export function isStageWonOutcome(stage: {
-	is_terminal?: boolean;
-	terminal_outcome?: string | null;
-	slug?: string;
-	name?: string;
-}): boolean {
-	if (!stage.is_terminal) return false;
-	if (stage.terminal_outcome === 'won') return true;
-	if (stage.terminal_outcome === 'lost') return false;
-	const slug = (stage.slug ?? '').toLowerCase();
-	const name = (stage.name ?? '').toLowerCase();
-	return (
-		slug === 'won' ||
-		slug === 'ganado' ||
-		slug === 'cliente' ||
-		slug === 'closed_won' ||
-		name.includes('ganad') ||
-		name.includes('cliente')
-	);
-}
-
-export function deriveContactLifecycle(params: {
-	hasWonDeal: boolean;
-	hasOpenDeal: boolean;
-	contactTags: string[];
-	leadScore: number;
-	priorConversationsCount?: number;
-}): ContactLifecycle {
-	const normalizedTags = params.contactTags.map((t) => t.trim().toLowerCase());
-	if (
-		params.hasWonDeal ||
-		normalizedTags.includes('cliente') ||
-		normalizedTags.includes('customer')
-	) {
-		return 'existing_customer';
-	}
-	if (
-		params.hasOpenDeal ||
-		params.leadScore > 0 ||
-		(params.priorConversationsCount ?? 0) > 1
-	) {
-		return 'returning_lead';
-	}
-	return 'new_lead';
-}
-
-export interface QualificationPlan {
-	contactId: string;
-	contactPatch: {
-		lead_score: number;
-		lead_summary: string;
-		ai_intent_label: string;
-		email?: string;
-		phone?: string;
-	};
-	dealUpdate: {
-		dealId: string;
-		stageId: string;
-		stageChanged: boolean;
-		lastMovedBy: 'ai';
-		aiLastReason: string;
-		qualificationData: Json;
-		valueCents?: number;
-	} | null;
-	dealInsert: {
-		pipelineId: string;
-		stageId: string;
-		contactId: string;
-		conversationId: string;
-		title: string;
-		dealType: string;
-		valueCents: number;
-		currency: 'MXN' | 'USD';
-		lastMovedBy: 'ai';
-		aiLastReason: string;
-		qualificationData: Json;
-	} | null;
-}
-
-export function resolveQualificationPlan(
-	ctx: AiProcessorContext,
-	turn: InboundAiTurnResult,
-	nonTerminalStages: AiProcessorContext['stages']
-): QualificationPlan | null {
-	if (!ctx.contact) return null;
-
-	const { lead_qualification: lq } = turn;
-	const contactPatch: QualificationPlan['contactPatch'] = {
-		lead_score: Math.min(100, Math.max(0, Math.round(lq.score))),
-		lead_summary: lq.summary,
-		ai_intent_label: lq.intent
-	};
-	if (!ctx.contact.email && lq.extracted_fields.email) {
-		contactPatch.email = lq.extracted_fields.email;
-	}
-	if (!ctx.contact.phone && lq.extracted_fields.phone) {
-		contactPatch.phone = lq.extracted_fields.phone;
-	}
-
-	if (!ctx.defaultPipelineId || nonTerminalStages.length === 0) {
-		return { contactId: ctx.contact.id, contactPatch, dealUpdate: null, dealInsert: null };
-	}
-
-	const targetStage =
-		(lq.recommended_stage_slug
-			? nonTerminalStages.find((s) => s.slug === lq.recommended_stage_slug)
-			: null) ?? null;
-
-	const latestDealStage = ctx.latestDeal
-		? (ctx.stages.find((s) => s.id === ctx.latestDeal!.stage_id) ?? null)
-		: null;
-
-	const qualificationData: Json = {
-		intent: lq.intent,
-		score: contactPatch.lead_score,
-		recommended_stage_slug: targetStage?.slug ?? null,
-		extracted_fields: {
-			email: lq.extracted_fields.email,
-			phone: lq.extracted_fields.phone,
-			estimated_value_cents: lq.extracted_fields.estimated_value_cents
-		}
-	};
-	const extractedValue = lq.extracted_fields.estimated_value_cents;
-
-	if (ctx.latestDeal && latestDealStage && !latestDealStage.is_terminal) {
-		const nextStageId = targetStage?.id ?? ctx.latestDeal.stage_id;
-		return {
-			contactId: ctx.contact.id,
-			contactPatch,
-			dealUpdate: {
-				dealId: ctx.latestDeal.id,
-				stageId: nextStageId,
-				stageChanged: nextStageId !== ctx.latestDeal.stage_id,
-				lastMovedBy: 'ai',
-				aiLastReason: lq.summary,
-				qualificationData,
-				...(ctx.latestDeal.value_cents === 0 && extractedValue
-					? { valueCents: extractedValue }
-					: {})
-			},
-			dealInsert: null
-		};
-	}
-
-	// Sin deal previo o el único deal previo está en etapa terminal (Ganado/Perdido):
-	// nunca modificar el deal terminal; crear un nuevo deal abierto (AGENTS.md §5).
-	const initialStage = targetStage ?? nonTerminalStages[0];
-	return {
-		contactId: ctx.contact.id,
-		contactPatch,
-		dealUpdate: null,
-		dealInsert: {
-			pipelineId: ctx.defaultPipelineId,
-			stageId: initialStage.id,
-			contactId: ctx.contact.id,
-			conversationId: ctx.conv.id,
-			title: `${ctx.contact.name} · ${lq.intent || 'Oportunidad'}`,
-			dealType: 'Consulta entrante',
-			valueCents: extractedValue ?? 0,
-			currency: ctx.org.currency === 'USD' ? 'USD' : 'MXN',
-			lastMovedBy: 'ai',
-			aiLastReason: lq.summary,
-			qualificationData
-		}
-	};
 }
 
 export interface AiProcessorDeps {
@@ -374,12 +222,6 @@ export interface AiProcessorGuardrailState {
 	aiOverageEnabled: boolean;
 }
 
-export function isWithinMeta24hWindow(lastInboundAt: string | null): boolean {
-	if (!lastInboundAt) return false;
-	const diffMs = Date.now() - new Date(lastInboundAt).getTime();
-	return diffMs <= 24 * 60 * 60 * 1000;
-}
-
 /** Compatibilidad con vistas/previews rápidos en memoria. */
 export async function processInboundAiPreview(
 	state: AiProcessorGuardrailState,
@@ -423,7 +265,7 @@ function parseMessageAttachments(raw: unknown): MessageAttachment[] {
 	);
 }
 
-function createDefaultProcessorDeps(): AiProcessorDeps {
+function createDefaultProcessorDeps(platform?: App.Platform): AiProcessorDeps {
 	return {
 		async acquireLease(orgId, conversationId, messageId, leaseSeconds) {
 			const admin = getSupabaseAdminClient();
@@ -455,7 +297,11 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 				...(processedMessageId !== null ? { p_processed_message_id: processedMessageId } : {})
 			});
 			if (error) {
-				console.error('[ai/processor] Error al liberar lease:', error.message);
+				logEvent('error', 'ai.processor.release_lease_failed', {
+					organizationId: orgId,
+					conversationId,
+					error: error.message
+				});
 			}
 		},
 
@@ -482,7 +328,17 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 			if (!admin) return null;
 
 			const nowIso = new Date().toISOString();
-			const [orgRes, convRes, aiRes, msgsRes, pipelinesRes, stagesRes, usageRes, eventsRes] =
+			const [
+				orgRes,
+				convRes,
+				aiRes,
+				msgsRes,
+				pipelinesRes,
+				stagesRes,
+				usageRes,
+				eventsRes,
+				kbCountRes
+			] =
 				await Promise.all([
 					admin
 						.from('organizations')
@@ -538,7 +394,12 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 						.eq('is_active', true)
 						.gte('ends_at', nowIso)
 						.order('starts_at', { ascending: true })
-						.limit(5)
+						.limit(5),
+					admin
+						.from('knowledge_documents')
+						.select('id', { count: 'exact', head: true })
+						.eq('organization_id', orgId)
+						.eq('status', 'ready')
 				]);
 
 			if (!orgRes.data || !convRes.data || !aiRes.data) {
@@ -645,6 +506,7 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 				})),
 				latestDeal: dealRes.data ?? null,
 				hasWonDeal: Boolean(wonDealRes.data),
+				hasReadyKnowledge: (kbCountRes.count ?? 0) > 0,
 				activeEvents,
 				usagePeriod: usageRes.data ?? null
 			};
@@ -703,95 +565,116 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 				...(plan.contactPatch.phone ? { phone: plan.contactPatch.phone } : {})
 			};
 
-			await admin
+			const contactUpdatePromise = admin
 				.from('contacts')
 				.update(contactUpdate)
 				.eq('id', plan.contactId)
 				.eq('organization_id', orgId);
 
 			if (plan.dealUpdate) {
-				let nextPosition: number | undefined;
-				if (plan.dealUpdate.stageChanged) {
-					const { data: lastInCol } = await admin
+				const dealUpdate = plan.dealUpdate;
+				const dealUpdatePromise = (async () => {
+					let nextPosition: number | undefined;
+					if (dealUpdate.stageChanged) {
+						const { data: lastInCol } = await admin
+							.from('deals')
+							.select('position')
+							.eq('organization_id', orgId)
+							.eq('stage_id', dealUpdate.stageId)
+							.order('position', { ascending: false })
+							.limit(1)
+							.maybeSingle();
+						nextPosition = (lastInCol?.position ?? 0) + 1000;
+					}
+
+					await admin
 						.from('deals')
-						.select('position')
-						.eq('organization_id', orgId)
-						.eq('stage_id', plan.dealUpdate.stageId)
-						.order('position', { ascending: false })
-						.limit(1)
-						.maybeSingle();
-					nextPosition = (lastInCol?.position ?? 0) + 1000;
-				}
+						.update({
+							stage_id: dealUpdate.stageId,
+							...(nextPosition !== undefined ? { position: nextPosition } : {}),
+							last_moved_by: dealUpdate.lastMovedBy,
+							ai_last_reason: dealUpdate.aiLastReason,
+							qualification_data: (dealUpdate.qualificationData ?? {}) as NonNullable<Json>,
+							...(dealUpdate.valueCents !== undefined
+								? { value_cents: dealUpdate.valueCents }
+								: {})
+						})
+						.eq('id', dealUpdate.dealId)
+						.eq('organization_id', orgId);
 
-				await admin
-					.from('deals')
-					.update({
-						stage_id: plan.dealUpdate.stageId,
-						...(nextPosition !== undefined ? { position: nextPosition } : {}),
-						last_moved_by: plan.dealUpdate.lastMovedBy,
-						ai_last_reason: plan.dealUpdate.aiLastReason,
-						qualification_data: (plan.dealUpdate.qualificationData ?? {}) as NonNullable<Json>,
-						...(plan.dealUpdate.valueCents !== undefined
-							? { value_cents: plan.dealUpdate.valueCents }
-							: {})
-					})
-					.eq('id', plan.dealUpdate.dealId)
-					.eq('organization_id', orgId);
-
-				if (plan.dealUpdate.stageChanged) {
-					const { queueDealStageConversionEvent } = await import('$lib/server/ads/capi');
-					await queueDealStageConversionEvent({
-						organizationId: orgId,
-						dealId: plan.dealUpdate.dealId,
-						stageId: plan.dealUpdate.stageId
-					}).catch((err) => {
-						console.error('[ai/processor] Error encolando evento CAPI tras calificación:', err);
-					});
-				}
+					if (dealUpdate.stageChanged) {
+						const { queueDealStageConversionEvent } = await import('$lib/server/ads/capi');
+						await queueDealStageConversionEvent({
+							organizationId: orgId,
+							dealId: dealUpdate.dealId,
+							stageId: dealUpdate.stageId,
+							platform
+						}).catch((err) => {
+							logEvent('error', 'ai.processor.capi_queue_error', {
+								organizationId: orgId,
+								dealId: dealUpdate.dealId,
+								error: err
+							});
+						});
+					}
+				})();
+				await Promise.all([contactUpdatePromise, dealUpdatePromise]);
 				return;
 			}
 
 			if (plan.dealInsert) {
-				const { data: lastInCol } = await admin
-					.from('deals')
-					.select('position')
-					.eq('organization_id', orgId)
-					.eq('stage_id', plan.dealInsert.stageId)
-					.order('position', { ascending: false })
-					.limit(1)
-					.maybeSingle();
+				const dealInsert = plan.dealInsert;
+				const dealInsertPromise = (async () => {
+					const { data: lastInCol } = await admin
+						.from('deals')
+						.select('position')
+						.eq('organization_id', orgId)
+						.eq('stage_id', dealInsert.stageId)
+						.order('position', { ascending: false })
+						.limit(1)
+						.maybeSingle();
 
-				const { data: insertedDeal } = await admin
-					.from('deals')
-					.insert({
-						organization_id: orgId,
-						pipeline_id: plan.dealInsert.pipelineId,
-						stage_id: plan.dealInsert.stageId,
-						contact_id: plan.dealInsert.contactId,
-						conversation_id: plan.dealInsert.conversationId,
-						title: plan.dealInsert.title,
-						deal_type: plan.dealInsert.dealType,
-						value_cents: plan.dealInsert.valueCents,
-						currency: plan.dealInsert.currency,
-						position: (lastInCol?.position ?? 0) + 1000,
-						last_moved_by: plan.dealInsert.lastMovedBy,
-						ai_last_reason: plan.dealInsert.aiLastReason,
-						qualification_data: (plan.dealInsert.qualificationData ?? {}) as NonNullable<Json>
-					})
-					.select('id')
-					.maybeSingle();
+					const { data: insertedDeal } = await admin
+						.from('deals')
+						.insert({
+							organization_id: orgId,
+							pipeline_id: dealInsert.pipelineId,
+							stage_id: dealInsert.stageId,
+							contact_id: dealInsert.contactId,
+							conversation_id: dealInsert.conversationId,
+							title: dealInsert.title,
+							deal_type: dealInsert.dealType,
+							value_cents: dealInsert.valueCents,
+							currency: dealInsert.currency,
+							position: (lastInCol?.position ?? 0) + 1000,
+							last_moved_by: dealInsert.lastMovedBy,
+							ai_last_reason: dealInsert.aiLastReason,
+							qualification_data: (dealInsert.qualificationData ?? {}) as NonNullable<Json>
+						})
+						.select('id')
+						.maybeSingle();
 
-				if (insertedDeal?.id) {
-					const { queueDealStageConversionEvent } = await import('$lib/server/ads/capi');
-					await queueDealStageConversionEvent({
-						organizationId: orgId,
-						dealId: insertedDeal.id,
-						stageId: plan.dealInsert.stageId
-					}).catch((err) => {
-						console.error('[ai/processor] Error encolando evento CAPI al crear oportunidad:', err);
-					});
-				}
+					if (insertedDeal?.id) {
+						const { queueDealStageConversionEvent } = await import('$lib/server/ads/capi');
+						await queueDealStageConversionEvent({
+							organizationId: orgId,
+							dealId: insertedDeal.id,
+							stageId: dealInsert.stageId,
+							platform
+						}).catch((err) => {
+							logEvent('error', 'ai.processor.capi_queue_error', {
+								organizationId: orgId,
+								dealId: insertedDeal.id,
+								error: err
+							});
+						});
+					}
+				})();
+				await Promise.all([contactUpdatePromise, dealInsertPromise]);
+				return;
 			}
+
+			await contactUpdatePromise;
 		},
 
 		consumeQuota: consumeAiQuota,
@@ -804,31 +687,46 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 			const admin = getSupabaseAdminClient();
 			if (!admin) return;
 
-			await admin.from('messages').insert({
-				organization_id: params.orgId,
-				conversation_id: params.conversationId,
-				channel_id: params.channelId,
-				external_message_id: params.externalMessageId,
-				direction: 'outbound',
-				sender_type: 'ai',
-				sender_user_id: null,
-				sender_label: 'Asistente IA',
-				body: params.body,
-				attachments: [],
-				status: 'sent'
-			});
-
-			await admin
-				.from('conversations')
-				.update({
-					ai_reply_count: params.nextAiReplyCount,
-					last_message_preview: `IA: ${params.body}`,
-					last_message_at: params.sentAt,
-					needs_reply: false,
-					last_processed_inbound_message_id: params.processedMessageId
-				})
-				.eq('id', params.conversationId)
-				.eq('organization_id', params.orgId);
+			const [{ error: msgError }, { error: convError }] = await Promise.all([
+				admin.from('messages').insert({
+					organization_id: params.orgId,
+					conversation_id: params.conversationId,
+					channel_id: params.channelId,
+					external_message_id: params.externalMessageId,
+					direction: 'outbound',
+					sender_type: 'ai',
+					sender_user_id: null,
+					sender_label: 'Asistente IA',
+					body: params.body,
+					attachments: [],
+					status: 'sent'
+				}),
+				admin
+					.from('conversations')
+					.update({
+						ai_reply_count: params.nextAiReplyCount,
+						last_message_preview: `IA: ${params.body}`,
+						last_message_at: params.sentAt,
+						needs_reply: false,
+						last_processed_inbound_message_id: params.processedMessageId
+					})
+					.eq('id', params.conversationId)
+					.eq('organization_id', params.orgId)
+			]);
+			if (msgError) {
+				logEvent('error', 'ai.processor.persist_message_error', {
+					organizationId: params.orgId,
+					conversationId: params.conversationId,
+					error: msgError.message
+				});
+			}
+			if (convError) {
+				logEvent('error', 'ai.processor.persist_conversation_error', {
+					organizationId: params.orgId,
+					conversationId: params.conversationId,
+					error: convError.message
+				});
+			}
 		},
 
 		recordLedger: recordAiUsageLedger
@@ -841,9 +739,10 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
  */
 export async function processAiDebounceJob(
 	job: AiDebounceJob,
-	overrides?: Partial<AiProcessorDeps>
+	overrides?: Partial<AiProcessorDeps>,
+	options?: { platform?: App.Platform }
 ): Promise<AiJobResult> {
-	const deps: AiProcessorDeps = { ...createDefaultProcessorDeps(), ...overrides };
+	const deps: AiProcessorDeps = { ...createDefaultProcessorDeps(options?.platform), ...overrides };
 
 	const lease = await deps.acquireLease(
 		job.organizationId,
@@ -904,17 +803,23 @@ export async function processAiDebounceJob(
 			rawAtts.some((a) => a.kind === 'audio') ||
 			Boolean(inboundMsg?.attachments.some((a) => a.kind === 'audio'));
 
-		for (const att of rawAtts) {
-			if (!att.url) continue;
-			const mirrored = await deps.mirrorAttachment({
-				organizationId: ctx.org.id,
-				conversationId: ctx.conv.id,
-				messageId: job.messageId,
-				sourceUrl: att.url,
-				mimeType: att.mimeType,
-				fileName: att.fileName,
-				kind: att.kind
-			});
+		const mirrorResults = await Promise.all(
+			rawAtts.map((att) =>
+				att.url
+					? deps.mirrorAttachment({
+							organizationId: ctx.org.id,
+							conversationId: ctx.conv.id,
+							messageId: job.messageId,
+							sourceUrl: att.url,
+							mimeType: att.mimeType,
+							fileName: att.fileName,
+							kind: att.kind
+						})
+					: Promise.resolve(null)
+			)
+		);
+
+		for (const mirrored of mirrorResults) {
 			if (!mirrored) continue;
 			mirroredAttachments.push(mirrored.attachment);
 			if (mirrored.attachment.kind === 'audio') {
@@ -936,21 +841,26 @@ export async function processAiDebounceJob(
 		if (mirroredAttachments.length > 0) {
 			await deps.saveInboundAttachments(ctx.org.id, job.messageId, mirroredAttachments);
 		} else if (mediaParts.length === 0 && inboundMsg && inboundMsg.attachments.length > 0) {
-			for (const existingAtt of inboundMsg.attachments.slice(0, 3)) {
+			const existingToDownload = inboundMsg.attachments.slice(0, 3);
+			for (const existingAtt of existingToDownload) {
 				if (existingAtt.kind === 'audio') hasInboundAudio = true;
-				if (
-					existingAtt.kind === 'image' ||
-					(existingAtt.kind === 'audio' &&
-						ctx.aiSettings.handle_inbound_audio === 'transcribe_and_reply')
-				) {
-					const b64 = await deps.downloadPrivateMedia(
-						ctx.org.id,
-						existingAtt.storage_path,
-						'dm-media'
-					);
-					if (b64) {
-						mediaParts.push({ mimeType: existingAtt.mime_type, base64Data: b64 });
-					}
+			}
+			const downloaded = await Promise.all(
+				existingToDownload
+					.filter(
+						(att) =>
+							att.kind === 'image' ||
+							(att.kind === 'audio' &&
+								ctx.aiSettings.handle_inbound_audio === 'transcribe_and_reply')
+					)
+					.map(async (att) => ({
+						mimeType: att.mime_type,
+						base64Data: await deps.downloadPrivateMedia(ctx.org.id, att.storage_path, 'dm-media')
+					}))
+			);
+			for (const part of downloaded) {
+				if (part.base64Data) {
+					mediaParts.push({ mimeType: part.mimeType, base64Data: part.base64Data });
 				}
 			}
 		}
@@ -1002,11 +912,14 @@ export async function processAiDebounceJob(
 			.filter((s) => !s.is_terminal)
 			.sort((a, b) => a.position - b.position);
 
-		const kbHits = await deps.searchKnowledge({
-			organizationId: ctx.org.id,
-			query: userMessage,
-			limit: 5
-		});
+		const kbHits =
+			ctx.hasReadyKnowledge === false
+				? []
+				: await deps.searchKnowledge({
+						organizationId: ctx.org.id,
+						query: userMessage,
+						limit: 5
+					});
 
 		const currentDealStage = ctx.latestDeal
 			? (ctx.stages.find((s) => s.id === ctx.latestDeal!.stage_id) ?? null)
@@ -1052,18 +965,10 @@ export async function processAiDebounceJob(
 		});
 
 		const hasAudioTokens = mediaParts.some((p) => p.mimeType.startsWith('audio/'));
-
-		if (ctx.aiSettings.auto_qualify_enabled) {
-			const plan = resolveQualificationPlan(ctx, turn, nonTerminalStages);
-			if (plan) {
-				await deps.saveQualification(ctx.org.id, plan);
-			}
-		}
-
-		if (!ctx.aiSettings.auto_reply_enabled) {
-			await deps.recordLedger({
+		const recordQualifyOnlyLedger = (usagePeriodId: number | null) =>
+			deps.recordLedger({
 				organizationId: ctx.org.id,
-				usagePeriodId: ctx.usagePeriod?.id ?? null,
+				usagePeriodId,
 				conversationId: ctx.conv.id,
 				action: 'qualify_only',
 				billableUnits: 0,
@@ -1072,6 +977,18 @@ export async function processAiDebounceJob(
 				outputTokens: usage.outputTokens,
 				hasAudio: hasAudioTokens
 			});
+
+		const qualificationPlan = ctx.aiSettings.auto_qualify_enabled
+			? resolveQualificationPlan(ctx, turn, nonTerminalStages)
+			: null;
+		const runQualificationIfNeeded = () =>
+			qualificationPlan ? deps.saveQualification(ctx.org.id, qualificationPlan) : Promise.resolve();
+
+		if (!ctx.aiSettings.auto_reply_enabled) {
+			await Promise.all([
+				runQualificationIfNeeded(),
+				recordQualifyOnlyLedger(ctx.usagePeriod?.id ?? null)
+			]);
 			processedMessageId = job.messageId;
 			return { status: 'qualified_only', reason: 'copilot_mode' };
 		}
@@ -1079,18 +996,11 @@ export async function processAiDebounceJob(
 		if (turn.needs_human_handoff) {
 			const handoffReason =
 				turn.handoff_reason || 'Escalación automática solicitada por el asistente IA';
-			await deps.pauseConversation(ctx.org.id, ctx.conv.id, handoffReason);
-			await deps.recordLedger({
-				organizationId: ctx.org.id,
-				usagePeriodId: ctx.usagePeriod?.id ?? null,
-				conversationId: ctx.conv.id,
-				action: 'qualify_only',
-				billableUnits: 0,
-				model,
-				inputTokens: usage.inputTokens,
-				outputTokens: usage.outputTokens,
-				hasAudio: hasAudioTokens
-			});
+			await Promise.all([
+				deps.pauseConversation(ctx.org.id, ctx.conv.id, handoffReason),
+				runQualificationIfNeeded(),
+				recordQualifyOnlyLedger(ctx.usagePeriod?.id ?? null)
+			]);
 			processedMessageId = job.messageId;
 			return { status: 'handoff', reason: handoffReason };
 		}
@@ -1098,17 +1008,10 @@ export async function processAiDebounceJob(
 		// Re-check atómico antes de consumir cuota o enviar (AGENTS.md §5)
 		const preSend = await deps.verifyReadyForSend(ctx.org.id, ctx.conv.id, job.messageId);
 		if (!preSend.ready) {
-			await deps.recordLedger({
-				organizationId: ctx.org.id,
-				usagePeriodId: ctx.usagePeriod?.id ?? null,
-				conversationId: ctx.conv.id,
-				action: 'qualify_only',
-				billableUnits: 0,
-				model,
-				inputTokens: usage.inputTokens,
-				outputTokens: usage.outputTokens,
-				hasAudio: hasAudioTokens
-			});
+			await Promise.all([
+				runQualificationIfNeeded(),
+				recordQualifyOnlyLedger(ctx.usagePeriod?.id ?? null)
+			]);
 			processedMessageId = job.messageId;
 			return { status: 'aborted_pre_send', reason: preSend.reason };
 		}
@@ -1118,17 +1021,10 @@ export async function processAiDebounceJob(
 			action: 'auto_reply'
 		});
 		if (!quota.allowed) {
-			await deps.recordLedger({
-				organizationId: ctx.org.id,
-				usagePeriodId: quota.usagePeriodId,
-				conversationId: ctx.conv.id,
-				action: 'qualify_only',
-				billableUnits: 0,
-				model,
-				inputTokens: usage.inputTokens,
-				outputTokens: usage.outputTokens,
-				hasAudio: hasAudioTokens
-			});
+			await Promise.all([
+				runQualificationIfNeeded(),
+				recordQualifyOnlyLedger(quota.usagePeriodId)
+			]);
 			processedMessageId = job.messageId;
 			return { status: 'skipped', reason: quota.reason };
 		}
@@ -1141,28 +1037,30 @@ export async function processAiDebounceJob(
 			idempotencyKey: `ai-${ctx.conv.id}-${job.messageId}`
 		});
 
-		await deps.persistOutboundAiMessage({
-			orgId: ctx.org.id,
-			conversationId: ctx.conv.id,
-			channelId: ctx.channel.id,
-			body: turn.reply_text,
-			externalMessageId: sent.externalMessageId,
-			sentAt: sent.sentAt,
-			nextAiReplyCount: ctx.conv.ai_reply_count + 1,
-			processedMessageId: job.messageId
-		});
-
-		await deps.recordLedger({
-			organizationId: ctx.org.id,
-			usagePeriodId: quota.usagePeriodId,
-			conversationId: ctx.conv.id,
-			action: 'auto_reply',
-			billableUnits: 1,
-			model,
-			inputTokens: usage.inputTokens,
-			outputTokens: usage.outputTokens,
-			hasAudio: hasAudioTokens
-		});
+		await Promise.all([
+			deps.persistOutboundAiMessage({
+				orgId: ctx.org.id,
+				conversationId: ctx.conv.id,
+				channelId: ctx.channel.id,
+				body: turn.reply_text,
+				externalMessageId: sent.externalMessageId,
+				sentAt: sent.sentAt,
+				nextAiReplyCount: ctx.conv.ai_reply_count + 1,
+				processedMessageId: job.messageId
+			}),
+			deps.recordLedger({
+				organizationId: ctx.org.id,
+				usagePeriodId: quota.usagePeriodId,
+				conversationId: ctx.conv.id,
+				action: 'auto_reply',
+				billableUnits: 1,
+				model,
+				inputTokens: usage.inputTokens,
+				outputTokens: usage.outputTokens,
+				hasAudio: hasAudioTokens
+			}),
+			runQualificationIfNeeded()
+		]);
 
 		processedMessageId = job.messageId;
 		return {

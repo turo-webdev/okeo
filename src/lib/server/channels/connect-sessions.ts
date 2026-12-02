@@ -1,6 +1,8 @@
+import { isUuid } from '$lib/server/ids';
 import { getSupabaseAdminClient, isSupabaseAdminConfigured } from '$lib/server/supabase-admin';
 import type { Database } from '$lib/types/database.types';
 import type { Platform } from '$lib/types/domain';
+import { fromBase64Url, getOAuthStateSecret, toBase64Url } from './state';
 
 export type ChannelConnectSessionStatus =
 	| 'initiated'
@@ -45,32 +47,11 @@ type DbSessionRow = Database['public']['Tables']['channel_connect_sessions']['Ro
 const DEFAULT_SESSION_TTL_MS = 10 * 60_000;
 const KEY_DOMAIN_PREFIX = 'okeo-channel-connect-session-v1:';
 const PAYLOAD_VERSION_PREFIX = 'v1';
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
 const memorySessions = new Map<string, ChannelConnectSessionRecord>();
-
-function isUuid(value: string | null | undefined): boolean {
-	return Boolean(value && UUID_RE.test(value));
-}
-
-function toBase64Url(bytes: Uint8Array): string {
-	let bin = '';
-	for (const b of bytes) bin += String.fromCharCode(b);
-	return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-function fromBase64Url(value: string): Uint8Array {
-	const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
-	const padLen = (4 - (normalized.length % 4)) % 4;
-	const padded = normalized + '='.repeat(padLen);
-	const bin = atob(padded);
-	const out = new Uint8Array(bin.length);
-	for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-	return out;
-}
 
 async function deriveAesGcmKey(secret: string): Promise<CryptoKey> {
 	const digest = await crypto.subtle.digest(
@@ -432,91 +413,51 @@ export async function completeChannelConnectSession(params: {
 	return mapDbRow(data);
 }
 
+async function terminateConnectSession(
+	sessionId: string,
+	status: 'failed' | 'cancelled' | 'expired',
+	errorCode: string
+): Promise<void> {
+	const mem = memorySessions.get(sessionId);
+	if (mem) {
+		if (mem.status === 'completed') return;
+		memorySessions.set(sessionId, {
+			...mem,
+			status,
+			errorCode,
+			encryptedProviderPayload: null,
+			updatedAt: new Date().toISOString()
+		});
+		return;
+	}
+
+	const admin = getSupabaseAdminClient();
+	if (!admin) return;
+
+	await admin
+		.from('channel_connect_sessions')
+		.update({
+			status,
+			error_code: errorCode,
+			encrypted_provider_payload: null
+		})
+		.eq('id', sessionId)
+		.neq('status', 'completed');
+}
+
 export async function failChannelConnectSession(params: {
 	sessionId: string;
 	errorCode: string;
 }): Promise<void> {
-	const mem = memorySessions.get(params.sessionId);
-	if (mem) {
-		if (mem.status === 'completed') return;
-		memorySessions.set(params.sessionId, {
-			...mem,
-			status: 'failed',
-			errorCode: params.errorCode,
-			encryptedProviderPayload: null,
-			updatedAt: new Date().toISOString()
-		});
-		return;
-	}
-
-	const admin = getSupabaseAdminClient();
-	if (!admin) return;
-
-	await admin
-		.from('channel_connect_sessions')
-		.update({
-			status: 'failed',
-			error_code: params.errorCode,
-			encrypted_provider_payload: null
-		})
-		.eq('id', params.sessionId)
-		.neq('status', 'completed');
+	return terminateConnectSession(params.sessionId, 'failed', params.errorCode);
 }
 
 export async function cancelChannelConnectSession(sessionId: string): Promise<void> {
-	const mem = memorySessions.get(sessionId);
-	if (mem) {
-		if (mem.status === 'completed') return;
-		memorySessions.set(sessionId, {
-			...mem,
-			status: 'cancelled',
-			errorCode: 'oauth_cancelled',
-			encryptedProviderPayload: null,
-			updatedAt: new Date().toISOString()
-		});
-		return;
-	}
-
-	const admin = getSupabaseAdminClient();
-	if (!admin) return;
-
-	await admin
-		.from('channel_connect_sessions')
-		.update({
-			status: 'cancelled',
-			error_code: 'oauth_cancelled',
-			encrypted_provider_payload: null
-		})
-		.eq('id', sessionId)
-		.neq('status', 'completed');
+	return terminateConnectSession(sessionId, 'cancelled', 'oauth_cancelled');
 }
 
 export async function expireChannelConnectSession(sessionId: string): Promise<void> {
-	const mem = memorySessions.get(sessionId);
-	if (mem) {
-		if (mem.status === 'completed') return;
-		memorySessions.set(sessionId, {
-			...mem,
-			status: 'expired',
-			errorCode: 'session_expired',
-			encryptedProviderPayload: null,
-			updatedAt: new Date().toISOString()
-		});
-		return;
-	}
-
-	const admin = getSupabaseAdminClient();
-	if (!admin) return;
-
-	await admin
-		.from('channel_connect_sessions')
-		.update({
-			status: 'expired',
-			error_code: 'session_expired',
-			encrypted_provider_payload: null
-		})
-		.eq('id', sessionId)
-		.neq('status', 'completed');
+	return terminateConnectSession(sessionId, 'expired', 'session_expired');
 }
 
 export function clearMemoryConnectSessionsForTests(): void {

@@ -1,9 +1,43 @@
+import { UUID_REGEX } from '$lib/server/ids';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { KnowledgeDocument } from '$lib/types/domain';
 import { generateTextEmbedding } from './client';
 
-const BLOCKED_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1', '169.254.169.254']);
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BLOCKED_HOSTS = new Set([
+	'localhost',
+	'127.0.0.1',
+	'0.0.0.0',
+	'::',
+	'::1',
+	'0:0:0:0:0:0:0:0',
+	'0:0:0:0:0:0:0:1',
+	'169.254.169.254'
+]);
+
+function isPrivateOrLocalIpv4(ipv4: string): boolean {
+	return (
+		/^0\./.test(ipv4) ||
+		/^10\./.test(ipv4) ||
+		/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(ipv4) ||
+		/^127\./.test(ipv4) ||
+		/^169\.254\./.test(ipv4) ||
+		/^172\.(1[6-9]|2\d|3[01])\./.test(ipv4) ||
+		/^192\.168\./.test(ipv4)
+	);
+}
+
+function extractEmbeddedIpv4(host: string): string | null {
+	if (!host.startsWith('::ffff:')) return null;
+	const suffix = host.slice('::ffff:'.length);
+	if (/^\d{1,3}(\.\d{1,3}){3}$/.test(suffix)) {
+		return suffix;
+	}
+	const hexMatch = suffix.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+	if (!hexMatch) return null;
+	const hi = Number.parseInt(hexMatch[1], 16);
+	const lo = Number.parseInt(hexMatch[2], 16);
+	return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+}
 
 /**
  * Validación anti-SSRF antes de descargar URLs de Base de Conocimiento o media externa (AGENTS.md §5).
@@ -21,23 +55,63 @@ export function validateSafeExternalUrl(rawUrl: string): { ok: true; url: URL } 
 	}
 
 	const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+	const mappedIpv4 = extractEmbeddedIpv4(host);
 	if (
 		BLOCKED_HOSTS.has(host) ||
 		host.endsWith('.local') ||
 		host.endsWith('.internal') ||
-		/^10\./.test(host) ||
-		/^192\.168\./.test(host) ||
-		/^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-		/^127\./.test(host) ||
-		/^169\.254\./.test(host) ||
-		/^fc00:/i.test(host) ||
-		/^fd[0-9a-f]{2}:/i.test(host) ||
-		/^fe80:/i.test(host)
+		isPrivateOrLocalIpv4(host) ||
+		(mappedIpv4 !== null && isPrivateOrLocalIpv4(mappedIpv4)) ||
+		/^f[cd][0-9a-f]{2}:/i.test(host) ||
+		/^fe[89ab][0-9a-f]:/i.test(host)
 	) {
 		return { ok: false, reason: 'Por seguridad no se permiten direcciones privadas o locales.' };
 	}
 
 	return { ok: true, url: parsed };
+}
+
+/**
+ * Lee un `Response` en streaming cortando inmediatamente si supera `maxBytes`
+ * (evita OOM en Workers cuando falta o se omite `Content-Length`).
+ */
+export async function readResponseBytesWithLimit(
+	res: Response,
+	maxBytes: number
+): Promise<Uint8Array | null> {
+	if (!res.body) {
+		const buf = await res.arrayBuffer();
+		if (buf.byteLength > maxBytes) return null;
+		return new Uint8Array(buf);
+	}
+
+	const reader = res.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (!value || value.byteLength === 0) continue;
+			total += value.byteLength;
+			if (total > maxBytes) {
+				await reader.cancel().catch(() => {});
+				return null;
+			}
+			chunks.push(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+
+	const merged = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		merged.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return merged;
 }
 
 const MAX_KB_URL_BYTES = 2 * 1024 * 1024; // 2 MB
@@ -161,12 +235,12 @@ export async function fetchAndExtractPublicUrl(
 		throw new Error('La página excede el tamaño máximo permitido (2 MB).');
 	}
 
-	const buf = await response.arrayBuffer();
-	if (buf.byteLength > MAX_KB_URL_BYTES) {
+	const bytes = await readResponseBytesWithLimit(response, MAX_KB_URL_BYTES);
+	if (!bytes) {
 		throw new Error('La página excede el tamaño máximo permitido (2 MB).');
 	}
 
-	const rawText = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(buf));
+	const rawText = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
 	const extracted = isHtml
 		? extractTextFromHtml(rawText)
 		: { title: null, text: rawText.trim().slice(0, MAX_KB_EXTRACTED_CHARS) };

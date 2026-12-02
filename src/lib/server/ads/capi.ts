@@ -3,11 +3,10 @@ import type {
 	SendConversionEventsInput,
 	SendConversionEventsResult
 } from '$lib/server/channels/provider';
+import { UUID_REGEX } from '$lib/server/ids';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { Database, Json } from '$lib/types/database.types';
 import type { CapiConversionStatus, CapiEventName } from '$lib/types/domain';
-
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type DispatchableCapiEventName = 'Lead' | 'QualifiedLead' | 'Purchase';
 

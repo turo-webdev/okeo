@@ -1,17 +1,19 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { assertApiOrgMember, parseValidatedBody, requireApiSession } from '$lib/server/auth';
+import { requireOrgApiRequest } from '$lib/server/auth';
 import { syncStripeSubscriptionToOrg } from '$lib/server/billing/lifecycle';
 import {
 	isStripeConfigured,
 	updateStripeSubscriptionChannelQuantity
 } from '$lib/server/billing/stripe';
+import { logEvent } from '$lib/server/observability';
 import { updateChannelSlotsSchema } from '$lib/validation/schemas';
 
 export const POST: RequestHandler = async (event) => {
-	const user = await requireApiSession(event);
-	const body = await parseValidatedBody(event.request, updateChannelSlotsSchema);
-	const { org } = await assertApiOrgMember(event, body.organizationId, user.id, 'admin');
+	const {
+		body,
+		membership: { org }
+	} = await requireOrgApiRequest(event, updateChannelSlotsSchema, 'admin');
 
 	if (!isStripeConfigured()) {
 		return json(
@@ -52,7 +54,11 @@ export const POST: RequestHandler = async (event) => {
 			reactivatedChannelIds: syncResult?.reactivatedChannelIds ?? []
 		});
 	} catch (err) {
-		console.error('[billing/channels-quantity] update failed:', err);
+		logEvent('error', 'billing.channels_quantity.update_failed', {
+			requestId: event.locals.requestId,
+			organizationId: org.id,
+			error: err
+		});
 		return json(
 			{
 				error: 'No se pudo actualizar la cantidad de canales. Intenta de nuevo.'

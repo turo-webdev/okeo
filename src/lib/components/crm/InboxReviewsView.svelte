@@ -61,7 +61,11 @@
 			: '—'
 	);
 
+	let lastReviewId: string | null = null;
 	$effect(() => {
+		const id = activeReview?.id ?? null;
+		if (id === lastReviewId) return;
+		lastReviewId = id;
 		if (!activeReview) return;
 		replyInput = activeReview.public_reply ?? '';
 		replyNotice = '';

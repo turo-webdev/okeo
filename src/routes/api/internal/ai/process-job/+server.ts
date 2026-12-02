@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { z } from 'zod';
 import { processAiDebounceJob } from '$lib/server/ai/processor';
 import { isAuthorizedInternalWorkerRequest } from '$lib/server/internal-auth';
+import { getRequestId, logEvent } from '$lib/server/observability';
 
 const processJobSchema = z.object({
 	organizationId: z.string().min(1),
@@ -44,10 +45,15 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	}
 
 	try {
-		const result = await processAiDebounceJob(parsed.data);
+		const result = await processAiDebounceJob(parsed.data, undefined, { platform });
 		return json({ ok: true, result });
 	} catch (err) {
-		console.error('[api/internal/ai/process-job] Error procesando job:', err);
+		logEvent('error', 'internal.ai_process_job.failed', {
+			requestId: getRequestId(request),
+			organizationId: parsed.data.organizationId,
+			conversationId: parsed.data.conversationId,
+			error: err
+		});
 		return json(
 			{
 				error: err instanceof Error ? err.message : 'Error procesando job de IA'

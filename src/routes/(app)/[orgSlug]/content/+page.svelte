@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
-	import { goto, invalidateAll } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import {
 		formatBytesCompact,
 		isVideoMediaUrl,
@@ -72,7 +72,7 @@
 		return subscribeOrgRealtime({
 			organizationId: data.org.id,
 			tables: ['content_posts', 'media_assets'],
-			onChange: () => void invalidateAll()
+			onChange: () => void invalidate('app:content')
 		});
 	});
 
@@ -153,7 +153,7 @@
 				}
 			}
 
-			await invalidateAll();
+			await invalidate('app:content');
 
 			if (uploadedCount > 0 && errors.length === 0) {
 				const savedBytes = Math.max(0, totalOriginalBytes - totalFinalBytes);
@@ -216,7 +216,7 @@
 							: `Publicación programada para el ${summary} (${tz}).`
 			};
 		}
-		await invalidateAll();
+		await invalidate('app:content');
 		if (!data.denied) {
 			const nextTab = post.status === 'draft' ? 'drafts' : 'calendar';
 			if (data.activeTab !== nextTab) {
@@ -228,7 +228,7 @@
 	async function handleComposerDeleted() {
 		composing = false;
 		editingPost = null;
-		await invalidateAll();
+		await invalidate('app:content');
 	}
 </script>
 
@@ -237,6 +237,53 @@
 </svelte:head>
 
 {#if !data.denied}
+	{#snippet syncPostsForm(bgClass: string)}
+		{#if data.zernioLive && canAct}
+			<form
+				method="POST"
+				action="?/syncPosts"
+				use:enhance={() => {
+					syncingPosts = true;
+					contentFeedback = null;
+					return async ({ result }) => {
+						syncingPosts = false;
+						if (result.type === 'success') {
+							const count =
+								(result.data as { syncedCount?: number } | undefined)?.syncedCount ?? 0;
+							contentFeedback = {
+								ok: true,
+								text:
+									count > 0
+										? `${count} publicaciones sincronizadas desde Zernio.`
+										: 'Calendario al día con Zernio.'
+							};
+							await invalidate('app:content');
+						} else if (result.type === 'failure') {
+							contentFeedback = {
+								ok: false,
+								text:
+									(result.data as { error?: string } | undefined)?.error ??
+									'No se pudo sincronizar con Zernio.'
+							};
+						}
+					};
+				}}
+			>
+				<button
+					type="submit"
+					disabled={syncingPosts}
+					class="inline-flex h-9 items-center gap-1.5 rounded-full border border-border {bgClass} px-3.5 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+				>
+					<RefreshCw
+						class="size-3.5 {syncingPosts ? 'animate-spin' : ''}"
+						aria-hidden="true"
+					/>
+					<span>{syncingPosts ? 'Sincronizando...' : 'Sincronizar'}</span>
+				</button>
+			</form>
+		{/if}
+	{/snippet}
+
 	<div class="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 overflow-y-auto px-4 pt-2 pb-6 sm:px-6">
 		<div class="w-full min-w-0">
 			{#if composing}
@@ -257,7 +304,7 @@
 					}}
 					onSaved={handleComposerSaved}
 					onDeleted={handleComposerDeleted}
-					onMediaUploaded={() => void invalidateAll()}
+					onMediaUploaded={() => void invalidate('app:content')}
 				/>
 			{:else if data.activeTab === 'drafts'}
 				<!-- Borradores / Sin programar (Frame 24) -->
@@ -270,51 +317,7 @@
 							</p>
 						</div>
 						<div class="flex flex-wrap items-center gap-2">
-							{#if data.zernioLive && canAct}
-								<form
-									method="POST"
-									action="?/syncPosts"
-									use:enhance={() => {
-										syncingPosts = true;
-										contentFeedback = null;
-										return async ({ result }) => {
-											syncingPosts = false;
-											if (result.type === 'success') {
-												const count =
-													(result.data as { syncedCount?: number } | undefined)
-														?.syncedCount ?? 0;
-												contentFeedback = {
-													ok: true,
-													text:
-														count > 0
-															? `${count} publicaciones sincronizadas desde Zernio.`
-															: 'Calendario al día con Zernio.'
-												};
-												await invalidateAll();
-											} else if (result.type === 'failure') {
-												contentFeedback = {
-													ok: false,
-													text:
-														(result.data as { error?: string } | undefined)?.error ??
-														'No se pudo sincronizar con Zernio.'
-												};
-											}
-										};
-									}}
-								>
-									<button
-										type="submit"
-										disabled={syncingPosts}
-										class="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 text-xs font-medium text-ink hover:bg-surface disabled:opacity-50"
-									>
-										<RefreshCw
-											class="size-3.5 {syncingPosts ? 'animate-spin' : ''}"
-											aria-hidden="true"
-										/>
-										<span>{syncingPosts ? 'Sincronizando...' : 'Sincronizar'}</span>
-									</button>
-								</form>
-							{/if}
+							{@render syncPostsForm('bg-canvas')}
 							<a
 								href="/{data.org.slug}/content?tab=calendar"
 								class="inline-flex h-9 items-center rounded-full border border-border bg-canvas px-3.5 text-xs font-medium text-ink hover:bg-surface"
@@ -364,6 +367,8 @@
 												alt={post.title}
 												width="400"
 												height="260"
+												loading="lazy"
+												decoding="async"
 												class="aspect-[4/3] w-full rounded-2xl object-cover"
 											/>
 										{/if}
@@ -406,7 +411,7 @@
 												contentFeedback = null;
 												return async ({ result }) => {
 													if (result.type === 'success') {
-														await invalidateAll();
+														await invalidate('app:content');
 													} else if (result.type === 'failure') {
 														contentFeedback = {
 															ok: false,
@@ -525,6 +530,8 @@
 												alt={media.title}
 												width="360"
 												height="280"
+												loading="lazy"
+												decoding="async"
 												class="aspect-[4/3] w-full object-cover"
 											/>
 										{/if}
@@ -558,7 +565,7 @@
 													return async ({ result }) => {
 														if (result.type === 'success') {
 															mediaFeedback = { ok: true, text: 'Archivo eliminado de Medios.' };
-															await invalidateAll();
+															await invalidate('app:content');
 														} else if (result.type === 'failure') {
 															mediaFeedback = {
 																ok: false,
@@ -620,51 +627,7 @@
 					onOpenDrafts={() => goto(`/${data.org.slug}/content?tab=drafts`)}
 				>
 					{#snippet headerAction()}
-						{#if data.zernioLive && canAct}
-							<form
-								method="POST"
-								action="?/syncPosts"
-								use:enhance={() => {
-									syncingPosts = true;
-									contentFeedback = null;
-									return async ({ result }) => {
-										syncingPosts = false;
-										if (result.type === 'success') {
-											const count =
-												(result.data as { syncedCount?: number } | undefined)
-													?.syncedCount ?? 0;
-											contentFeedback = {
-												ok: true,
-												text:
-													count > 0
-														? `${count} publicaciones sincronizadas desde Zernio.`
-														: 'Calendario al día con Zernio.'
-											};
-											await invalidateAll();
-										} else if (result.type === 'failure') {
-											contentFeedback = {
-												ok: false,
-												text:
-													(result.data as { error?: string } | undefined)?.error ??
-													'No se pudo sincronizar con Zernio.'
-											};
-										}
-									};
-								}}
-							>
-								<button
-									type="submit"
-									disabled={syncingPosts}
-									class="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
-								>
-									<RefreshCw
-										class="size-3.5 {syncingPosts ? 'animate-spin' : ''}"
-										aria-hidden="true"
-									/>
-									<span>{syncingPosts ? 'Sincronizando...' : 'Sincronizar'}</span>
-								</button>
-							</form>
-						{/if}
+						{@render syncPostsForm('bg-card')}
 					{/snippet}
 				</ContentCalendar>
 			{/if}

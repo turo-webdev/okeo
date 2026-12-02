@@ -1,4 +1,5 @@
 import { getChannelProvider } from '$lib/server/channels/zernio';
+import { mapWithConcurrency } from '$lib/server/concurrency';
 import {
 	MAX_CONTENT_MEDIA_BYTES,
 	downloadPrivateStorageBytes,
@@ -31,55 +32,51 @@ export async function materializeContentMediaUrlsForExternal(
 ): Promise<string[]> {
 	if (urls.length === 0) return [];
 
+	const cleanedUrls = urls.map((u) => u.trim()).filter(Boolean);
+	if (cleanedUrls.length === 0) return [];
+
 	const provider = getChannelProvider();
-	const materialized: string[] = [];
-
-	for (const rawUrl of urls) {
-		const trimmed = rawUrl.trim();
-		if (!trimmed) continue;
-
-		if (trimmed.startsWith('/api/media/content')) {
-			const parsed = parseContentMediaUrl(trimmed);
-			if (!parsed || parsed.organizationId !== organizationId) {
-				throw new Error('La URL del medio no pertenece a este workspace.');
-			}
-
-			const fileName = parsed.storagePath.split('/').pop() || 'media.jpg';
-			const bytes = await downloadPrivateStorageBytes(
-				organizationId,
-				parsed.storagePath,
-				'content-media',
-				MAX_CONTENT_MEDIA_BYTES
-			);
-			if (!bytes) {
-				throw new Error(`No pudimos leer "${fileName}" desde el almacenamiento de Medios.`);
-			}
-
-			const contentType = inferContentTypeFromFileName(fileName);
-			const presign = await provider.getMediaPresignedUrl({
-				filename: fileName,
-				contentType,
-				size: bytes.byteLength
-			});
-
-			const uploadResponse = await fetch(presign.uploadUrl, {
-				method: 'PUT',
-				headers: {
-					'Content-Type': contentType
-				},
-				body: bytes as unknown as BodyInit
-			});
-
-			if (!uploadResponse.ok) {
-				throw new Error(`No se pudo transferir "${fileName}" para su publicación externa.`);
-			}
-
-			materialized.push(presign.publicUrl);
-			continue;
+	return mapWithConcurrency(cleanedUrls, 4, async (trimmed) => {
+		if (!trimmed.startsWith('/api/media/content')) {
+			return trimmed;
 		}
 
-		materialized.push(trimmed);
-	}
+		const parsed = parseContentMediaUrl(trimmed);
+		if (!parsed || parsed.organizationId !== organizationId) {
+			throw new Error('La URL del medio no pertenece a este workspace.');
+		}
 
-	return materialized;
+		const fileName = parsed.storagePath.split('/').pop() || 'media.jpg';
+		const bytes = await downloadPrivateStorageBytes(
+			organizationId,
+			parsed.storagePath,
+			'content-media',
+			MAX_CONTENT_MEDIA_BYTES
+		);
+		if (!bytes) {
+			throw new Error(`No pudimos leer "${fileName}" desde el almacenamiento de Medios.`);
+		}
+
+		const contentType = inferContentTypeFromFileName(fileName);
+		const presign = await provider.getMediaPresignedUrl({
+			filename: fileName,
+			contentType,
+			size: bytes.byteLength
+		});
+
+		const uploadResponse = await fetch(presign.uploadUrl, {
+			method: 'PUT',
+			headers: {
+				'Content-Type': contentType
+			},
+			body: bytes as unknown as BodyInit,
+			signal: AbortSignal.timeout(15_000)
+		});
+
+		if (!uploadResponse.ok) {
+			throw new Error(`No se pudo transferir "${fileName}" para su publicación externa.`);
+		}
+
+		return presign.publicUrl;
+	});
 }

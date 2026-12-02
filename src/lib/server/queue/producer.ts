@@ -1,4 +1,5 @@
 import { processAiDebounceJob, type AiDebounceJob } from '$lib/server/ai/processor';
+import { logEvent } from '$lib/server/observability';
 
 export type { AiDebounceJob } from '$lib/server/ai/processor';
 
@@ -41,7 +42,11 @@ export async function enqueueAiDebounceJob(
 	const timer = setTimeout(() => {
 		pendingLocalTimers.delete(job.conversationId);
 		void processAiDebounceJob(job).catch((err) => {
-			console.error('[queue/local] Error procesando job de auto-respuesta IA:', err);
+			logEvent('error', 'queue.local.ai_job_failed', {
+				organizationId: job.organizationId,
+				conversationId: job.conversationId,
+				error: err
+			});
 		});
 	}, 4000);
 
@@ -68,7 +73,11 @@ export async function enqueueCapiConversionJob(
 
 	const { processCapiConversionJob } = await import('$lib/server/ads/capi');
 	void processCapiConversionJob(job).catch((err) => {
-		console.error('[queue/local] Error procesando evento CAPI:', err);
+		logEvent('error', 'queue.local.capi_job_failed', {
+			organizationId: job.organizationId,
+			conversionEventId: job.conversionEventId,
+			error: err
+		});
 	});
 	return { enqueued: true, mode: 'local_inline' };
 }

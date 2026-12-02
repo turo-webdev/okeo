@@ -1,7 +1,9 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions } from './$types';
+import { queueDealStageConversionEvent } from '$lib/server/ads/capi';
+import { isMockExternalAccountId } from '$lib/server/channels/config';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
-import { requireMemberForAction } from '$lib/server/crm/actions';
+import { parseOrgFormData, requireMemberForAction } from '$lib/server/crm/actions';
 import { deliverManualMessage } from '$lib/server/crm/outbound';
 import {
 	addInternalNote,
@@ -23,6 +25,7 @@ import {
 	upsertSyncedComments,
 	upsertSyncedReviews
 } from '$lib/server/crm/repository';
+import { logEvent } from '$lib/server/observability';
 import type { ConnectedChannel } from '$lib/types/domain';
 import {
 	createDealSchema,
@@ -34,7 +37,9 @@ import {
 	saveNoteSchema,
 	sendCommentDmSchema,
 	sendMessageSchema,
-	updateConversationSchema
+	updateClientMetaSchema,
+	updateConversationSchema,
+	updateDealStageSchema
 } from '$lib/validation/schemas';
 
 function isZernioLiveForOrg(orgId: string, locals: App.Locals): boolean {
@@ -42,13 +47,7 @@ function isZernioLiveForOrg(orgId: string, locals: App.Locals): boolean {
 }
 
 function isLiveChannel(ch: ConnectedChannel): boolean {
-	return (
-		ch.status === 'active' &&
-		Boolean(ch.external_account_id) &&
-		!ch.external_account_id.startsWith('acc_mock_') &&
-		!ch.external_account_id.startsWith('acc_ws_') &&
-		!ch.external_account_id.startsWith('acc_ct_')
-	);
+	return ch.status === 'active' && !isMockExternalAccountId(ch.external_account_id);
 }
 
 export const actions: Actions = {
@@ -175,26 +174,63 @@ export const actions: Actions = {
 		return { ok: true, action: 'createDeal', deal };
 	},
 
-	updateDealStage: async ({ request, params, locals }) => {
+	updateDealStage: async ({ request, params, locals, platform }) => {
 		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
 		const fd = await request.formData();
-		const dealId = String(fd.get('dealId') ?? '');
-		const stageId = String(fd.get('stageId') ?? '');
-		if (!dealId || !stageId) return fail(400, { error: 'Datos incompletos' });
-		await updateDeal({ organizationId: org.id, dealId, stageId }, locals);
+		const parsed = parseOrgFormData(
+			org.id,
+			updateDealStageSchema,
+			{
+				organizationId: fd.get('organizationId'),
+				dealId: fd.get('dealId'),
+				stageId: fd.get('stageId')
+			},
+			{ actionName: 'updateDealStage', fallbackError: 'Datos incompletos' }
+		);
+		if (!parsed.ok) return parsed.failure;
+
+		await updateDeal(
+			{ organizationId: org.id, dealId: parsed.data.dealId, stageId: parsed.data.stageId },
+			locals
+		);
+		await queueDealStageConversionEvent({
+			organizationId: org.id,
+			dealId: parsed.data.dealId,
+			stageId: parsed.data.stageId,
+			platform
+		}).catch((err) => {
+			logEvent('error', 'crm.inbox.capi_queue_error', {
+				organizationId: org.id,
+				dealId: parsed.data.dealId,
+				error: err
+			});
+		});
 		return { ok: true, action: 'updateDealStage' };
 	},
 
 	updateClientMeta: async ({ request, params, locals }) => {
 		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
 		const fd = await request.formData();
-		const contactId = String(fd.get('contactId') ?? '');
-		const existing = await getContactById(org.id, contactId, locals);
-		if (!existing) return fail(404, { error: 'Contacto no encontrado' });
-
 		const ownerVal = fd.get('ownerUserId');
 		const nextTitle = fd.get('nextStepTitle');
 		const nextAt = fd.get('nextStepAtLabel');
+		const parsed = parseOrgFormData(
+			org.id,
+			updateClientMetaSchema,
+			{
+				organizationId: fd.get('organizationId'),
+				contactId: fd.get('contactId'),
+				ownerUserId:
+					ownerVal !== null ? (ownerVal === '' ? null : String(ownerVal)) : undefined,
+				nextStepTitle: nextTitle !== null ? String(nextTitle) : undefined,
+				nextStepAtLabel: nextAt !== null ? String(nextAt) : undefined
+			},
+			{ actionName: 'updateClientMeta', fallbackError: 'Datos de contacto inválidos' }
+		);
+		if (!parsed.ok) return parsed.failure;
+
+		const existing = await getContactById(org.id, parsed.data.contactId, locals);
+		if (!existing) return fail(404, { error: 'Contacto no encontrado' });
 
 		await updateContact(
 			{
@@ -206,15 +242,17 @@ export const actions: Actions = {
 				email: existing.email ?? '',
 				phone: existing.phone ?? '',
 				ownerUserId:
-					ownerVal !== null
-						? ownerVal === ''
-							? null
-							: String(ownerVal)
+					parsed.data.ownerUserId !== undefined
+						? parsed.data.ownerUserId
 						: existing.owner_user_id,
 				nextStepTitle:
-					nextTitle !== null ? String(nextTitle) : existing.next_step_title ?? '',
+					parsed.data.nextStepTitle !== undefined
+						? parsed.data.nextStepTitle
+						: (existing.next_step_title ?? ''),
 				nextStepAtLabel:
-					nextAt !== null ? String(nextAt) : existing.next_step_at_label ?? ''
+					parsed.data.nextStepAtLabel !== undefined
+						? parsed.data.nextStepAtLabel
+						: (existing.next_step_at_label ?? '')
 			},
 			locals
 		);

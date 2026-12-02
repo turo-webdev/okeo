@@ -19,16 +19,26 @@
 		onClose,
 		children
 	}: Props = $props();
+
+	const titleId = $props.id();
 </script>
 
+<svelte:window
+	onkeydown={(e) => {
+		if (open && e.key === 'Escape') onClose();
+	}}
+/>
+
 {#if open}
-	<aside
-		aria-label={title}
+	<div
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby={titleId}
 		class={`fixed inset-0 z-40 flex flex-col bg-canvas lg:static lg:inset-auto lg:z-auto lg:shrink-0 lg:border-l lg:border-border ${widthClass} lg:h-full`}
 	>
 		<div class="flex items-start justify-between gap-4 border-b border-border px-6 py-5 lg:border-b-0 lg:pb-3">
 			<div class="min-w-0">
-				<h2 class="text-sm font-medium text-ink-muted">{title}</h2>
+				<h2 id={titleId} class="text-sm font-medium text-ink-muted">{title}</h2>
 				{#if subtitle}
 					<p class="mt-0.5 text-xs text-ink-muted">{subtitle}</p>
 				{/if}
@@ -43,8 +53,8 @@
 			</button>
 		</div>
 
-		<div class="flex-1 overflow-y-auto px-6 pb-8">
+		<div class="flex-1 overflow-y-auto overscroll-contain px-6 pb-8">
 			{@render children()}
 		</div>
-	</aside>
+	</div>
 {/if}

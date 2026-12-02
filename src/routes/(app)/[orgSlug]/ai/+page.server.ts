@@ -2,7 +2,7 @@ import { fail } from '@sveltejs/kit';
 import type { AiMode } from '$lib/types/domain';
 import type { Actions } from './$types';
 import type { KnowledgeUploadedFile } from '$lib/server/ai/knowledge-ingest';
-import { requireMemberForAction } from '$lib/server/crm/actions';
+import { parseOrgFormData, requireMemberForAction } from '$lib/server/crm/actions';
 import {
 	addKnowledgeDocument,
 	createWorkspaceEvent,
@@ -22,6 +22,7 @@ import {
 	createWorkspaceEventSchema,
 	deleteKnowledgeSchema,
 	deleteWorkspaceEventSchema,
+	retryKnowledgeSchema,
 	toggleWorkspaceEventSchema,
 	updateAiModeSchema,
 	updateAiPreferencesSchema,
@@ -200,10 +201,18 @@ export const actions: Actions = {
 	retryKnowledge: async ({ request, params, locals }) => {
 		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
 		const fd = await request.formData();
-		const docId = String(fd.get('documentId') ?? '');
-		if (!docId) return fail(400, { action: 'retryKnowledge', error: 'Documento inválido' });
+		const parsed = parseOrgFormData(
+			org.id,
+			retryKnowledgeSchema,
+			{
+				organizationId: fd.get('organizationId'),
+				documentId: fd.get('documentId')
+			},
+			{ actionName: 'retryKnowledge', fallbackError: 'Documento inválido' }
+		);
+		if (!parsed.ok) return parsed.failure;
 		try {
-			await retryKnowledgeDocument(org.id, docId, locals);
+			await retryKnowledgeDocument(org.id, parsed.data.documentId, locals);
 			return { ok: true, action: 'retryKnowledge' };
 		} catch (err) {
 			return fail(400, {

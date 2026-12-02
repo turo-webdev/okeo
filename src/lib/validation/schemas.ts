@@ -148,6 +148,41 @@ export const replyReviewSchema = z.object({
 	replyText: z.string().trim().min(1, 'Escribe una respuesta para el review').max(2000)
 });
 
+export const updateDealStageSchema = z.object({
+	organizationId: z.string().min(1),
+	dealId: z.string().min(1),
+	stageId: z.string().min(1)
+});
+
+export const updateClientMetaSchema = z.object({
+	organizationId: z.string().min(1),
+	contactId: z.string().min(1),
+	ownerUserId: z.string().nullable().optional(),
+	nextStepTitle: z.string().trim().max(120).optional(),
+	nextStepAtLabel: z.string().trim().max(60).optional()
+});
+
+export const retryKnowledgeSchema = z.object({
+	organizationId: z.string().min(1),
+	documentId: z.string().min(1)
+});
+
+export const disconnectChannelSchema = z.object({
+	organizationId: z.string().min(1),
+	channelId: z.string().min(1)
+});
+
+export const revokeInvitationSchema = z.object({
+	organizationId: z.string().min(1),
+	invitationId: z.string().min(1)
+});
+
+export const resolveRoleRequestSchema = z.object({
+	organizationId: z.string().min(1),
+	requestId: z.string().min(1),
+	approve: z.boolean()
+});
+
 export const updateDealSchema = z.object({
 	organizationId: z.string().min(1),
 	dealId: z.string().min(1),

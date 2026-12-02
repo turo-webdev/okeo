@@ -30,12 +30,15 @@ export const POST: RequestHandler = async (event) => {
 	}
 
 	const aiData = await getAiPageData(org.id, event.locals);
-	const kbHits = await searchWorkspaceKnowledge({
-		organizationId: org.id,
-		query: body.message,
-		fallbackDocs: aiData?.knowledgeDocuments ?? [],
-		limit: 5
-	});
+	const hasReadyDocs = (aiData?.knowledgeDocuments ?? []).some((d) => d.status === 'ready');
+	const kbHits = hasReadyDocs
+		? await searchWorkspaceKnowledge({
+				organizationId: org.id,
+				query: body.message,
+				fallbackDocs: aiData?.knowledgeDocuments ?? [],
+				limit: 5
+			})
+		: [];
 
 	const openStages = (aiData?.stages ?? []).map((s) => ({
 		name: s.name,

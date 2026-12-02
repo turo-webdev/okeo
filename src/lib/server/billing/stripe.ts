@@ -4,10 +4,9 @@ import {
 	AI_CREDIT_PACK_REPLIES,
 	getAiCreditPackPrice
 } from '$lib/constants/plans';
+import { UUID_REGEX } from '$lib/server/ids';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { SubscriptionStatus } from '$lib/types/domain';
-
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface NormalizedStripeSubscription {
 	customerId: string;

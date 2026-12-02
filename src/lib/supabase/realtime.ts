@@ -4,6 +4,7 @@ export interface SubscribeOrgRealtimeOptions {
 	organizationId: string;
 	tables: string[];
 	onChange: () => void;
+	onStatusChange?: (connected: boolean) => void;
 	debounceMs?: number;
 }
 
@@ -15,9 +16,11 @@ export function subscribeOrgRealtime({
 	organizationId,
 	tables,
 	onChange,
+	onStatusChange,
 	debounceMs = 300
 }: SubscribeOrgRealtimeOptions): () => void {
 	if (!UUID_REGEX.test(organizationId) || tables.length === 0) {
+		onStatusChange?.(false);
 		return () => {};
 	}
 
@@ -54,7 +57,10 @@ export function subscribeOrgRealtime({
 	void import('./client').then(async ({ createSupabaseBrowserClient }) => {
 		if (disposed) return;
 		const supabase = createSupabaseBrowserClient();
-		if (!supabase) return;
+		if (!supabase) {
+			onStatusChange?.(false);
+			return;
+		}
 
 		const {
 			data: { session }
@@ -95,12 +101,14 @@ export function subscribeOrgRealtime({
 		channel.subscribe((status) => {
 			if (disposed) return;
 			if (status === 'SUBSCRIBED') {
+				onStatusChange?.(true);
 				if (hadSubscribed && needsCatchup) {
 					needsCatchup = false;
 					trigger();
 				}
 				hadSubscribed = true;
 			} else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+				onStatusChange?.(false);
 				if (hadSubscribed) {
 					needsCatchup = true;
 				}

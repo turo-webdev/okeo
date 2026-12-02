@@ -1,6 +1,6 @@
-<script lang="ts">
+<script module lang="ts">
 	import type { MessageAttachment } from '$lib/types/domain';
-	import { ExternalLink, FileText, Volume2, ImageOff } from 'lucide-svelte';
+	import { formatBytesCompact } from '$lib/utils/format';
 
 	const CACHE_TTL_MS = 240_000;
 	const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
@@ -47,10 +47,13 @@
 
 	function formatBytes(bytes: number): string {
 		if (!Number.isFinite(bytes) || bytes <= 0) return '';
-		if (bytes < 1024) return `${bytes} B`;
-		if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-		return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+		return formatBytesCompact(bytes);
 	}
+</script>
+
+<script lang="ts">
+	import { untrack } from 'svelte';
+	import { ExternalLink, FileText, Volume2, ImageOff } from 'lucide-svelte';
 
 	let {
 		organizationId,
@@ -67,24 +70,30 @@
 
 	$effect(() => {
 		let cancelled = false;
-		for (const att of attachments) {
+		const orgId = organizationId;
+		const items = attachments;
+		const preset = initialUrls;
+		const currentResolved = untrack(() => resolvedUrls);
+		const currentFailed = untrack(() => failedPaths);
+
+		for (const att of items) {
 			const path = att.storage_path;
 			if (!path) continue;
-			if (initialUrls[path] || resolvedUrls[path] || failedPaths[path]) continue;
+			if (preset[path] || currentResolved[path] || currentFailed[path]) continue;
 
-			const cacheKey = `${organizationId}:dm-media:${path}`;
+			const cacheKey = `${orgId}:dm-media:${path}`;
 			const cached = signedUrlCache.get(cacheKey);
 			if (cached && cached.expiresAt > Date.now()) {
-				resolvedUrls = { ...resolvedUrls, [path]: cached.url };
+				resolvedUrls = { ...untrack(() => resolvedUrls), [path]: cached.url };
 				continue;
 			}
 
-			void fetchSignedMediaUrl(organizationId, path).then((url) => {
+			void fetchSignedMediaUrl(orgId, path).then((url) => {
 				if (cancelled) return;
 				if (url) {
-					resolvedUrls = { ...resolvedUrls, [path]: url };
+					resolvedUrls = { ...untrack(() => resolvedUrls), [path]: url };
 				} else {
-					failedPaths = { ...failedPaths, [path]: true };
+					failedPaths = { ...untrack(() => failedPaths), [path]: true };
 				}
 			});
 		}
@@ -137,7 +146,6 @@
 					<audio
 						controls
 						preload="none"
-						{...({ loading: 'lazy' } as Record<string, string>)}
 						src={mediaUrl}
 						aria-label={att.file_name}
 						class="h-9 w-full min-w-[220px] max-w-[260px]"

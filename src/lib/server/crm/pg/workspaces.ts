@@ -1,7 +1,11 @@
 import { buildOnboardingAiSeed, type OnboardingPayload } from '$lib/constants/onboarding';
-import { recordAiUsageLedger } from '$lib/server/ai/usage';
+import {
+	syncUsagePeriodQuota,
+	updateLatestUsagePeriodIncludedReplies
+} from '$lib/server/ai/usage';
 import {
 	getUsageSummary,
+	KB_DOCUMENTS_PER_CHANNEL,
 	TRIAL_DAYS,
 	TRIAL_INCLUDED_AI_REPLIES,
 	TRIAL_KB_DOCUMENT_LIMIT
@@ -624,15 +628,11 @@ export async function pgCreateWorkspace(params: {
 				params.handoffRules || 'Pida ayuda, solicite descuentos o falte información.',
 			max_ai_replies_per_thread: 5
 		}),
-		admin.from('org_usage_periods').insert({
-			organization_id: orgRow.id,
-			period_start: nowIso,
-			period_end: trialEnd,
-			included_ai_replies: TRIAL_INCLUDED_AI_REPLIES,
-			used_ai_replies: 0,
-			overage_ai_replies: 0,
-			draft_count: 0,
-			test_chat_count: 0
+		syncUsagePeriodQuota({
+			organizationId: orgRow.id,
+			periodStart: nowIso,
+			periodEnd: trialEnd,
+			includedAiReplies: TRIAL_INCLUDED_AI_REPLIES
 		}),
 		shouldDeferKb
 			? admin
@@ -1227,28 +1227,17 @@ export async function pgUpdateOrganizationChannelSlots(
 			billing_mode: 'per_channel',
 			subscription_status: 'active',
 			channel_slots: channelSlots,
-			kb_document_limit: channelSlots * 15
+			kb_document_limit: channelSlots * KB_DOCUMENTS_PER_CHANNEL
 		})
 		.eq('id', organizationId)
 		.select('*')
 		.single();
 	if (error || !orgRow) throw new Error(error?.message ?? 'Organización no encontrada');
 
-	const { data: latestPeriod } = await admin
-		.from('org_usage_periods')
-		.select('id')
-		.eq('organization_id', organizationId)
-		.order('period_start', { ascending: false })
-		.limit(1)
-		.maybeSingle();
-	if (latestPeriod) {
-		await admin
-			.from('org_usage_periods')
-			.update({
-				included_ai_replies: channelSlots * orgRow.included_ai_replies_per_channel
-			})
-			.eq('id', latestPeriod.id);
-	}
+	await updateLatestUsagePeriodIncludedReplies({
+		organizationId,
+		includedAiReplies: channelSlots * orgRow.included_ai_replies_per_channel
+	});
 
 	return mapOrganization(orgRow);
 }

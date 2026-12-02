@@ -35,7 +35,7 @@ export async function pgGetAiPageData(
 	organizationId: string,
 	demoEmail: string
 ) {
-	const [aiRes, kbRes, stagesRes, demoContactRes, dealsRes, eventsRes] = await Promise.all([
+	const [aiRes, kbRes, stagesRes, demoContactRes, eventsRes] = await Promise.all([
 		supabase.from('ai_settings').select('*').eq('organization_id', organizationId).maybeSingle(),
 		supabase
 			.from('knowledge_documents')
@@ -55,11 +55,6 @@ export async function pgGetAiPageData(
 			.eq('email', demoEmail)
 			.maybeSingle(),
 		supabase
-			.from('deals')
-			.select('id, stage_id, contact_id')
-			.eq('organization_id', organizationId)
-			.order('position', { ascending: true }),
-		supabase
 			.from('workspace_events')
 			.select('*')
 			.eq('organization_id', organizationId)
@@ -69,7 +64,16 @@ export async function pgGetAiPageData(
 	const openStages = (stagesRes.data ?? []).map(mapStage);
 	const demoContact = demoContactRes.data;
 	const demoDeal = demoContact
-		? (dealsRes.data ?? []).find((d) => d.contact_id === demoContact.id)
+		? (
+				await supabase
+					.from('deals')
+					.select('id, stage_id, contact_id')
+					.eq('organization_id', organizationId)
+					.eq('contact_id', demoContact.id)
+					.order('position', { ascending: true })
+					.limit(1)
+					.maybeSingle()
+			).data ?? undefined
 		: undefined;
 	const demoStage = demoDeal ? openStages.find((s) => s.id === demoDeal.stage_id) : undefined;
 	const initialDemoLead: DemoLeadState | null =
@@ -269,15 +273,18 @@ export async function pgUpdatePipelineQualificationRules(
 	organizationId: string,
 	rules: Record<string, string>
 ): Promise<PipelineStage[]> {
-	for (const [stageId, hint] of Object.entries(rules)) {
-		if (!isUuid(stageId)) continue;
-		await supabase
-			.from('pipeline_stages')
-			.update({ ai_qualification_hint: hint })
-			.eq('id', stageId)
-			.eq('organization_id', organizationId)
-			.eq('is_terminal', false);
-	}
+	await Promise.all(
+		Object.entries(rules)
+			.filter(([stageId]) => isUuid(stageId))
+			.map(([stageId, hint]) =>
+				supabase
+					.from('pipeline_stages')
+					.update({ ai_qualification_hint: hint })
+					.eq('id', stageId)
+					.eq('organization_id', organizationId)
+					.eq('is_terminal', false)
+			)
+	);
 	const { data } = await supabase
 		.from('pipeline_stages')
 		.select('*')

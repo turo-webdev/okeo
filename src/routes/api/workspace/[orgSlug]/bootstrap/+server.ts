@@ -1,5 +1,6 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
+import { NO_STORE_HEADERS } from '$lib/server/auth';
 import { getConfiguredGeminiModel, isGeminiConfigured } from '$lib/server/ai/client';
 import { isWithinMeta24hWindow } from '$lib/server/ai/processor';
 import { isStripeConfigured } from '$lib/server/billing/stripe';
@@ -8,12 +9,11 @@ import { isEmailDeliveryConfigured } from '$lib/server/email/invitations';
 import {
 	getWorkspaceSnapshot,
 	listUserOrganizations,
+	listWorkspaceEvents,
 	resolveWorkspaceAccess
 } from '$lib/server/crm/repository';
 import { DEMO_SIM_CONTACT_EMAIL, type DemoLeadState } from '$lib/types/domain';
 import type { WorkspaceBootstrapPayload } from '$lib/types/workspace-views';
-
-const NO_STORE_HEADERS = { 'cache-control': 'private, no-store' } as const;
 
 export const GET: RequestHandler = async ({ params, locals }) => {
 	const access = await resolveWorkspaceAccess(params.orgSlug, locals);
@@ -21,9 +21,10 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 		return json({ error: 'Acceso denegado' }, { status: 403, headers: NO_STORE_HEADERS });
 	}
 
-	const [snapshot, organizations] = await Promise.all([
+	const [snapshot, organizations, workspaceEvents] = await Promise.all([
 		getWorkspaceSnapshot(access.org.id, locals, access.org),
-		listUserOrganizations(access.userId, locals)
+		listUserOrganizations(access.userId, locals),
+		listWorkspaceEvents(access.org.id, false, locals)
 	]);
 	if (!snapshot) {
 		return json({ error: 'Workspace no encontrado' }, { status: 404, headers: NO_STORE_HEADERS });
@@ -90,7 +91,8 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 					initialDemoLead,
 					aiSettings: snapshot.aiSettings,
 					knowledgeDocuments: snapshot.knowledgeDocuments,
-					stages: openStages
+					stages: openStages,
+					events: workspaceEvents
 				}
 			: null,
 		settings: {

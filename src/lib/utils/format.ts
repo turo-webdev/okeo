@@ -27,6 +27,13 @@ export function formatRoleLabel(role: string): string {
 	}
 }
 
+export function formatBytesCompact(bytes: number): string {
+	if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function formatPlatformLabel(platform: string): string {
 	switch (platform) {
 		case 'whatsapp':

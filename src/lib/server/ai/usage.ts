@@ -1,7 +1,7 @@
+import { isUuid } from '$lib/server/ids';
+import { logEvent } from '$lib/server/observability';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { AiUsageLedger } from '$lib/types/domain';
-
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export type AiQuotaAction = 'auto_reply' | 'draft' | 'test_chat';
 
@@ -27,10 +27,6 @@ interface LocalDemoQuotaState {
 
 const localDemoUsage = new Map<string, LocalDemoQuotaState>();
 const localCreditedSessions = new Set<string>();
-
-function isUuid(value: string | null | undefined): boolean {
-	return Boolean(value && UUID_REGEX.test(value.trim()));
-}
 
 /**
  * Estima el costo de ejecución en micro-dólares ($1 USD = 1,000,000 micros).
@@ -191,10 +187,18 @@ export async function recordAiUsageLedger(params: {
 			estimated_cost_micros: estimatedCostMicros
 		});
 		if (error) {
-			console.error('[ai/usage] Error insertando en ai_usage_ledger:', error.message);
+			logEvent('error', 'ai.usage.ledger_insert_failed', {
+				organizationId: params.organizationId,
+				action: params.action,
+				error: error.message
+			});
 		}
 	} catch (err) {
-		console.error('[ai/usage] Fallo al registrar ai_usage_ledger:', err);
+		logEvent('error', 'ai.usage.ledger_exception', {
+			organizationId: params.organizationId,
+			action: params.action,
+			error: err
+		});
 	}
 }
 
@@ -271,6 +275,53 @@ export async function syncUsagePeriodQuota(params: {
 			return;
 		}
 		throw new Error(`No se pudo crear org_usage_periods: ${insertErr.message}`);
+	}
+}
+
+/**
+ * Actualiza `included_ai_replies` del período de uso más reciente del workspace (AGENTS.md §4).
+ */
+export async function updateLatestUsagePeriodIncludedReplies(params: {
+	organizationId: string;
+	includedAiReplies: number;
+}): Promise<void> {
+	const safeIncluded = Math.max(0, Math.round(params.includedAiReplies));
+
+	if (!isUuid(params.organizationId)) {
+		const existing = localDemoUsage.get(params.organizationId);
+		if (existing) {
+			localDemoUsage.set(params.organizationId, {
+				...existing,
+				includedAiReplies: safeIncluded
+			});
+		}
+		return;
+	}
+
+	const admin = getSupabaseAdminClient();
+	if (!admin) return;
+
+	const { data: latestPeriod, error: selectErr } = await admin
+		.from('org_usage_periods')
+		.select('id')
+		.eq('organization_id', params.organizationId)
+		.order('period_start', { ascending: false })
+		.limit(1)
+		.maybeSingle();
+
+	if (selectErr) {
+		throw new Error(`No se pudo consultar org_usage_periods: ${selectErr.message}`);
+	}
+	if (!latestPeriod) return;
+
+	const { error: updateErr } = await admin
+		.from('org_usage_periods')
+		.update({ included_ai_replies: safeIncluded })
+		.eq('id', latestPeriod.id)
+		.eq('organization_id', params.organizationId);
+
+	if (updateErr) {
+		throw new Error(`No se pudo actualizar org_usage_periods: ${updateErr.message}`);
 	}
 }
 

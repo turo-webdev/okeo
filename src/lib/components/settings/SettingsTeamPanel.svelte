@@ -107,6 +107,7 @@
 						</div>
 						<div class="flex items-center gap-1.5">
 							<form method="POST" action="?/resolveRoleRequest" use:enhance>
+								<input type="hidden" name="organizationId" value={org.id} />
 								<input type="hidden" name="requestId" value={req.id} />
 								<input type="hidden" name="approve" value="true" />
 								<button type="submit" class="rounded-md bg-cta px-2.5 py-1 text-white">
@@ -114,6 +115,7 @@
 								</button>
 							</form>
 							<form method="POST" action="?/resolveRoleRequest" use:enhance>
+								<input type="hidden" name="organizationId" value={org.id} />
 								<input type="hidden" name="requestId" value={req.id} />
 								<input type="hidden" name="approve" value="false" />
 								<button type="submit" class="px-2 py-1 text-ink-muted hover:text-ink">
@@ -300,6 +302,7 @@
 											};
 										}}
 									>
+										<input type="hidden" name="organizationId" value={org.id} />
 										<input type="hidden" name="invitationId" value={inv.id} />
 										<button type="submit" class="text-amber-ink hover:underline">
 											Revocar
