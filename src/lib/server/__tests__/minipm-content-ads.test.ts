@@ -3,9 +3,12 @@ import {
 	attributeConversationFromReferral,
 	createAdCampaign,
 	createContentPost,
+	createMediaAsset,
 	deleteAdCampaign,
 	deleteContentPost,
+	deleteMediaAsset,
 	getWorkspaceSnapshot,
+	listMediaAssets,
 	updateAdCampaignStatus,
 	updateAdCampaignStatusByExternalId,
 	updateContentPost,
@@ -13,6 +16,11 @@ import {
 	upsertSyncedAdCampaigns,
 	upsertSyncedContentPosts
 } from '$lib/server/crm/memory';
+import {
+	buildContentMediaUrl,
+	isSafeContentMediaUrlForOrg,
+	parseContentMediaUrl
+} from '$lib/server/storage';
 import {
 	createAdCampaignSchema,
 	createContentPostSchema
@@ -367,5 +375,70 @@ describe('MiniPM Phase 2: Content & Ads domain CRUD and validation', () => {
 		expect(published.status).toBe('published');
 		expect(published.scheduled_at).toBeNull();
 		expect(published.published_at).toBeTruthy();
+	});
+
+	it('builds, parses and validates org-scoped internal content media URLs and schemas', () => {
+		const storagePath = 'org_wunderside/asset_123/product-shoot.jpg';
+		const url = buildContentMediaUrl('org_wunderside', storagePath);
+
+		expect(url).toContain('/api/media/content?');
+		expect(parseContentMediaUrl(url)).toEqual({
+			organizationId: 'org_wunderside',
+			storagePath
+		});
+		expect(isSafeContentMediaUrlForOrg(url, 'org_wunderside')).toBe(true);
+		expect(isSafeContentMediaUrlForOrg(url, 'org_other')).toBe(false);
+		expect(
+			parseContentMediaUrl('/api/media/content?org=org_wunderside&path=org_other%2Fasset%2Fa.jpg')
+		).toBeNull();
+		expect(
+			parseContentMediaUrl('/api/media/content?org=org_wunderside&path=org_wunderside%2F..%2Fa.jpg')
+		).toBeNull();
+		expect(parseContentMediaUrl('https://evil.example.com/api/media/content?org=a&path=a/b.jpg')).toBeNull();
+
+		const parsedPost = createContentPostSchema.safeParse({
+			organizationId: 'org_wunderside',
+			title: 'Post con Storage propio',
+			caption: 'Desde Medios en Supabase',
+			platform: 'instagram',
+			mediaUrls: [url],
+			status: 'draft',
+			timezone: 'America/Mexico_City'
+		});
+		expect(parsedPost.success).toBe(true);
+	});
+
+	it('creates, lists and deletes media_assets with cross-org isolation', () => {
+		const created = createMediaAsset({
+			organizationId: 'org_wunderside',
+			userId: 'usr_arturo',
+			storagePath: 'org_wunderside/asset_m1/campana.jpg',
+			fileName: 'campana.jpg',
+			mimeType: 'image/jpeg',
+			mediaKind: 'image',
+			sizeBytes: 185000,
+			originalSizeBytes: 940000,
+			width: 1920,
+			height: 1080
+		});
+
+		expect(created.url).toBe(
+			buildContentMediaUrl('org_wunderside', 'org_wunderside/asset_m1/campana.jpg')
+		);
+
+		const list = listMediaAssets('org_wunderside');
+		expect(list.some((a) => a.id === created.id)).toBe(true);
+		expect(listMediaAssets('org_other').some((a) => a.id === created.id)).toBe(false);
+
+		expect(() =>
+			deleteMediaAsset({ organizationId: 'org_other', assetId: created.id })
+		).toThrow();
+
+		const deleted = deleteMediaAsset({
+			organizationId: 'org_wunderside',
+			assetId: created.id
+		});
+		expect(deleted.id).toBe(created.id);
+		expect(listMediaAssets('org_wunderside').some((a) => a.id === created.id)).toBe(false);
 	});
 });

@@ -9,7 +9,11 @@ export const GET: RequestHandler = async (event) => {
 	const path = event.url.searchParams.get('path') ?? '';
 	const bucketParam = event.url.searchParams.get('bucket');
 	const bucket: StorageBucket =
-		bucketParam === 'knowledge-files' ? 'knowledge-files' : 'dm-media';
+		bucketParam === 'knowledge-files'
+			? 'knowledge-files'
+			: bucketParam === 'content-media'
+				? 'content-media'
+				: 'dm-media';
 
 	if (!organizationId || !path) {
 		return json({ error: 'organizationId y path son requeridos' }, { status: 400 });

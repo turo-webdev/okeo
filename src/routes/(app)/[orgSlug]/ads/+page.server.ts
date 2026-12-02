@@ -3,7 +3,9 @@ import type { Actions, PageServerLoad } from './$types';
 import { isLiveAdsChannel, syncOrgAdCampaigns } from '$lib/server/ads/sync';
 import type { ExternalAdAccount } from '$lib/server/channels/provider';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
+import { materializeContentMediaUrlsForExternal } from '$lib/server/content-media';
 import { requireMemberForAction } from '$lib/server/crm/actions';
+import { isSafeContentMediaUrlForOrg } from '$lib/server/storage';
 import {
 	createAdCampaign,
 	deleteAdCampaign,
@@ -194,20 +196,25 @@ export const actions: Actions = {
 					externalAccountId = preferredChannel.external_account_id;
 					finalStatus = launched.status;
 				} else {
-					const httpsImage = sourcePost?.media_urls.find((u) => /^https:\/\/[^\s]+$/i.test(u));
-					if (!httpsImage && parsed.data.platform !== 'googleads') {
+					const candidateMedia = sourcePost?.media_urls.find(
+						(u) => /^https:\/\/[^\s]+$/i.test(u) || isSafeContentMediaUrlForOrg(u, org.id)
+					);
+					if (!candidateMedia && parsed.data.platform !== 'googleads') {
 						return fail(422, {
 							error:
-								'Para lanzar un anuncio real en Meta o TikTok Ads, selecciona una publicación ya publicada vía Zernio o con imagen https://.'
+								'Para lanzar un anuncio real en Meta o TikTok Ads, selecciona una publicación con media de Medios o imagen https://.'
 						});
 					}
+					const resolvedMediaUrl = candidateMedia
+						? (await materializeContentMediaUrlsForExternal(org.id, [candidateMedia]))[0] ?? ''
+						: '';
 					const launched = await provider.createStandaloneAd({
 						externalAccountId: preferredChannel.external_account_id,
 						adAccountId: parsed.data.adAccountId,
 						name: parsed.data.name,
 						headline: sourcePost?.title || parsed.data.name,
 						body: sourcePost?.caption || parsed.data.name,
-						imageUrl: httpsImage ?? '',
+						imageUrl: resolvedMediaUrl,
 						platform: parsed.data.platform,
 						objective: parsed.data.objective,
 						dailyBudgetAmount: parsed.data.dailyBudgetAmount,

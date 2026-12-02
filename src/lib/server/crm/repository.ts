@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { OnboardingPayload } from '$lib/constants/onboarding';
 import type { KnowledgeUploadedFile } from '$lib/server/ai/knowledge-ingest';
 import { getUsageSummary } from '$lib/server/billing/plans';
+import { deletePrivateStorageFile } from '$lib/server/storage';
 import { getSupabaseAdminClient, isSupabaseAdminConfigured } from '$lib/server/supabase-admin';
 import type { Database } from '$lib/types/database.types';
 import {
@@ -20,6 +21,8 @@ import {
 	type Deal,
 	type DemoLeadState,
 	type KnowledgeDocument,
+	type MediaAsset,
+	type MediaAssetKind,
 	type Message,
 	type MessageAttachment,
 	type Organization,
@@ -1302,6 +1305,52 @@ export async function deleteContentPost(
 		return pg.pgDeleteContentPost(db, params);
 	}
 	return requireMem().deleteContentPost(params);
+}
+
+export async function listMediaAssets(
+	organizationId: string,
+	ctx?: RepoContext
+): Promise<MediaAsset[]> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgListMediaAssets(db, organizationId);
+	}
+	return requireMem().listMediaAssets(organizationId);
+}
+
+export async function createMediaAsset(
+	params: {
+		id?: string;
+		organizationId: string;
+		userId: string;
+		storagePath: string;
+		fileName: string;
+		mimeType: string;
+		mediaKind: MediaAssetKind;
+		sizeBytes: number;
+		originalSizeBytes?: number | null;
+		width?: number | null;
+		height?: number | null;
+	},
+	ctx?: RepoContext
+): Promise<MediaAsset> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgCreateMediaAsset(db, params);
+	}
+	return requireMem().createMediaAsset(params);
+}
+
+export async function deleteMediaAsset(
+	params: { organizationId: string; assetId: string },
+	ctx?: RepoContext
+): Promise<MediaAsset> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	const deleted = db
+		? await pg.pgDeleteMediaAsset(db, params)
+		: requireMem().deleteMediaAsset(params);
+	await deletePrivateStorageFile(params.organizationId, deleted.storage_path, 'content-media');
+	return deleted;
 }
 
 export async function createAdCampaign(

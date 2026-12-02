@@ -9,6 +9,7 @@ import type {
 	Conversation,
 	Deal,
 	KnowledgeDocument,
+	MediaAsset,
 	Message,
 	Organization,
 	OrganizationInvitation,
@@ -43,6 +44,7 @@ export interface SeedState {
 	roleChangeRequests: RoleChangeRequest[];
 	timelineEvents: TimelineEvent[];
 	contentPosts: ContentPost[];
+	mediaAssets: MediaAsset[];
 	adCampaigns: AdCampaign[];
 	publicComments: PublicComment[];
 	reviews: Review[];
@@ -2199,6 +2201,7 @@ export function createInitialSeedState(): SeedState {
 		roleChangeRequests,
 		timelineEvents,
 		contentPosts,
+		mediaAssets: [],
 		adCampaigns,
 		publicComments,
 		reviews,

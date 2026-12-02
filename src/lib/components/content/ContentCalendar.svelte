@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { isVideoMediaUrl } from '$lib/client/image-optimizer';
 	import type { ContentPost } from '$lib/types/domain';
 	import {
 		formatDayKeyInTimezone,
@@ -268,13 +269,23 @@
 					<article class="flex flex-col justify-between overflow-hidden rounded-[22px] border border-border bg-card p-4">
 						<div>
 							{#if post.media_urls[0]}
-								<img
-									src={post.media_urls[0]}
-									alt={post.title}
-									width="420"
-									height="280"
-									class="aspect-[4/3] w-full rounded-2xl object-cover"
-								/>
+								{#if isVideoMediaUrl(post.media_urls[0])}
+									<video
+										src={post.media_urls[0]}
+										muted
+										playsinline
+										preload="metadata"
+										class="aspect-[4/3] w-full rounded-2xl bg-black object-cover"
+									></video>
+								{:else}
+									<img
+										src={post.media_urls[0]}
+										alt={post.title}
+										width="420"
+										height="280"
+										class="aspect-[4/3] w-full rounded-2xl object-cover"
+									/>
+								{/if}
 							{/if}
 							<div class="mt-3 flex flex-wrap items-center gap-1.5">
 								<span class="rounded-full px-2.5 py-0.5 text-[11px] font-medium {badge.cls}">
@@ -531,13 +542,23 @@
 											class="flex w-full items-center gap-1.5 rounded-lg border border-border bg-canvas p-1 text-left transition-colors hover:border-border-strong"
 										>
 											{#if p.media_urls[0]}
-												<img
-													src={p.media_urls[0]}
-													alt=""
-													width="24"
-													height="24"
-													class="size-6 shrink-0 rounded object-cover"
-												/>
+												{#if isVideoMediaUrl(p.media_urls[0])}
+													<video
+														src={p.media_urls[0]}
+														muted
+														playsinline
+														preload="metadata"
+														class="size-6 shrink-0 rounded bg-black object-cover"
+													></video>
+												{:else}
+													<img
+														src={p.media_urls[0]}
+														alt=""
+														width="24"
+														height="24"
+														class="size-6 shrink-0 rounded object-cover"
+													/>
+												{/if}
 											{/if}
 											<span class="min-w-0 flex-1 truncate text-[10px] font-medium text-ink">
 												{p.title}
@@ -602,13 +623,23 @@
 									class="flex w-full flex-col rounded-xl border border-border bg-canvas p-2.5 text-left transition-colors hover:border-border-strong"
 								>
 									{#if post.media_urls[0]}
-										<img
-											src={post.media_urls[0]}
-											alt={post.title}
-											width="160"
-											height="100"
-											class="mb-2 aspect-[16/10] w-full rounded-lg object-cover"
-										/>
+										{#if isVideoMediaUrl(post.media_urls[0])}
+											<video
+												src={post.media_urls[0]}
+												muted
+												playsinline
+												preload="metadata"
+												class="mb-2 aspect-[16/10] w-full rounded-lg bg-black object-cover"
+											></video>
+										{:else}
+											<img
+												src={post.media_urls[0]}
+												alt={post.title}
+												width="160"
+												height="100"
+												class="mb-2 aspect-[16/10] w-full rounded-lg object-cover"
+											/>
+										{/if}
 									{/if}
 									<span class="inline-block self-start rounded-full px-2 py-0.5 text-[10px] font-medium {badge.cls}">
 										{badge.label}
@@ -656,13 +687,23 @@
 						<article class="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-canvas p-3.5">
 							<div class="flex items-start gap-3">
 								{#if post.media_urls[0]}
-									<img
-										src={post.media_urls[0]}
-										alt={post.title}
-										width="56"
-										height="56"
-										class="size-14 shrink-0 rounded-xl object-cover"
-									/>
+									{#if isVideoMediaUrl(post.media_urls[0])}
+										<video
+											src={post.media_urls[0]}
+											muted
+											playsinline
+											preload="metadata"
+											class="size-14 shrink-0 rounded-xl bg-black object-cover"
+										></video>
+									{:else}
+										<img
+											src={post.media_urls[0]}
+											alt={post.title}
+											width="56"
+											height="56"
+											class="size-14 shrink-0 rounded-xl object-cover"
+										/>
+									{/if}
 								{/if}
 								<div class="min-w-0 flex-1">
 									<div class="flex flex-wrap items-center gap-1.5">

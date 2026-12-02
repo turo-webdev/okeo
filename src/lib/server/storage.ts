@@ -2,9 +2,37 @@ import { validateSafeExternalUrl } from '$lib/server/ai/rag';
 import type { MessageAttachment } from '$lib/types/domain';
 import { getSupabaseAdminClient } from './supabase-admin';
 
-export type StorageBucket = 'dm-media' | 'knowledge-files';
+export type StorageBucket = 'dm-media' | 'knowledge-files' | 'content-media';
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_CONTENT_MEDIA_BYTES = 25 * 1024 * 1024; // 25 MB
+
+export function buildContentMediaUrl(organizationId: string, storagePath: string): string {
+	return `/api/media/content?org=${encodeURIComponent(organizationId)}&path=${encodeURIComponent(storagePath)}`;
+}
+
+export function parseContentMediaUrl(
+	rawUrl: string
+): { organizationId: string; storagePath: string } | null {
+	const trimmed = rawUrl.trim();
+	if (!trimmed.startsWith('/api/media/content?')) return null;
+	try {
+		const parsed = new URL(trimmed, 'https://okeo.local');
+		if (parsed.pathname !== '/api/media/content') return null;
+		const organizationId = parsed.searchParams.get('org')?.trim() ?? '';
+		const storagePath = parsed.searchParams.get('path')?.trim() ?? '';
+		if (!organizationId || !storagePath) return null;
+		if (!isPathOwnedByOrganization(storagePath, organizationId)) return null;
+		return { organizationId, storagePath };
+	} catch {
+		return null;
+	}
+}
+
+export function isSafeContentMediaUrlForOrg(rawUrl: string, organizationId: string): boolean {
+	const parsed = parseContentMediaUrl(rawUrl);
+	return parsed !== null && parsed.organizationId === organizationId;
+}
 
 export function uint8ToBase64(bytes: Uint8Array): string {
 	const CHUNK = 0x8000;
@@ -181,12 +209,17 @@ export async function uploadPrivateStorageFile(params: {
 	bytes: Uint8Array;
 	mimeType: string;
 	bucket: StorageBucket;
+	maxBytes?: number;
 }): Promise<{ storagePath: string; fileName: string; sizeBytes: number }> {
+	const effectiveMaxBytes =
+		params.maxBytes ?? (params.bucket === 'content-media' ? MAX_CONTENT_MEDIA_BYTES : MAX_UPLOAD_BYTES);
+
 	if (params.bytes.byteLength === 0) {
 		throw new Error('El archivo seleccionado está vacío.');
 	}
-	if (params.bytes.byteLength > MAX_UPLOAD_BYTES) {
-		throw new Error('El archivo excede el límite máximo de 10 MB.');
+	if (params.bytes.byteLength > effectiveMaxBytes) {
+		const maxMb = Math.round(effectiveMaxBytes / (1024 * 1024));
+		throw new Error(`El archivo excede el límite máximo de ${maxMb} MB.`);
 	}
 
 	const safeName = sanitizeStorageFileName(params.fileName);
@@ -232,22 +265,36 @@ export async function deletePrivateStorageFile(
 	}
 }
 
-export async function downloadPrivateMediaAsBase64(
+export async function downloadPrivateStorageBytes(
 	organizationId: string,
 	storagePath: string,
-	bucket: StorageBucket = 'dm-media'
-): Promise<string | null> {
+	bucket: StorageBucket = 'dm-media',
+	maxBytes?: number
+): Promise<Uint8Array | null> {
 	if (!isPathOwnedByOrganization(storagePath, organizationId)) return null;
 	const admin = getSupabaseAdminClient();
 	if (!admin) return null;
+
+	const effectiveMaxBytes =
+		maxBytes ?? (bucket === 'content-media' ? MAX_CONTENT_MEDIA_BYTES : MAX_UPLOAD_BYTES);
 
 	try {
 		const { data, error } = await admin.storage.from(bucket).download(storagePath);
 		if (error || !data) return null;
 		const buf = await data.arrayBuffer();
-		if (buf.byteLength === 0 || buf.byteLength > MAX_UPLOAD_BYTES) return null;
-		return uint8ToBase64(new Uint8Array(buf));
+		if (buf.byteLength === 0 || buf.byteLength > effectiveMaxBytes) return null;
+		return new Uint8Array(buf);
 	} catch {
 		return null;
 	}
+}
+
+export async function downloadPrivateMediaAsBase64(
+	organizationId: string,
+	storagePath: string,
+	bucket: StorageBucket = 'dm-media'
+): Promise<string | null> {
+	const bytes = await downloadPrivateStorageBytes(organizationId, storagePath, bucket);
+	if (!bytes) return null;
+	return uint8ToBase64(bytes);
 }

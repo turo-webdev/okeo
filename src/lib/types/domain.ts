@@ -226,6 +226,24 @@ export interface Message {
 	created_at: string;
 }
 
+export type MediaAssetKind = 'image' | 'video';
+
+export interface MediaAsset {
+	id: string;
+	organization_id: string;
+	storage_path: string;
+	file_name: string;
+	mime_type: string;
+	media_kind: MediaAssetKind;
+	size_bytes: number;
+	original_size_bytes: number | null;
+	width: number | null;
+	height: number | null;
+	created_by: string | null;
+	created_at: string;
+	url: string;
+}
+
 export interface ContentPost {
 	id: string;
 	organization_id: string;

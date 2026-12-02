@@ -1,6 +1,11 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { goto, invalidateAll } from '$app/navigation';
+	import {
+		formatBytesCompact,
+		isVideoMediaUrl,
+		uploadOptimizedContentMedia
+	} from '$lib/client/image-optimizer';
 	import ContentCalendar from '$lib/components/content/ContentCalendar.svelte';
 	import ContentComposer from '$lib/components/content/ContentComposer.svelte';
 	import { subscribeOrgRealtime } from '$lib/supabase/realtime';
@@ -10,7 +15,18 @@
 		resolvePostDisplayIso
 	} from '$lib/utils/content-schedule';
 	import { hasMinRole, type ContentPost } from '$lib/types/domain';
-	import { Image as ImageIcon, FileText, Plus, Megaphone, Pencil, CalendarCheck, RefreshCw } from 'lucide-svelte';
+	import {
+		Image as ImageIcon,
+		FileText,
+		Plus,
+		Megaphone,
+		Pencil,
+		CalendarCheck,
+		RefreshCw,
+		Upload,
+		Trash2,
+		Film
+	} from 'lucide-svelte';
 
 	let { data } = $props();
 
@@ -20,6 +36,10 @@
 	let prefillDay = $state<string | null>(null);
 	let syncingPosts = $state(false);
 	let contentFeedback = $state<{ ok: boolean; text: string } | null>(null);
+	let uploadingLibrary = $state(false);
+	let uploadLibraryProgress = $state('');
+	let mediaFeedback = $state<{ ok: boolean; text: string } | null>(null);
+	let libraryFileInputEl = $state<HTMLInputElement | null>(null);
 	let lastSavedDayKey = $state<string | null>(null);
 	let lastHandledKey = '';
 
@@ -51,7 +71,7 @@
 		if (data.denied) return;
 		return subscribeOrgRealtime({
 			organizationId: data.org.id,
-			tables: ['content_posts'],
+			tables: ['content_posts', 'media_assets'],
 			onChange: () => void invalidateAll()
 		});
 	});
@@ -60,18 +80,106 @@
 		data.denied ? [] : data.posts.filter((p) => p.status === 'draft')
 	);
 
+	interface MediaLibraryItem {
+		assetId: string | null;
+		url: string;
+		title: string;
+		mediaKind: 'image' | 'video';
+		sizeBytes: number | null;
+		originalSizeBytes: number | null;
+		width: number | null;
+		height: number | null;
+	}
+
 	let mediaLibrary = $derived.by(() => {
 		if (data.denied) return [];
-		const items = new Map<string, { url: string; title: string }>();
+		const items = new Map<string, MediaLibraryItem>();
+		for (const asset of data.mediaAssets ?? []) {
+			items.set(asset.url, {
+				assetId: asset.id,
+				url: asset.url,
+				title: asset.file_name,
+				mediaKind: asset.media_kind,
+				sizeBytes: asset.size_bytes,
+				originalSizeBytes: asset.original_size_bytes,
+				width: asset.width,
+				height: asset.height
+			});
+		}
 		for (const post of data.posts) {
 			for (const url of post.media_urls) {
 				if (!items.has(url)) {
-					items.set(url, { url, title: post.title });
+					items.set(url, {
+						assetId: null,
+						url,
+						title: post.title,
+						mediaKind: isVideoMediaUrl(url) ? 'video' : 'image',
+						sizeBytes: null,
+						originalSizeBytes: null,
+						width: null,
+						height: null
+					});
 				}
 			}
 		}
 		return Array.from(items.values());
 	});
+
+	async function handleLibraryFilesSelected(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const files = Array.from(input.files ?? []);
+		if (files.length === 0 || data.denied) return;
+
+		uploadingLibrary = true;
+		mediaFeedback = null;
+		let uploadedCount = 0;
+		let totalOriginalBytes = 0;
+		let totalFinalBytes = 0;
+		const errors: string[] = [];
+
+		try {
+			for (let i = 0; i < files.length; i++) {
+				const file = files[i];
+				uploadLibraryProgress = `Optimizando y subiendo ${i + 1}/${files.length}...`;
+				try {
+					const { optimization } = await uploadOptimizedContentMedia(data.org.id, file);
+					uploadedCount++;
+					totalOriginalBytes += optimization.originalSizeBytes;
+					totalFinalBytes += optimization.finalSizeBytes;
+				} catch (err) {
+					errors.push(
+						`${file.name}: ${err instanceof Error ? err.message : 'No se pudo subir'}`
+					);
+				}
+			}
+
+			await invalidateAll();
+
+			if (uploadedCount > 0 && errors.length === 0) {
+				const savedBytes = Math.max(0, totalOriginalBytes - totalFinalBytes);
+				const savingsText =
+					savedBytes > 1024 ? ` (ahorraste ${formatBytesCompact(savedBytes)})` : '';
+				mediaFeedback = {
+					ok: true,
+					text: `${uploadedCount} ${uploadedCount === 1 ? 'archivo subido' : 'archivos subidos'} a Medios${savingsText}.`
+				};
+			} else if (uploadedCount > 0) {
+				mediaFeedback = {
+					ok: false,
+					text: `Se subieron ${uploadedCount} archivos, pero fallaron ${errors.length}: ${errors[0]}`
+				};
+			} else {
+				mediaFeedback = {
+					ok: false,
+					text: errors[0] ?? 'No se pudieron subir los archivos.'
+				};
+			}
+		} finally {
+			uploadingLibrary = false;
+			uploadLibraryProgress = '';
+			input.value = '';
+		}
+	}
 
 	function openCreateComposer(dayIso?: string, mediaUrl?: string) {
 		editingPost = null;
@@ -148,6 +256,7 @@
 					}}
 					onSaved={handleComposerSaved}
 					onDeleted={handleComposerDeleted}
+					onMediaUploaded={() => void invalidateAll()}
 				/>
 			{:else if data.activeTab === 'drafts'}
 				<!-- Borradores / Sin programar (Frame 24) -->
@@ -240,13 +349,23 @@
 							<article class="flex flex-col justify-between overflow-hidden rounded-[22px] border border-border bg-canvas p-4">
 								<div>
 									{#if post.media_urls[0]}
-										<img
-											src={post.media_urls[0]}
-											alt={post.title}
-											width="400"
-											height="260"
-											class="aspect-[4/3] w-full rounded-2xl object-cover"
-										/>
+										{#if isVideoMediaUrl(post.media_urls[0])}
+											<video
+												src={post.media_urls[0]}
+												muted
+												playsinline
+												preload="metadata"
+												class="aspect-[4/3] w-full rounded-2xl bg-black object-cover"
+											></video>
+										{:else}
+											<img
+												src={post.media_urls[0]}
+												alt={post.title}
+												width="400"
+												height="260"
+												class="aspect-[4/3] w-full rounded-2xl object-cover"
+											/>
+										{/if}
 									{:else}
 										<div class="flex aspect-[4/3] w-full items-center justify-center rounded-2xl bg-surface text-ink-muted">
 											<FileText class="size-6" aria-hidden="true" />
@@ -341,40 +460,127 @@
 							</p>
 						</div>
 						{#if canAct}
-							<button
-								type="button"
-								onclick={() => openCreateComposer()}
-								class="inline-flex h-9 items-center gap-1.5 rounded-full bg-cta px-4 text-xs font-medium text-white hover:bg-cta-hover"
-							>
-								<Plus class="size-3.5" aria-hidden="true" />
-								<span>Nueva publicación</span>
-							</button>
+							<div class="flex flex-wrap items-center gap-2">
+								<input
+									bind:this={libraryFileInputEl}
+									type="file"
+									multiple
+									accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime"
+									onchange={handleLibraryFilesSelected}
+									class="hidden"
+								/>
+								<button
+									type="button"
+									disabled={uploadingLibrary}
+									onclick={() => libraryFileInputEl?.click()}
+									class="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-canvas px-4 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+								>
+									<Upload class="size-3.5" aria-hidden="true" />
+									<span>{uploadingLibrary ? uploadLibraryProgress : 'Subir medios'}</span>
+								</button>
+								<button
+									type="button"
+									onclick={() => openCreateComposer()}
+									class="inline-flex h-9 items-center gap-1.5 rounded-full bg-cta px-4 text-xs font-medium text-white hover:bg-cta-hover"
+								>
+									<Plus class="size-3.5" aria-hidden="true" />
+									<span>Nueva publicación</span>
+								</button>
+							</div>
 						{/if}
 					</div>
+
+					{#if mediaFeedback}
+						<p
+							role={mediaFeedback.ok ? 'status' : 'alert'}
+							class="rounded-xl px-3.5 py-2 text-xs font-medium {mediaFeedback.ok
+								? 'bg-mint-soft text-sage-ink'
+								: 'bg-peach-soft text-amber-ink'}"
+						>
+							{mediaFeedback.text}
+						</p>
+					{/if}
 
 					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
 						{#each mediaLibrary as media (media.url)}
 							<article class="flex flex-col justify-between overflow-hidden rounded-[22px] border border-border bg-canvas p-3.5">
 								<div>
-									<img
-										src={media.url}
-										alt={media.title}
-										width="360"
-										height="280"
-										class="aspect-[4/3] w-full rounded-2xl object-cover"
-									/>
-									<div class="mt-3 flex items-center justify-between gap-2">
+									<div class="relative overflow-hidden rounded-2xl bg-surface">
+										{#if media.mediaKind === 'video'}
+											<video
+												src={media.url}
+												muted
+												playsinline
+												preload="metadata"
+												class="aspect-[4/3] w-full bg-black object-cover"
+											></video>
+											<span class="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-medium text-white">
+												<Film class="size-3" aria-hidden="true" />
+												<span>Video</span>
+											</span>
+										{:else}
+											<img
+												src={media.url}
+												alt={media.title}
+												width="360"
+												height="280"
+												class="aspect-[4/3] w-full object-cover"
+											/>
+										{/if}
+									</div>
+									<div class="mt-3">
 										<p class="truncate text-sm font-semibold text-ink">{media.title}</p>
+										{#if media.sizeBytes}
+											<p class="mt-0.5 text-[11px] text-ink-muted">
+												{#if media.width && media.height}
+													{media.width}×{media.height} ·
+												{/if}
+												{formatBytesCompact(media.sizeBytes)}
+											</p>
+										{/if}
 									</div>
 								</div>
 								{#if canAct}
-									<button
-										type="button"
-										onclick={() => openCreateComposer(undefined, media.url)}
-										class="mt-3 inline-flex h-9 w-full items-center justify-center rounded-full border border-border bg-card text-xs font-medium text-ink transition-colors hover:bg-surface"
-									>
-										Crear publicación →
-									</button>
+									<div class="mt-3 flex items-center gap-2">
+										<button
+											type="button"
+											onclick={() => openCreateComposer(undefined, media.url)}
+											class="inline-flex h-9 flex-1 items-center justify-center rounded-full border border-border bg-card text-xs font-medium text-ink transition-colors hover:bg-surface"
+										>
+											Crear publicación →
+										</button>
+										{#if media.assetId}
+											<form
+												method="POST"
+												action="?/deleteMediaAsset"
+												use:enhance={() => {
+													return async ({ result }) => {
+														if (result.type === 'success') {
+															mediaFeedback = { ok: true, text: 'Archivo eliminado de Medios.' };
+															await invalidateAll();
+														} else if (result.type === 'failure') {
+															mediaFeedback = {
+																ok: false,
+																text:
+																	(result.data as { error?: string } | undefined)?.error ??
+																	'No se pudo eliminar el archivo.'
+															};
+														}
+													};
+												}}
+											>
+												<input type="hidden" name="organizationId" value={data.org.id} />
+												<input type="hidden" name="assetId" value={media.assetId} />
+												<button
+													type="submit"
+													aria-label={`Eliminar ${media.title}`}
+													class="inline-flex size-9 items-center justify-center rounded-full border border-border bg-card text-ink-muted transition-colors hover:border-amber-ink/40 hover:text-amber-ink"
+												>
+													<Trash2 class="size-3.5" aria-hidden="true" />
+												</button>
+											</form>
+										{/if}
+									</div>
 								{/if}
 							</article>
 						{:else}
@@ -382,7 +588,7 @@
 								<ImageIcon class="mx-auto size-6 text-ink-muted" aria-hidden="true" />
 								<p class="mt-2 text-sm font-medium text-ink">Aún no hay medios en este workspace</p>
 								<p class="mt-1 text-xs text-ink-secondary">
-									Al agregar una imagen en «Crear publicación», aparecerá aquí lista para reutilizarse.
+									Sube fotos o videos directamente con «Subir medios» o desde «Nueva publicación».
 								</p>
 							</div>
 						{/each}

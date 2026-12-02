@@ -1,7 +1,12 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import {
+		formatBytesCompact,
+		isVideoMediaUrl,
+		uploadOptimizedContentMedia
+	} from '$lib/client/image-optimizer';
 	import { CONTENT_PLATFORM_OPTIONS } from '$lib/constants/channels';
-	import type { ConnectedChannel, ContentPost } from '$lib/types/domain';
+	import type { ConnectedChannel, ContentPost, MediaAsset } from '$lib/types/domain';
 	import {
 		formatDayKeyInTimezone,
 		formatScheduledSummary,
@@ -25,6 +30,7 @@
 		onCancel: () => void;
 		onSaved: (post: ContentPost) => void;
 		onDeleted?: () => void;
+		onMediaUploaded?: (asset: MediaAsset) => void;
 	}
 
 	let {
@@ -39,7 +45,8 @@
 		initialDay = null,
 		onCancel,
 		onSaved,
-		onDeleted
+		onDeleted,
+		onMediaUploaded
 	}: Props = $props();
 
 	let title = $state('');
@@ -47,12 +54,14 @@
 	let platform = $state<ContentPost['platform']>('instagram');
 	let selectedMedia = $state('');
 	let customMediaUrl = $state('');
+	let recentUploadedUrls = $state<string[]>([]);
 	let scheduledDate = $state('');
 	let scheduledTime = $state('10:00');
 	let errorMsg = $state('');
 	let submitting = $state(false);
 	let uploadingMedia = $state(false);
 	let uploadError = $state('');
+	let uploadNotice = $state('');
 	let fileInputEl = $state<HTMLInputElement | null>(null);
 	let initializedKey = '';
 
@@ -92,6 +101,8 @@
 		}
 		customMediaUrl = '';
 		errorMsg = '';
+		uploadError = '';
+		uploadNotice = '';
 	});
 
 	let activeMedia = $derived(customMediaUrl.trim() || selectedMedia);
@@ -105,26 +116,24 @@
 		if (!file) return;
 		uploadingMedia = true;
 		uploadError = '';
+		uploadNotice = '';
 		try {
-			const fd = new FormData();
-			fd.set('organizationId', orgId);
-			fd.set('file', file);
-			const res = await fetch('/api/content/media-upload', {
-				method: 'POST',
-				body: fd
-			});
-			const payload = (await res.json().catch(() => ({}))) as {
-				publicUrl?: string;
-				error?: string;
-			};
-			if (!res.ok || !payload.publicUrl) {
-				uploadError = payload.error || 'No se pudo subir el archivo.';
-				return;
+			const { asset, publicUrl, optimization } = await uploadOptimizedContentMedia(orgId, file);
+			if (!recentUploadedUrls.includes(publicUrl)) {
+				recentUploadedUrls = [publicUrl, ...recentUploadedUrls];
 			}
-			customMediaUrl = payload.publicUrl;
-			selectedMedia = '';
-		} catch {
-			uploadError = 'Error de red al subir el archivo.';
+			selectedMedia = publicUrl;
+			customMediaUrl = '';
+			const dims =
+				optimization.width && optimization.height
+					? ` (${optimization.width}×${optimization.height})`
+					: '';
+			uploadNotice = optimization.optimized
+				? `Optimizado de ${formatBytesCompact(optimization.originalSizeBytes)} a ${formatBytesCompact(optimization.finalSizeBytes)}${dims}`
+				: `Subido (${formatBytesCompact(optimization.finalSizeBytes)})${dims}`;
+			onMediaUploaded?.(asset);
+		} catch (err) {
+			uploadError = err instanceof Error ? err.message : 'No se pudo subir el archivo.';
 		} finally {
 			uploadingMedia = false;
 			input.value = '';
@@ -132,7 +141,8 @@
 	}
 
 	let mediaChoices = $derived.by(() => {
-		const set = new Set<string>(availableMedia);
+		const set = new Set<string>(recentUploadedUrls);
+		for (const url of availableMedia) set.add(url);
 		if (initialMediaUrl) set.add(initialMediaUrl);
 		return Array.from(set);
 	});
@@ -299,13 +309,23 @@
 									? 'border-accent ring-2 ring-accent/20'
 									: 'border-border hover:border-border-strong'}"
 							>
-								<img
-									src={mediaUrl}
-									alt=""
-									width="64"
-									height="64"
-									class="size-16 object-cover"
-								/>
+								{#if isVideoMediaUrl(mediaUrl)}
+									<video
+										src={mediaUrl}
+										muted
+										playsinline
+										preload="metadata"
+										class="size-16 bg-black object-cover"
+									></video>
+								{:else}
+									<img
+										src={mediaUrl}
+										alt=""
+										width="64"
+										height="64"
+										class="size-16 object-cover"
+									/>
+								{/if}
 							</button>
 						{/each}
 						{#if selectedMedia}
@@ -323,24 +343,22 @@
 					</div>
 				{/if}
 				<div class="mt-2.5 flex flex-wrap items-center gap-2">
-					{#if zernioLive}
-						<input
-							bind:this={fileInputEl}
-							type="file"
-							accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime"
-							onchange={handleFileSelected}
-							class="hidden"
-						/>
-						<button
-							type="button"
-							disabled={uploadingMedia}
-							onclick={() => fileInputEl?.click()}
-							class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-border bg-canvas px-3 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
-						>
-							<Upload class="size-3.5" aria-hidden="true" />
-							<span>{uploadingMedia ? 'Subiendo...' : 'Subir archivo'}</span>
-						</button>
-					{/if}
+					<input
+						bind:this={fileInputEl}
+						type="file"
+						accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime"
+						onchange={handleFileSelected}
+						class="hidden"
+					/>
+					<button
+						type="button"
+						disabled={uploadingMedia}
+						onclick={() => fileInputEl?.click()}
+						class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-border bg-canvas px-3 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+					>
+						<Upload class="size-3.5" aria-hidden="true" />
+						<span>{uploadingMedia ? 'Optimizando y subiendo...' : 'Subir archivo'}</span>
+					</button>
 					<label for="post-media-url" class="visually-hidden">URL externa de imagen (https)</label>
 					<input
 						id="post-media-url"
@@ -350,6 +368,11 @@
 						class="h-9 min-w-[200px] flex-1 rounded-xl border border-border bg-canvas px-3 text-xs text-ink placeholder:text-ink-muted focus:outline-none"
 					/>
 				</div>
+				{#if uploadNotice}
+					<p role="status" class="mt-1.5 text-[11px] font-medium text-sage-ink">
+						{uploadNotice}
+					</p>
+				{/if}
 				{#if uploadError}
 					<p role="alert" class="mt-1.5 text-[11px] font-medium text-amber-ink">
 						{uploadError}
@@ -470,13 +493,25 @@
 				</div>
 
 				{#if activeMedia}
-					<img
-						src={activeMedia}
-						alt={title || 'Vista previa'}
-						width="400"
-						height="320"
-						class="mt-4 aspect-[4/3] w-full rounded-2xl object-cover"
-					/>
+					{#if isVideoMediaUrl(activeMedia)}
+						<video
+							src={activeMedia}
+							controls
+							playsinline
+							preload="metadata"
+							class="mt-4 aspect-[4/3] w-full rounded-2xl bg-black object-cover"
+						>
+							<track kind="captions" />
+						</video>
+					{:else}
+						<img
+							src={activeMedia}
+							alt={title || 'Vista previa'}
+							width="400"
+							height="320"
+							class="mt-4 aspect-[4/3] w-full rounded-2xl object-cover"
+						/>
+					{/if}
 				{:else}
 					<div class="mt-4 flex aspect-[4/3] w-full items-center justify-center rounded-2xl bg-surface text-ink-muted">
 						<ImageIcon class="size-7" aria-hidden="true" />

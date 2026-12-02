@@ -1,123 +1,134 @@
-import { json } from '@sveltejs/kit';
+import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { assertApiOrgMember, requireApiSession } from '$lib/server/auth';
-import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
-import { isUuid } from '$lib/server/crm/repository';
+import { createMediaAsset } from '$lib/server/crm/repository';
+import {
+	MAX_CONTENT_MEDIA_BYTES,
+	deletePrivateStorageFile,
+	uploadPrivateStorageFile
+} from '$lib/server/storage';
+import type { MediaAssetKind } from '$lib/types/domain';
 
-const MAX_CONTENT_MEDIA_BYTES = 25 * 1024 * 1024;
-
-const ALLOWED_MIMES = new Set([
-	'image/jpeg',
-	'image/png',
-	'image/webp',
-	'image/gif',
-	'video/mp4',
-	'video/quicktime'
-]);
-
-const EXT_TO_MIME: Record<string, string> = {
-	jpg: 'image/jpeg',
-	jpeg: 'image/jpeg',
-	png: 'image/png',
-	webp: 'image/webp',
-	gif: 'image/gif',
-	mp4: 'video/mp4',
-	mov: 'video/quicktime'
+const ALLOWED_MIME_KINDS: Record<string, MediaAssetKind> = {
+	'image/jpeg': 'image',
+	'image/png': 'image',
+	'image/webp': 'image',
+	'image/gif': 'image',
+	'video/mp4': 'video',
+	'video/quicktime': 'video'
 };
 
-function resolveContentMime(fileName: string, rawType: string): string | null {
-	const cleaned = rawType.split(';')[0]?.trim().toLowerCase() ?? '';
-	if (cleaned === 'image/jpg') return 'image/jpeg';
-	if (ALLOWED_MIMES.has(cleaned)) return cleaned;
+const EXT_FALLBACK_MIMES: Record<string, { mime: string; kind: MediaAssetKind }> = {
+	jpg: { mime: 'image/jpeg', kind: 'image' },
+	jpeg: { mime: 'image/jpeg', kind: 'image' },
+	png: { mime: 'image/png', kind: 'image' },
+	webp: { mime: 'image/webp', kind: 'image' },
+	gif: { mime: 'image/gif', kind: 'image' },
+	mp4: { mime: 'video/mp4', kind: 'video' },
+	mov: { mime: 'video/quicktime', kind: 'video' }
+};
+
+function resolveMediaType(
+	fileName: string,
+	rawMime: string
+): { mimeType: string; mediaKind: MediaAssetKind } | null {
+	const cleanMime = rawMime.split(';')[0]?.trim().toLowerCase() ?? '';
+	const kind = ALLOWED_MIME_KINDS[cleanMime];
+	if (kind) return { mimeType: cleanMime, mediaKind: kind };
+
 	const ext = fileName.split('.').pop()?.trim().toLowerCase() ?? '';
-	return EXT_TO_MIME[ext] ?? null;
+	const fallback = EXT_FALLBACK_MIMES[ext];
+	return fallback ? { mimeType: fallback.mime, mediaKind: fallback.kind } : null;
+}
+
+function parseOptionalPositiveInt(value: FormDataEntryValue | null): number | null {
+	if (typeof value !== 'string') return null;
+	const parsed = Number.parseInt(value.trim(), 10);
+	return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
 export const POST: RequestHandler = async (event) => {
 	const user = await requireApiSession(event);
 
-	let fd: FormData;
+	let formData: FormData;
 	try {
-		fd = await event.request.formData();
+		formData = await event.request.formData();
 	} catch {
-		return json({ error: 'Solicitud multipart inválida.' }, { status: 400 });
+		throw error(400, 'Multipart inválido');
 	}
 
-	const organizationId = String(fd.get('organizationId') ?? '').trim();
-	const rawFile = fd.get('file');
+	const organizationId = String(formData.get('organizationId') ?? '').trim();
 	if (!organizationId) {
-		return json({ error: 'organizationId es requerido.' }, { status: 400 });
+		throw error(400, 'Falta organizationId');
 	}
 
 	await assertApiOrgMember(event, organizationId, user.id, 'agent');
 
-	if (
-		!isZernioConfigured() ||
-		event.locals.authMode !== 'supabase' ||
-		!isUuid(organizationId)
-	) {
-		return json(
-			{
-				error:
-					'La subida directa de medios requiere Zernio configurado en un workspace real.'
-			},
-			{ status: 422 }
-		);
+	const file = formData.get('file');
+	if (!(file instanceof File)) {
+		throw error(400, 'Falta archivo multimedia');
+	}
+	if (file.size === 0) {
+		throw error(400, 'El archivo está vacío');
+	}
+	if (file.size > MAX_CONTENT_MEDIA_BYTES) {
+		throw error(413, 'El archivo supera el límite de 25 MB');
 	}
 
-	if (!(rawFile instanceof File) || rawFile.size <= 0) {
-		return json({ error: 'Selecciona una imagen o video válido para subir.' }, { status: 400 });
+	const resolved = resolveMediaType(file.name, file.type);
+	if (!resolved) {
+		throw error(415, 'Formato no soportado. Usa JPG, PNG, WebP, GIF, MP4 o MOV.');
 	}
 
-	if (rawFile.size > MAX_CONTENT_MEDIA_BYTES) {
-		return json({ error: 'El archivo excede el límite de 25 MB.' }, { status: 413 });
-	}
+	const originalSizeBytes = parseOptionalPositiveInt(formData.get('originalSizeBytes'));
+	const width = parseOptionalPositiveInt(formData.get('width'));
+	const height = parseOptionalPositiveInt(formData.get('height'));
 
-	const contentType = resolveContentMime(rawFile.name, rawFile.type);
-	if (!contentType) {
-		return json(
-			{
-				error: 'Formato no permitido. Usa JPG, PNG, WebP, GIF, MP4 o MOV.'
-			},
-			{ status: 415 }
-		);
-	}
+	const assetId = crypto.randomUUID();
+	const bytes = new Uint8Array(await file.arrayBuffer());
+
+	const stored = await uploadPrivateStorageFile({
+		organizationId,
+		resourceId: assetId,
+		fileName: file.name || `media-${Date.now()}`,
+		bytes,
+		mimeType: resolved.mimeType,
+		bucket: 'content-media',
+		maxBytes: MAX_CONTENT_MEDIA_BYTES
+	});
 
 	try {
-		const presign = await getChannelProvider().getMediaPresignedUrl({
-			filename: rawFile.name.slice(0, 140) || `media-${Date.now()}`,
-			contentType,
-			size: rawFile.size
-		});
-
-		const putRes = await fetch(presign.uploadUrl, {
-			method: 'PUT',
-			headers: {
-				'Content-Type': contentType
+		const asset = await createMediaAsset(
+			{
+				id: assetId,
+				organizationId,
+				userId: user.id,
+				storagePath: stored.storagePath,
+				fileName: stored.fileName,
+				mimeType: resolved.mimeType,
+				mediaKind: resolved.mediaKind,
+				sizeBytes: stored.sizeBytes,
+				originalSizeBytes: originalSizeBytes ?? stored.sizeBytes,
+				width,
+				height
 			},
-			body: await rawFile.arrayBuffer()
-		});
-		if (!putRes.ok) {
-			return json(
-				{ error: 'No se pudo completar la subida del archivo al almacenamiento de Zernio.' },
-				{ status: 502 }
-			);
-		}
+			event.locals
+		);
 
 		return json({
-			ok: true,
-			publicUrl: presign.publicUrl,
-			contentType
+			asset,
+			publicUrl: asset.url,
+			storagePath: asset.storage_path,
+			fileName: asset.file_name,
+			contentType: asset.mime_type,
+			sizeBytes: asset.size_bytes,
+			mediaKind: asset.media_kind
 		});
 	} catch (err) {
-		return json(
-			{
-				error:
-					err instanceof Error
-						? err.message
-						: 'No se pudo subir el medio a Zernio.'
-			},
-			{ status: 502 }
+		await deletePrivateStorageFile(organizationId, stored.storagePath, 'content-media');
+		throw error(
+			500,
+			err instanceof Error ? err.message : 'No se pudo registrar el archivo en Medios'
 		);
 	}
 };

@@ -1,22 +1,27 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
+import { materializeContentMediaUrlsForExternal } from '$lib/server/content-media';
 import { requireMemberForAction } from '$lib/server/crm/actions';
 import {
 	createContentPost,
 	deleteContentPost,
+	deleteMediaAsset,
 	getContentPostById,
 	getWorkspaceSnapshot,
 	isUuid,
+	listMediaAssets,
 	listWorkspaceChannels,
 	updateContentPost,
 	upsertSyncedContentPosts
 } from '$lib/server/crm/repository';
+import { isSafeContentMediaUrlForOrg } from '$lib/server/storage';
 import type { ConnectedChannel, ContentPlatform, ContentPost } from '$lib/types/domain';
 import { formatPlatformLabel } from '$lib/utils/format';
 import {
 	createContentPostSchema,
 	deleteContentPostSchema,
+	deleteMediaAssetSchema,
 	updateContentPostSchema
 } from '$lib/validation/schemas';
 
@@ -64,7 +69,10 @@ export const load: PageServerLoad = async ({ parent, url, locals }) => {
 	const activeTab: 'calendar' | 'drafts' | 'media' =
 		rawTab === 'drafts' || rawTab === 'media' ? rawTab : 'calendar';
 
-	const snapshot = await getWorkspaceSnapshot(parentData.org.id, locals, parentData.org);
+	const [snapshot, mediaAssets] = await Promise.all([
+		getWorkspaceSnapshot(parentData.org.id, locals, parentData.org),
+		listMediaAssets(parentData.org.id, locals)
+	]);
 	const channels = snapshot?.channels ?? [];
 	const zernioLive =
 		isZernioConfigured() && locals.authMode === 'supabase' && isUuid(parentData.org.id);
@@ -81,6 +89,7 @@ export const load: PageServerLoad = async ({ parent, url, locals }) => {
 		initialPostId: url.searchParams.get('postId') || null,
 		initialDay: url.searchParams.get('day') || null,
 		posts: snapshot?.contentPosts ?? [],
+		mediaAssets,
 		campaigns: snapshot?.adCampaigns ?? [],
 		conversations: snapshot?.conversations ?? [],
 		deals: snapshot?.deals ?? [],
@@ -108,6 +117,7 @@ function parseMediaUrlsFromForm(fd: FormData): string[] {
 }
 
 function validateLivePostRequirements(
+	organizationId: string,
 	platform: ContentPlatform,
 	mediaUrls: string[],
 	channels: ConnectedChannel[],
@@ -130,11 +140,15 @@ function validateLivePostRequirements(
 			error: `Conecta tu cuenta de ${label} en Ajustes → Canales antes de programar o publicar.`
 		};
 	}
-	if (mediaUrls.some((u) => !/^https:\/\/[^\s]+$/i.test(u))) {
+	if (
+		mediaUrls.some(
+			(u) => !/^https:\/\/[^\s]+$/i.test(u) && !isSafeContentMediaUrlForOrg(u, organizationId)
+		)
+	) {
 		return {
 			ok: false,
 			error:
-				'Para publicar en redes reales todas las imágenes/videos deben tener una URL https:// válida (sube un archivo o pega una URL https://).'
+				'Para publicar en redes reales los medios deben venir de tu biblioteca Medios o de una URL https:// válida.'
 		};
 	}
 	if (platform === 'instagram' && mediaUrls.length === 0) {
@@ -185,6 +199,7 @@ export const actions: Actions = {
 		if (zernioLive && parsed.data.status !== 'draft') {
 			const channels = await listWorkspaceChannels(org.id, locals);
 			const check = validateLivePostRequirements(
+				org.id,
 				parsed.data.platform,
 				parsed.data.mediaUrls,
 				channels,
@@ -194,12 +209,16 @@ export const actions: Actions = {
 				return fail(422, { error: check.error });
 			}
 			try {
+				const externalMediaUrls = await materializeContentMediaUrlsForExternal(
+					org.id,
+					parsed.data.mediaUrls
+				);
 				const createdExt = await getChannelProvider().createPost({
 					title: parsed.data.title,
 					content: parsed.data.caption || parsed.data.title,
 					platform: check.platform,
 					externalAccountId: check.channel.external_account_id,
-					mediaUrls: parsed.data.mediaUrls,
+					mediaUrls: externalMediaUrls,
 					status: parsed.data.status,
 					scheduledAt: finalScheduledAt,
 					timezone: parsed.data.timezone,
@@ -294,6 +313,7 @@ export const actions: Actions = {
 				(nextStatus === 'scheduled' || nextStatus === 'published')
 			) {
 				const check = validateLivePostRequirements(
+					org.id,
 					nextPlatform,
 					nextMediaUrls,
 					channels,
@@ -303,12 +323,16 @@ export const actions: Actions = {
 					return fail(422, { error: check.error });
 				}
 				try {
+					const externalMediaUrls = await materializeContentMediaUrlsForExternal(
+						org.id,
+						nextMediaUrls
+					);
 					const createdExt = await getChannelProvider().createPost({
 						title: nextTitle,
 						content: nextCaption || nextTitle,
 						platform: check.platform,
 						externalAccountId: check.channel.external_account_id,
-						mediaUrls: nextMediaUrls,
+						mediaUrls: externalMediaUrls,
 						status: nextStatus,
 						scheduledAt: nextScheduledAt,
 						timezone: nextTimezone,
@@ -344,6 +368,10 @@ export const actions: Actions = {
 						? nextStatus
 						: undefined;
 				try {
+					const externalMediaUrls = await materializeContentMediaUrlsForExternal(
+						org.id,
+						nextMediaUrls
+					);
 					const updatedExt = await getChannelProvider().updatePost({
 						externalPostId: existing.external_post_id,
 						title: nextTitle,
@@ -354,7 +382,7 @@ export const actions: Actions = {
 									externalAccountId: matchedChannel.external_account_id
 								}
 							: {}),
-						mediaUrls: nextMediaUrls,
+						mediaUrls: externalMediaUrls,
 						status: targetStatus,
 						scheduledAt: nextScheduledAt,
 						timezone: nextTimezone
@@ -419,6 +447,30 @@ export const actions: Actions = {
 
 		await deleteContentPost(parsed.data, locals);
 		return { ok: true, action: 'deletePost', postId: parsed.data.postId };
+	},
+
+	deleteMediaAsset: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		const fd = await request.formData();
+		const parsed = deleteMediaAssetSchema.safeParse({
+			organizationId: String(fd.get('organizationId') ?? ''),
+			assetId: String(fd.get('assetId') ?? '')
+		});
+		if (!parsed.success) {
+			return fail(400, { error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
+		}
+		if (parsed.data.organizationId !== org.id) {
+			return fail(403, { error: 'Sin permisos en este workspace' });
+		}
+
+		try {
+			await deleteMediaAsset(parsed.data, locals);
+			return { ok: true, action: 'deleteMediaAsset', assetId: parsed.data.assetId };
+		} catch (err) {
+			return fail(404, {
+				error: err instanceof Error ? err.message : 'No se pudo eliminar el archivo'
+			});
+		}
 	},
 
 	syncPosts: async ({ params, locals }) => {

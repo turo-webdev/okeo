@@ -296,10 +296,13 @@ export const updateChannelSlotsSchema = z.object({
 const safeMediaUrlSchema = z
 	.string()
 	.trim()
-	.max(500)
+	.max(800)
 	.refine(
-		(val) => val.startsWith('/product/') || /^https:\/\/[^\s]+$/i.test(val),
-		'URL de imagen no válida (usa un medio local o https://)'
+		(val) =>
+			val.startsWith('/product/') ||
+			val.startsWith('/api/media/content?') ||
+			/^https:\/\/[^\s]+$/i.test(val),
+		'URL de imagen no válida (usa un medio de Medios, medio local o https://)'
 	);
 
 export const createContentPostSchema = z
@@ -353,6 +356,11 @@ export const updateContentPostSchema = z
 export const deleteContentPostSchema = z.object({
 	organizationId: z.string().min(1),
 	postId: z.string().min(1)
+});
+
+export const deleteMediaAssetSchema = z.object({
+	organizationId: z.string().min(1),
+	assetId: z.string().min(1)
 });
 
 export const createAdCampaignSchema = z.object({

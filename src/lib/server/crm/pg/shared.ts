@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { buildContentMediaUrl } from '$lib/server/storage';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { Database } from '$lib/types/database.types';
 import { formatPlatformLabel } from '$lib/utils/format';
@@ -16,6 +17,8 @@ import type {
 	Conversation,
 	Deal,
 	KnowledgeDocument,
+	MediaAsset,
+	MediaAssetKind,
 	Message,
 	MessageAttachment,
 	Organization,
@@ -358,6 +361,24 @@ export function mapContentPost(row: Tables['content_posts']['Row']): ContentPost
 		created_by: row.created_by,
 		created_at: row.created_at,
 		updated_at: row.updated_at
+	};
+}
+
+export function mapMediaAsset(row: Tables['media_assets']['Row']): MediaAsset {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		storage_path: row.storage_path,
+		file_name: row.file_name,
+		mime_type: row.mime_type,
+		media_kind: row.media_kind as MediaAssetKind,
+		size_bytes: row.size_bytes,
+		original_size_bytes: row.original_size_bytes,
+		width: row.width,
+		height: row.height,
+		created_by: row.created_by,
+		created_at: row.created_at,
+		url: buildContentMediaUrl(row.organization_id, row.storage_path)
 	};
 }
 

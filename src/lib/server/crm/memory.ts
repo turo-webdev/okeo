@@ -4,6 +4,7 @@ import { getUsageSummary, TRIAL_DAYS, TRIAL_INCLUDED_AI_REPLIES, TRIAL_KB_DOCUME
 import { getChannelProvider } from '$lib/server/channels/zernio';
 import { buildCanonicalOrgSlug, extractOrgPublicId, generateOrgPublicId } from './org-slug';
 import { validateSafeExternalUrl } from '$lib/server/ai/rag';
+import { buildContentMediaUrl } from '$lib/server/storage';
 import { createInitialSeedState, type SeedState } from './seed';
 import {
 	hasMinRole,
@@ -20,6 +21,8 @@ import {
 	type Conversation,
 	type Deal,
 	type KnowledgeDocument,
+	type MediaAsset,
+	type MediaAssetKind,
 	type Message,
 	type MessageAttachment,
 	type Organization,
@@ -2172,6 +2175,56 @@ export function deleteContentPost(params: { organizationId: string; postId: stri
 	);
 	if (idx === -1) throw new Error('Publicación no encontrada');
 	s.contentPosts.splice(idx, 1);
+}
+
+export function listMediaAssets(organizationId: string): MediaAsset[] {
+	const s = getState();
+	return s.mediaAssets
+		.filter((a) => a.organization_id === organizationId)
+		.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+}
+
+export function createMediaAsset(params: {
+	id?: string;
+	organizationId: string;
+	userId: string;
+	storagePath: string;
+	fileName: string;
+	mimeType: string;
+	mediaKind: MediaAssetKind;
+	sizeBytes: number;
+	originalSizeBytes?: number | null;
+	width?: number | null;
+	height?: number | null;
+}): MediaAsset {
+	const s = getState();
+	const asset: MediaAsset = {
+		id: params.id ?? crypto.randomUUID(),
+		organization_id: params.organizationId,
+		storage_path: params.storagePath,
+		file_name: params.fileName,
+		mime_type: params.mimeType,
+		media_kind: params.mediaKind,
+		size_bytes: params.sizeBytes,
+		original_size_bytes: params.originalSizeBytes ?? null,
+		width: params.width ?? null,
+		height: params.height ?? null,
+		created_by: params.userId,
+		created_at: new Date().toISOString(),
+		url: buildContentMediaUrl(params.organizationId, params.storagePath)
+	};
+	s.mediaAssets.unshift(asset);
+	return asset;
+}
+
+export function deleteMediaAsset(params: { organizationId: string; assetId: string }): MediaAsset {
+	const s = getState();
+	const idx = s.mediaAssets.findIndex(
+		(a) => a.id === params.assetId && a.organization_id === params.organizationId
+	);
+	if (idx === -1) throw new Error('Archivo no encontrado en Medios');
+	const [removed] = s.mediaAssets.splice(idx, 1);
+	return removed;
 }
 
 export function createAdCampaign(params: {

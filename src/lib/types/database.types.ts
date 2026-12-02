@@ -993,6 +993,60 @@ export type Database = {
           },
         ]
       }
+      media_assets: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          file_name: string
+          height: number | null
+          id: string
+          media_kind: string
+          mime_type: string
+          organization_id: string
+          original_size_bytes: number | null
+          size_bytes: number
+          storage_path: string
+          width: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          file_name: string
+          height?: number | null
+          id?: string
+          media_kind: string
+          mime_type: string
+          organization_id: string
+          original_size_bytes?: number | null
+          size_bytes: number
+          storage_path: string
+          width?: number | null
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          file_name?: string
+          height?: number | null
+          id?: string
+          media_kind?: string
+          mime_type?: string
+          organization_id?: string
+          original_size_bytes?: number | null
+          size_bytes?: number
+          storage_path?: string
+          width?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "media_assets_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       messages: {
         Row: {
           attachments: NonNullable<Json>
