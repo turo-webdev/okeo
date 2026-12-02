@@ -37,8 +37,9 @@ import {
 	type BillingChannelRow,
 	type BillingLifecycleDeps
 } from '../lifecycle';
-import { canOrganizationConnectRealChannels } from '../plans';
+import { canOrganizationConnectRealChannels, getUsageSummary } from '../plans';
 import {
+	createAiCreditPackCheckoutSession,
 	createChannelCheckoutSession,
 	extractInvoiceSubscriptionId,
 	extractSubscriptionPeriod,
@@ -145,6 +146,12 @@ describe('Channel reconciliation, webhook handling & lifecycle Zernio cleanup', 
 			syncUsageQuota: vi.fn(async (params) => {
 				usageSyncCalls.push(params);
 			}),
+			creditBonusReplies: vi.fn(async () => ({
+				credited: true,
+				reason: 'ok',
+				usagePeriodId: 1,
+				bonusAiReplies: 0
+			})),
 			retrieveCheckoutSession: vi.fn(async (sessionId) => ({
 				id: sessionId,
 				object: 'checkout.session',
@@ -562,5 +569,151 @@ describe('Stripe Checkout multi-currency (MXN @ 21 FX) & 100% promo readiness', 
 				})
 			})
 		);
+	});
+
+	it('includes bonus_ai_replies in getUsageSummary and creates payment checkout for AI credit packs', async () => {
+		const summary = getUsageSummary(
+			{
+				id: 'org_1',
+				public_id: 'org_1',
+				name: 'Okeo',
+				slug: 'okeo',
+				industry: 'SaaS',
+				language: 'es',
+				currency: 'USD',
+				timezone: 'America/Mexico_City',
+				zernio_profile_id: 'prof_1',
+				subscription_status: 'active',
+				billing_mode: 'per_channel',
+				stripe_customer_id: 'cus_1',
+				stripe_subscription_id: 'sub_1',
+				stripe_channel_item_id: 'si_1',
+				stripe_ai_overage_item_id: null,
+				channel_slots: 1,
+				included_ai_replies_per_channel: 1000,
+				ai_overage_enabled: false,
+				kb_document_limit: 15,
+				trial_ends_at: null,
+				current_period_start: '2026-12-01T00:00:00.000Z',
+				current_period_end: '2027-01-01T00:00:00.000Z',
+				onboarding_completed_at: '2026-12-01T00:00:00.000Z',
+				created_at: '2026-12-01T00:00:00.000Z'
+			},
+			{
+				id: 1,
+				organization_id: 'org_1',
+				period_start: '2026-12-01T00:00:00.000Z',
+				period_end: '2027-01-01T00:00:00.000Z',
+				included_ai_replies: 1000,
+				bonus_ai_replies: 2000,
+				used_ai_replies: 1500,
+				overage_ai_replies: 0,
+				draft_count: 0,
+				test_chat_count: 0,
+				updated_at: '2026-12-02T00:00:00.000Z'
+			},
+			1
+		);
+		expect(summary.includedAiReplies).toBe(3000);
+		expect(summary.bonusAiReplies).toBe(2000);
+		expect(summary.remainingAiReplies).toBe(1500);
+		expect(summary.usagePercent).toBe(50);
+
+		await createAiCreditPackCheckoutSession({
+			organizationId: 'org_1',
+			organizationName: 'Okeo',
+			existingCustomerId: 'cus_1',
+			packs: 2,
+			currency: 'USD',
+			language: 'es',
+			successUrl: 'https://app.okeo.ai/okeo/settings?panel=plan&billing=credits_success',
+			cancelUrl: 'https://app.okeo.ai/okeo/settings?panel=plan&billing=canceled'
+		});
+
+		expect(checkoutCreateMock).toHaveBeenCalledWith(
+			expect.objectContaining({
+				mode: 'payment',
+				customer: 'cus_1',
+				metadata: expect.objectContaining({
+					kind: 'ai_credit_pack',
+					organizationId: 'org_1',
+					packs: '2',
+					packReplies: '2000'
+				})
+			})
+		);
+	});
+
+	it('credits bonus AI replies idempotently on checkout.session.completed and synchronous reconcile', async () => {
+		const seenSessions = new Set<string>();
+		const creditCalls: Array<{ sessionId: string; replies: number }> = [];
+		const creditBonusReplies = vi.fn(async (p) => {
+			if (seenSessions.has(p.stripeSessionId)) {
+				return { credited: false, reason: 'already_credited', usagePeriodId: 1, bonusAiReplies: 1000 };
+			}
+			seenSessions.add(p.stripeSessionId);
+			creditCalls.push({ sessionId: p.stripeSessionId, replies: p.repliesCredited });
+			return { credited: true, reason: 'ok', usagePeriodId: 1, bonusAiReplies: 1000 };
+		});
+
+		const paidSession = {
+			id: 'cs_credits_100',
+			mode: 'payment',
+			status: 'complete',
+			payment_status: 'paid',
+			payment_intent: 'pi_credits_100',
+			amount_total: 600,
+			currency: 'usd',
+			client_reference_id: 'org_1',
+			metadata: {
+				kind: 'ai_credit_pack',
+				organizationId: 'org_1',
+				packReplies: '1000'
+			}
+		} as unknown as Stripe.Checkout.Session;
+
+		const event = {
+			id: 'evt_credits_1',
+			type: 'checkout.session.completed',
+			data: { object: paidSession }
+		} as unknown as Stripe.Event;
+
+		const first = await handleVerifiedStripeEvent(event, { creditBonusReplies });
+		const replay = await handleVerifiedStripeEvent(event, { creditBonusReplies });
+		expect(first).toMatchObject({ handled: true, organizationId: 'org_1', reason: 'ok' });
+		expect(replay).toMatchObject({
+			handled: true,
+			organizationId: 'org_1',
+			reason: 'already_credited'
+		});
+		expect(creditCalls).toEqual([{ sessionId: 'cs_credits_100', replies: 1000 }]);
+
+		const unpaid = await handleVerifiedStripeEvent(
+			{
+				id: 'evt_credits_unpaid',
+				type: 'checkout.session.completed',
+				data: { object: { ...paidSession, id: 'cs_unpaid', payment_status: 'unpaid' } }
+			} as unknown as Stripe.Event,
+			{ creditBonusReplies }
+		);
+		expect(unpaid).toEqual({ handled: false, reason: 'payment_not_paid' });
+
+		const wrongOrgReconcile = await reconcileCheckoutSessionForOrg(
+			{ organizationId: 'org_other', sessionId: 'cs_credits_100' },
+			{
+				retrieveCheckoutSession: vi.fn(async () => paidSession),
+				creditBonusReplies
+			}
+		);
+		expect(wrongOrgReconcile).toEqual({ synced: false, reason: 'organization_mismatch' });
+
+		const okReconcile = await reconcileCheckoutSessionForOrg(
+			{ organizationId: 'org_1', sessionId: 'cs_credits_100' },
+			{
+				retrieveCheckoutSession: vi.fn(async () => paidSession),
+				creditBonusReplies
+			}
+		);
+		expect(okReconcile.synced).toBe(true);
 	});
 });

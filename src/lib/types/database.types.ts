@@ -109,6 +109,187 @@ export type Database = {
           },
         ]
       }
+      ad_capi_destinations: {
+        Row: {
+          channel_id: string | null
+          created_at: string
+          destination_id: string
+          external_account_id: string
+          id: string
+          is_active: boolean
+          label: string
+          organization_id: string
+          platform: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          channel_id?: string | null
+          created_at?: string
+          destination_id: string
+          external_account_id: string
+          id?: string
+          is_active?: boolean
+          label?: string
+          organization_id: string
+          platform: string
+          updated_at?: string
+        }
+        Update: {
+          channel_id?: string | null
+          created_at?: string
+          destination_id?: string
+          external_account_id?: string
+          id?: string
+          is_active?: boolean
+          label?: string
+          organization_id?: string
+          platform?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ad_capi_destinations_organization_id_channel_id_fkey"
+            columns: ["organization_id", "channel_id"]
+            isOneToOne: false
+            referencedRelation: "connected_channels"
+            referencedColumns: ["organization_id", "id"]
+          },
+          {
+            foreignKeyName: "ad_capi_destinations_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ad_conversion_events: {
+        Row: {
+          ad_campaign_id: string | null
+          contact_id: string | null
+          created_at: string
+          currency: string
+          deal_id: string | null
+          destination_results: NonNullable<Json>
+          error_detail: string | null
+          event_id: string
+          event_name: string
+          id: number
+          organization_id: string
+          sent_at: string | null
+          status: string
+          value_cents: number
+        }
+        ComputedFields: never
+        Insert: {
+          ad_campaign_id?: string | null
+          contact_id?: string | null
+          created_at?: string
+          currency?: string
+          deal_id?: string | null
+          destination_results?: NonNullable<Json>
+          error_detail?: string | null
+          event_id: string
+          event_name: string
+          id?: never
+          organization_id: string
+          sent_at?: string | null
+          status?: string
+          value_cents?: number
+        }
+        Update: {
+          ad_campaign_id?: string | null
+          contact_id?: string | null
+          created_at?: string
+          currency?: string
+          deal_id?: string | null
+          destination_results?: NonNullable<Json>
+          error_detail?: string | null
+          event_id?: string
+          event_name?: string
+          id?: never
+          organization_id?: string
+          sent_at?: string | null
+          status?: string
+          value_cents?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ad_conversion_events_organization_id_ad_campaign_id_fkey"
+            columns: ["organization_id", "ad_campaign_id"]
+            isOneToOne: false
+            referencedRelation: "ad_campaigns"
+            referencedColumns: ["organization_id", "id"]
+          },
+          {
+            foreignKeyName: "ad_conversion_events_organization_id_contact_id_fkey"
+            columns: ["organization_id", "contact_id"]
+            isOneToOne: false
+            referencedRelation: "contacts"
+            referencedColumns: ["organization_id", "id"]
+          },
+          {
+            foreignKeyName: "ad_conversion_events_organization_id_deal_id_fkey"
+            columns: ["organization_id", "deal_id"]
+            isOneToOne: false
+            referencedRelation: "deals"
+            referencedColumns: ["organization_id", "id"]
+          },
+          {
+            foreignKeyName: "ad_conversion_events_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ai_credit_purchases: {
+        Row: {
+          amount_cents: number
+          created_at: string
+          currency: string
+          id: number
+          organization_id: string
+          replies_credited: number
+          stripe_checkout_session_id: string
+          stripe_payment_intent_id: string | null
+          usage_period_id: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          amount_cents?: number
+          created_at?: string
+          currency?: string
+          id?: never
+          organization_id: string
+          replies_credited: number
+          stripe_checkout_session_id: string
+          stripe_payment_intent_id?: string | null
+          usage_period_id?: number | null
+        }
+        Update: {
+          amount_cents?: number
+          created_at?: string
+          currency?: string
+          id?: never
+          organization_id?: string
+          replies_credited?: number
+          stripe_checkout_session_id?: string
+          stripe_payment_intent_id?: string | null
+          usage_period_id?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ai_credit_purchases_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       ai_settings: {
         Row: {
           auto_qualify_enabled: boolean
@@ -1133,6 +1314,7 @@ export type Database = {
       }
       org_usage_periods: {
         Row: {
+          bonus_ai_replies: number
           created_at: string
           draft_count: number
           id: number
@@ -1147,6 +1329,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          bonus_ai_replies?: number
           created_at?: string
           draft_count?: number
           id?: never
@@ -1160,6 +1343,7 @@ export type Database = {
           used_ai_replies?: number
         }
         Update: {
+          bonus_ai_replies?: number
           created_at?: string
           draft_count?: number
           id?: never
@@ -1365,6 +1549,7 @@ export type Database = {
       pipeline_stages: {
         Row: {
           ai_qualification_hint: string
+          capi_event_name: string | null
           color: string
           created_at: string
           id: string
@@ -1374,10 +1559,12 @@ export type Database = {
           pipeline_id: string
           position: number
           slug: string
+          terminal_outcome: string | null
         }
         ComputedFields: never
         Insert: {
           ai_qualification_hint?: string
+          capi_event_name?: string | null
           color?: string
           created_at?: string
           id?: string
@@ -1387,9 +1574,11 @@ export type Database = {
           pipeline_id: string
           position: number
           slug: string
+          terminal_outcome?: string | null
         }
         Update: {
           ai_qualification_hint?: string
+          capi_event_name?: string | null
           color?: string
           created_at?: string
           id?: string
@@ -1399,6 +1588,7 @@ export type Database = {
           pipeline_id?: string
           position?: number
           slug?: string
+          terminal_outcome?: string | null
         }
         Relationships: [
           {
@@ -1730,6 +1920,60 @@ export type Database = {
         }
         Relationships: []
       }
+      workspace_events: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          cta_instructions: string | null
+          description: string
+          ends_at: string
+          id: string
+          is_active: boolean
+          location_or_url: string | null
+          organization_id: string
+          starts_at: string
+          title: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          cta_instructions?: string | null
+          description: string
+          ends_at: string
+          id?: string
+          is_active?: boolean
+          location_or_url?: string | null
+          organization_id: string
+          starts_at: string
+          title: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          cta_instructions?: string | null
+          description?: string
+          ends_at?: string
+          id?: string
+          is_active?: boolean
+          location_or_url?: string | null
+          organization_id?: string
+          starts_at?: string
+          title?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_events_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       zernio_webhook_events: {
         Row: {
           event_id: string
@@ -1778,6 +2022,22 @@ export type Database = {
           test_chat_count: number
           usage_period_id: number
           used_ai_replies: number
+        }[]
+      }
+      credit_ai_bonus_replies_rpc: {
+        Args: {
+          p_amount_cents: number
+          p_currency?: string
+          p_org_id: string
+          p_payment_intent_id: string
+          p_replies: number
+          p_session_id: string
+        }
+        Returns: {
+          bonus_ai_replies: number
+          credited: boolean
+          reason: string
+          usage_period_id: number
         }[]
       }
       release_conversation_ai_lease_rpc: {

@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('$env/dynamic/private', () => ({
+	env: { GEMINI_API_KEY: '' }
+}));
+
+import { generateInboundAutoReplyTurn } from '../client';
 import {
+	deriveContactLifecycle,
+	isStageWonOutcome,
 	processAiDebounceJob,
 	type AiDebounceJob,
 	type AiProcessorContext,
@@ -419,5 +427,121 @@ describe('processAiDebounceJob guardrails & end-to-end orchestration', () => {
 			{ action: 'auto_reply', billableUnits: 1, hasAudio: false }
 		]);
 		expect(h.released).toEqual([10]);
+	});
+
+	it('derives contact lifecycle and injects funnel stage + max 5 active events into generateReply', async () => {
+		expect(
+			isStageWonOutcome({ is_terminal: true, terminal_outcome: 'won', slug: 'won', name: 'Ganado' })
+		).toBe(true);
+		expect(
+			isStageWonOutcome({ is_terminal: true, terminal_outcome: 'lost', slug: 'lost', name: 'Perdido' })
+		).toBe(false);
+		expect(
+			deriveContactLifecycle({
+				hasWonDeal: true,
+				hasOpenDeal: false,
+				contactTags: [],
+				leadScore: 0
+			})
+		).toBe('existing_customer');
+		expect(
+			deriveContactLifecycle({
+				hasWonDeal: false,
+				hasOpenDeal: false,
+				contactTags: ['VIP', 'Cliente'],
+				leadScore: 0
+			})
+		).toBe('existing_customer');
+		expect(
+			deriveContactLifecycle({
+				hasWonDeal: false,
+				hasOpenDeal: true,
+				contactTags: [],
+				leadScore: 20
+			})
+		).toBe('returning_lead');
+		expect(
+			deriveContactLifecycle({
+				hasWonDeal: false,
+				hasOpenDeal: false,
+				contactTags: [],
+				leadScore: 0
+			})
+		).toBe('new_lead');
+
+		const events = Array.from({ length: 7 }, (_, i) => ({
+			title: `Evento ${i + 1}`,
+			description: `Detalle ${i + 1}`,
+			startsAt: '2026-12-10T18:00:00.000Z',
+			endsAt: '2026-12-10T20:00:00.000Z'
+		}));
+
+		const ctx = createBaseContext({
+			hasWonDeal: true,
+			contact: {
+				id: '44444444-4444-4444-8444-444444444444',
+				name: 'Sofía Mendoza',
+				email: null,
+				phone: null,
+				tags: ['mensualidad'],
+				lead_score: 90,
+				lead_summary: 'Socia activa desde enero.'
+			},
+			activeEvents: events
+		});
+
+		const h = createHarness(ctx);
+		await processAiDebounceJob(h.job, h.deps);
+
+		expect(h.deps.generateReply).toHaveBeenCalledTimes(1);
+		const callArgs = vi.mocked(h.deps.generateReply).mock.calls[0][0];
+		expect(callArgs.contactContext).toEqual({
+			lifecycle: 'existing_customer',
+			currentStageName: 'Nuevos',
+			tags: ['mensualidad'],
+			leadSummary: 'Socia activa desde enero.',
+			leadScore: 90
+		});
+		expect(callArgs.activeEvents).toHaveLength(5);
+	});
+
+	it('adapts fallback replies for active events and existing customers when GEMINI_API_KEY is absent', async () => {
+		const evTurn = await generateInboundAutoReplyTurn({
+			organizationName: 'Sportika Metepec',
+			businessContext: 'Club deportivo',
+			handoffRules: '',
+			tone: 'friendly',
+			userMessage: '¿Qué evento tienen este mes?',
+			knowledgeDocs: [],
+			stages: [{ name: 'Nuevos', slug: 'new', hint: '' }],
+			activeEvents: [
+				{
+					title: 'Open House 10 de Diciembre',
+					description: 'Clases muestra gratis todo el día.',
+					startsAt: '2026-12-10T16:00:00.000Z',
+					endsAt: '2026-12-10T22:00:00.000Z',
+					locationOrUrl: 'Metepec Centro'
+				}
+			]
+		});
+		expect(evTurn.result.reply_text).toContain('Open House 10 de Diciembre');
+
+		const custTurn = await generateInboundAutoReplyTurn({
+			organizationName: 'Sportika Metepec',
+			businessContext: 'Club deportivo',
+			handoffRules: '',
+			tone: 'friendly',
+			userMessage: 'Hola, tengo duda con mi acceso',
+			knowledgeDocs: [],
+			stages: [{ name: 'Nuevos', slug: 'new', hint: '' }],
+			contactContext: {
+				lifecycle: 'existing_customer',
+				currentStageName: 'Ganado',
+				tags: ['cliente'],
+				leadSummary: null,
+				leadScore: 95
+			}
+		});
+		expect(custTurn.result.reply_text).toContain('soporte');
 	});
 });

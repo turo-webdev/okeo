@@ -246,6 +246,7 @@
 					timezone={data.org.timezone}
 					zernioLive={data.zernioLive}
 					connectedSocialChannels={data.connectedSocialChannels}
+					demoChannels={data.channels}
 					availableMedia={mediaLibrary.map((m) => m.url)}
 					{editingPost}
 					initialMediaUrl={prefillMediaUrl}
@@ -610,6 +611,7 @@
 					orgSlug={data.org.slug}
 					timezone={data.org.timezone}
 					posts={data.posts}
+					connectedChannels={data.zernioLive ? data.connectedSocialChannels : data.channels}
 					{canAct}
 					initialDay={data.initialDay}
 					focusDayKey={lastSavedDayKey}

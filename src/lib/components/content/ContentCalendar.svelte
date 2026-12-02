@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { isVideoMediaUrl } from '$lib/client/image-optimizer';
-	import type { ContentPost } from '$lib/types/domain';
+	import type { ConnectedChannel, ContentPost } from '$lib/types/domain';
+	import { getCalendarFilterPlatformOptions } from '$lib/utils/content-platforms';
 	import {
 		formatDayKeyInTimezone,
 		formatScheduledSummary,
@@ -23,6 +24,7 @@
 		orgSlug: string;
 		timezone: string;
 		posts: ContentPost[];
+		connectedChannels?: ConnectedChannel[];
 		canAct: boolean;
 		initialDay?: string | null;
 		focusDayKey?: string | null;
@@ -36,6 +38,7 @@
 		orgSlug,
 		timezone,
 		posts,
+		connectedChannels = [],
 		canAct,
 		initialDay = null,
 		focusDayKey = null,
@@ -110,6 +113,9 @@
 	}
 
 	let draftCount = $derived(posts.filter((p) => p.status === 'draft').length);
+	let filterPlatformOptions = $derived(
+		getCalendarFilterPlatformOptions({ connectedChannels, posts })
+	);
 	let todayKey = $derived(formatDayKeyInTz(new Date()));
 
 	let calendarPosts = $derived.by(() => {
@@ -421,10 +427,17 @@
 					class="h-8 rounded-full border border-border bg-card px-3 text-xs font-medium text-ink"
 				>
 					<option value="all">Todos los canales</option>
-					<option value="instagram">Instagram</option>
-					<option value="facebook">Facebook</option>
-					<option value="whatsapp">WhatsApp</option>
+					{#each filterPlatformOptions as opt (opt.id)}
+						<option value={opt.id}>{opt.label}</option>
+					{/each}
 				</select>
+
+				<a
+					href="/{orgSlug}/settings?panel=canales"
+					class="inline-flex h-8 items-center rounded-full border border-dashed border-border px-3 text-[11px] font-medium text-ink-secondary transition-colors hover:border-border-strong hover:text-ink"
+				>
+					+ Conectar más redes
+				</a>
 
 				<label for="cal-status-filter" class="visually-hidden">Filtrar por estado</label>
 				<select

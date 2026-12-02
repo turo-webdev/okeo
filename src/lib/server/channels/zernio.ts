@@ -30,6 +30,8 @@ import {
 	type MediaPresignResult,
 	type NormalizedWebhookEvent,
 	type SelectedChannelAccount,
+	type SendConversionEventsInput,
+	type SendConversionEventsResult,
 	type SendMessageInput,
 	type UpdateExternalPostInput
 } from './provider';
@@ -1216,6 +1218,68 @@ export class ZernioChannelProvider implements ChannelProvider {
 			return { replyId };
 		} catch (err) {
 			throw new Error(formatZernioError(err, 'No se pudo publicar la respuesta al review en Zernio'));
+		}
+	}
+
+	async sendConversionEvents(input: SendConversionEventsInput): Promise<SendConversionEventsResult> {
+		try {
+			const res = await this.client.conversions.sendEvents({
+				body: {
+					profileId: input.profileId,
+					destinations: input.destinations.map((dest) => ({
+						accountId: dest.accountId,
+						destinationId: dest.destinationId
+					})),
+					events: input.events.map((ev) => ({
+						eventName: ev.eventName,
+						eventTime: ev.eventTime,
+						eventId: ev.eventId,
+						...(typeof ev.value === 'number' && ev.value > 0 ? { value: ev.value } : {}),
+						...(ev.currency ? { currency: ev.currency } : {}),
+						user: ev.user,
+						...(ev.campaign ? { campaign: ev.campaign } : {}),
+						...(ev.actionSource ? { actionSource: ev.actionSource } : {})
+					})),
+					mode: input.mode ?? 'sync'
+				},
+				...(input.idempotencyKey
+					? {
+							headers: {
+								'Idempotency-Key': input.idempotencyKey
+							}
+						}
+					: {})
+			});
+			if (res.error) {
+				throw res.error;
+			}
+			const data = res.data;
+			const rawDestinations = Array.isArray(data?.destinations)
+				? (data.destinations as Array<{
+						accountId?: string;
+						destinationId?: string;
+						platform?: string;
+						eventsSent?: number;
+						eventsFailed?: number;
+						eventsDropped?: number;
+						error?: string;
+					}>)
+				: [];
+			return {
+				eventsReceived: data?.eventsReceived ?? input.events.length,
+				stored: Boolean(data?.stored ?? true),
+				destinations: rawDestinations.map((dest) => ({
+					accountId: dest.accountId,
+					destinationId: dest.destinationId,
+					platform: dest.platform,
+					eventsSent: dest.eventsSent ?? 0,
+					eventsFailed: dest.eventsFailed ?? 0,
+					eventsDropped: dest.eventsDropped ?? 0,
+					...(dest.error ? { error: dest.error } : {})
+				}))
+			};
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo enviar evento de conversión a Zernio'));
 		}
 	}
 }

@@ -9,8 +9,12 @@ import {
 	DEMO_SIM_CONTACT_EMAIL,
 	type AdCampaign,
 	type AdCampaignPlatform,
+	type AdCapiDestination,
+	type AdConversionEvent,
+	type AdsPlatform,
 	type AiMode,
 	type AiSettings,
+	type CapiEventName,
 	type CommentPlatform,
 	type ConnectedChannel,
 	type Contact,
@@ -392,7 +396,8 @@ export async function getAiPageData(organizationId: string, ctx?: RepoContext) {
 		aiSettings: snapshot.aiSettings,
 		knowledgeDocuments: snapshot.knowledgeDocuments,
 		stages: openStages,
-		initialDemoLead
+		initialDemoLead,
+		events: snapshot.workspaceEvents
 	};
 }
 
@@ -816,6 +821,65 @@ export async function retryKnowledgeDocument(
 	return requireMem().retryKnowledgeDocument(organizationId, documentId);
 }
 
+export async function listWorkspaceEvents(
+	organizationId: string,
+	onlyActiveFuture = false,
+	ctx?: RepoContext
+) {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgListWorkspaceEvents(db, organizationId, onlyActiveFuture);
+	}
+	return requireMem().listWorkspaceEvents(organizationId, onlyActiveFuture);
+}
+
+export async function createWorkspaceEvent(
+	params: {
+		organizationId: string;
+		createdBy: string | null;
+		title: string;
+		description: string;
+		locationOrUrl?: string;
+		ctaInstructions?: string;
+		startsAt: string;
+		endsAt: string;
+	},
+	ctx?: RepoContext
+) {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgCreateWorkspaceEvent(db, params);
+	}
+	return requireMem().createWorkspaceEvent(params);
+}
+
+export async function toggleWorkspaceEvent(
+	params: {
+		organizationId: string;
+		eventId: string;
+		isActive: boolean;
+	},
+	ctx?: RepoContext
+) {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgToggleWorkspaceEvent(db, params);
+	}
+	return requireMem().toggleWorkspaceEvent(params);
+}
+
+export async function deleteWorkspaceEvent(
+	organizationId: string,
+	eventId: string,
+	ctx?: RepoContext
+) {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgDeleteWorkspaceEvent(db, organizationId, eventId);
+	}
+	return requireMem().deleteWorkspaceEvent(organizationId, eventId);
+}
+
 export async function createInvitation(
 	params: {
 		organizationId: string;
@@ -962,6 +1026,17 @@ export async function updateWorkspaceInfo(
 		return pg.pgUpdateWorkspaceInfo(db, params);
 	}
 	return requireMem().updateWorkspaceInfo(params);
+}
+
+export async function updateUserProfile(
+	userId: string,
+	patch: { fullName?: string; avatarUrl?: string | null },
+	ctx?: RepoContext
+): Promise<Profile> {
+	if (usePgContext(ctx) && ctx?.supabase) {
+		return pg.pgUpdateUserProfile(ctx.supabase, userId, patch);
+	}
+	return requireMem().updateUserProfile(userId, patch);
 }
 
 export async function updateOrganizationChannelSlots(
@@ -1594,4 +1669,69 @@ export async function upsertSyncedReviews(
 		return pg.pgUpsertSyncedReviews(db, organizationId, reviews);
 	}
 	return requireMem().upsertSyncedReviews(organizationId, reviews);
+}
+
+export async function listAdCapiDestinations(
+	organizationId: string,
+	ctx?: RepoContext
+): Promise<AdCapiDestination[]> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgListAdCapiDestinations(db, organizationId);
+	}
+	return requireMem().listAdCapiDestinations(organizationId);
+}
+
+export async function upsertAdCapiDestination(
+	params: {
+		organizationId: string;
+		channelId?: string | null;
+		platform: AdsPlatform;
+		externalAccountId: string;
+		destinationId: string;
+		label?: string;
+		isActive?: boolean;
+	},
+	ctx?: RepoContext
+): Promise<AdCapiDestination> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgUpsertAdCapiDestination(db, params);
+	}
+	return requireMem().upsertAdCapiDestination(params);
+}
+
+export async function deleteAdCapiDestination(
+	params: { organizationId: string; destinationRowId: string },
+	ctx?: RepoContext
+): Promise<void> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgDeleteAdCapiDestination(db, params);
+	}
+	return requireMem().deleteAdCapiDestination(params);
+}
+
+export async function listAdConversionEvents(
+	organizationId: string,
+	limit = 20,
+	ctx?: RepoContext
+): Promise<AdConversionEvent[]> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgListAdConversionEvents(db, organizationId, limit);
+	}
+	return requireMem().listAdConversionEvents(organizationId, limit);
+}
+
+export async function updateStageCapiMappings(
+	organizationId: string,
+	mappings: Record<string, CapiEventName | ''>,
+	ctx?: RepoContext
+): Promise<PipelineStage[]> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgUpdateStageCapiMappings(db, organizationId, mappings);
+	}
+	return requireMem().updateStageCapiMappings(organizationId, mappings);
 }

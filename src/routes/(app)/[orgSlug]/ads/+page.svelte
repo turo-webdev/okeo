@@ -4,8 +4,16 @@
 	import AdCampaignWizard from '$lib/components/ads/AdCampaignWizard.svelte';
 	import AdCampaignDetail from '$lib/components/ads/AdCampaignDetail.svelte';
 	import { subscribeOrgRealtime } from '$lib/supabase/realtime';
-	import { hasMinRole, type AdCampaign } from '$lib/types/domain';
-	import { Plus, Megaphone, BarChart3, Image as ImageIcon, RefreshCw } from 'lucide-svelte';
+	import { hasMinRole, type AdCampaign, type AdsPlatform } from '$lib/types/domain';
+	import {
+		Plus,
+		Megaphone,
+		BarChart3,
+		Image as ImageIcon,
+		RefreshCw,
+		Trash2,
+		Send
+	} from 'lucide-svelte';
 
 	let { data } = $props();
 
@@ -15,9 +23,33 @@
 	let statusFilter = $state<'all' | 'active' | 'draft' | 'paused'>('all');
 	let syncingAds = $state(false);
 	let adsFeedback = $state<{ ok: boolean; text: string } | null>(null);
+	let capiFeedback = $state<{ ok: boolean; text: string } | null>(null);
+	let capiPlatform = $state<AdsPlatform>('metaads');
+	let capiChannelId = $state('');
+	let capiExternalAccountId = $state('');
+	let capiDestinationId = $state('');
+	let capiLabel = $state('');
+	let capiBusy = $state(false);
 	let lastHandledKey = '';
 
 	let canAct = $derived(!data.denied && hasMinRole(data.effectiveRole, 'agent'));
+	let canManage = $derived(!data.denied && hasMinRole(data.effectiveRole, 'admin'));
+	let adsChannels = $derived(
+		data.denied
+			? []
+			: data.channels.filter(
+					(c) =>
+						c.status === 'active' &&
+						(c.platform === 'metaads' ||
+							c.platform === 'googleads' ||
+							c.platform === 'tiktokads' ||
+							c.platform === 'instagram' ||
+							c.platform === 'facebook')
+				)
+	);
+	let sortedStages = $derived(
+		data.denied ? [] : [...data.stages].sort((a, b) => a.position - b.position)
+	);
 
 	$effect(() => {
 		if (data.denied) return;
@@ -41,7 +73,7 @@
 		if (data.denied) return;
 		return subscribeOrgRealtime({
 			organizationId: data.org.id,
-			tables: ['ad_campaigns'],
+			tables: ['ad_campaigns', 'ad_conversion_events'],
 			onChange: () => void invalidateAll()
 		});
 	});
@@ -276,6 +308,354 @@
 						</div>
 					{/if}
 				</div>
+
+				<!-- Conversiones CAPI (Round-Trip, Deep Dive 3C) -->
+				<section
+					id="capi"
+					class="mt-6 space-y-6 rounded-[24px] border border-border bg-card p-6 sm:p-8"
+				>
+					<div class="flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
+						<div>
+							<h2 class="text-xl font-semibold tracking-tight text-ink">
+								Conversiones CAPI (Round-Trip)
+							</h2>
+							<p class="mt-1 text-sm text-ink-secondary">
+								Envía automáticamente eventos de calificación y venta a Meta, Google o TikTok cuando una oportunidad cambia de etapa.
+							</p>
+						</div>
+						<span class="rounded-full bg-surface px-3 py-1 text-xs font-medium text-ink-secondary">
+							{data.capiDestinations.filter((d) => d.is_active).length} destinos activos
+						</span>
+					</div>
+
+					{#if capiFeedback}
+						<p
+							role={capiFeedback.ok ? 'status' : 'alert'}
+							class="rounded-xl px-4 py-2.5 text-xs {capiFeedback.ok
+								? 'bg-mint-soft text-sage-ink'
+								: 'bg-peach-soft/70 text-amber-ink'}"
+						>
+							{capiFeedback.text}
+						</p>
+					{/if}
+
+					<div class="grid gap-6 lg:grid-cols-2">
+						<!-- Destinos CAPI -->
+						<div class="space-y-4 rounded-2xl border border-border bg-surface/40 p-5">
+							<div>
+								<h3 class="text-sm font-semibold text-ink">Destinos de conversión (Píxeles / Acciones)</h3>
+								<p class="mt-0.5 text-xs text-ink-muted">
+									Vincula el Pixel ID o Conversion Action ID de tu cuenta publicitaria conectada.
+								</p>
+							</div>
+
+							{#if data.capiDestinations.length > 0}
+								<ul class="divide-y divide-border rounded-xl border border-border bg-card">
+									{#each data.capiDestinations as dest (dest.id)}
+										<li class="flex items-center justify-between gap-3 px-4 py-3 text-xs">
+											<div class="min-w-0">
+												<p class="font-medium text-ink">
+													{dest.label || dest.destination_id}
+													<span class="ml-1.5 rounded-full bg-surface px-2 py-0.5 text-[10px] uppercase text-ink-secondary">
+														{dest.platform}
+													</span>
+												</p>
+												<p class="mt-0.5 truncate text-[11px] text-ink-muted">
+													Cuenta: {dest.external_account_id} · Destino: {dest.destination_id}
+												</p>
+											</div>
+											{#if canManage}
+												<form
+													method="POST"
+													action="?/deleteCapiDestination"
+													use:enhance={() => {
+														capiBusy = true;
+														return async ({ result }) => {
+															capiBusy = false;
+															if (result.type === 'success') {
+																capiFeedback = { ok: true, text: 'Destino CAPI eliminado.' };
+																await invalidateAll();
+															}
+														};
+													}}
+												>
+													<input type="hidden" name="organizationId" value={data.org.id} />
+													<input type="hidden" name="destinationRowId" value={dest.id} />
+													<button
+														type="submit"
+														disabled={capiBusy}
+														aria-label="Eliminar destino {dest.destination_id}"
+														class="inline-flex size-8 items-center justify-center rounded-lg border border-border text-ink-muted hover:text-amber-ink"
+													>
+														<Trash2 class="size-3.5" aria-hidden="true" />
+													</button>
+												</form>
+											{/if}
+										</li>
+									{/each}
+								</ul>
+							{:else}
+								<p class="rounded-xl border border-dashed border-border bg-card px-4 py-3 text-xs text-ink-muted">
+									Aún no hay destinos CAPI configurados. Agrega tu Pixel ID abajo.
+								</p>
+							{/if}
+
+							{#if canManage}
+								<form
+									method="POST"
+									action="?/upsertCapiDestination"
+									use:enhance={() => {
+										capiBusy = true;
+										capiFeedback = null;
+										return async ({ result }) => {
+											capiBusy = false;
+											if (result.type === 'success') {
+												capiDestinationId = '';
+												capiLabel = '';
+												capiFeedback = { ok: true, text: 'Destino CAPI guardado.' };
+												await invalidateAll();
+											} else if (result.type === 'failure') {
+												capiFeedback = {
+													ok: false,
+													text:
+														(result.data as { error?: string } | undefined)?.error ??
+														'No se pudo guardar el destino CAPI'
+												};
+											}
+										};
+									}}
+									class="space-y-3 border-t border-border pt-4"
+								>
+									<input type="hidden" name="organizationId" value={data.org.id} />
+									<div class="grid gap-3 sm:grid-cols-2">
+										<div>
+											<label for="capi-platform" class="block text-[11px] font-medium text-ink-secondary">
+												Plataforma
+											</label>
+											<select
+												id="capi-platform"
+												name="platform"
+												bind:value={capiPlatform}
+												class="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2.5 text-xs text-ink"
+											>
+												<option value="metaads">Meta Ads</option>
+												<option value="googleads">Google Ads</option>
+												<option value="tiktokads">TikTok Ads</option>
+											</select>
+										</div>
+										<div>
+											<label for="capi-channel" class="block text-[11px] font-medium text-ink-secondary">
+												Canal vinculado (opcional)
+											</label>
+											<select
+												id="capi-channel"
+												name="channelId"
+												bind:value={capiChannelId}
+												onchange={() => {
+													const match = adsChannels.find((ch) => ch.id === capiChannelId);
+													if (match && !capiExternalAccountId) {
+														capiExternalAccountId = match.external_account_id;
+													}
+												}}
+												class="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2.5 text-xs text-ink"
+											>
+												<option value="">Seleccionar canal</option>
+												{#each adsChannels as ch (ch.id)}
+													<option value={ch.id}>{ch.display_name} ({ch.platform})</option>
+												{/each}
+											</select>
+										</div>
+									</div>
+
+									<div class="grid gap-3 sm:grid-cols-2">
+										<div>
+											<label for="capi-account" class="block text-[11px] font-medium text-ink-secondary">
+												ID de cuenta en Zernio
+											</label>
+											<input
+												id="capi-account"
+												name="externalAccountId"
+												type="text"
+												required
+												bind:value={capiExternalAccountId}
+												placeholder="Ej. acc_meta_123"
+												class="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2.5 text-xs text-ink"
+											/>
+										</div>
+										<div>
+											<label for="capi-dest-id" class="block text-[11px] font-medium text-ink-secondary">
+												Pixel / Conversion ID
+											</label>
+											<input
+												id="capi-dest-id"
+												name="destinationId"
+												type="text"
+												required
+												bind:value={capiDestinationId}
+												placeholder="Ej. 123456789012345"
+												class="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2.5 text-xs text-ink"
+											/>
+										</div>
+									</div>
+
+									<div class="flex flex-wrap items-end gap-3">
+										<div class="min-w-[180px] flex-1">
+											<label for="capi-label" class="block text-[11px] font-medium text-ink-secondary">
+												Etiqueta (opcional)
+											</label>
+											<input
+												id="capi-label"
+												name="label"
+												type="text"
+												bind:value={capiLabel}
+												placeholder="Ej. Pixel Principal MX"
+												class="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2.5 text-xs text-ink"
+											/>
+										</div>
+										<button
+											type="submit"
+											disabled={capiBusy}
+											class="inline-flex h-9 items-center gap-1.5 rounded-full bg-cta px-4 text-xs font-medium text-white hover:bg-cta-hover disabled:opacity-50"
+										>
+											<Send class="size-3.5" aria-hidden="true" />
+											<span>Guardar destino</span>
+										</button>
+									</div>
+								</form>
+							{/if}
+						</div>
+
+						<!-- Mapeo de Etapas → Evento CAPI -->
+						<div class="space-y-4 rounded-2xl border border-border bg-surface/40 p-5">
+							<div>
+								<h3 class="text-sm font-semibold text-ink">Mapeo de etapas del pipeline</h3>
+								<p class="mt-0.5 text-xs text-ink-muted">
+									Elige qué evento recibe tu plataforma publicitaria al mover un prospecto. «Disqualified» bloquea el envío positivo.
+								</p>
+							</div>
+
+							<form
+								method="POST"
+								action="?/updateStageCapiMappings"
+								use:enhance={() => {
+									capiBusy = true;
+									capiFeedback = null;
+									return async ({ result }) => {
+										capiBusy = false;
+										if (result.type === 'success') {
+											capiFeedback = { ok: true, text: 'Mapeo de etapas CAPI guardado.' };
+											await invalidateAll();
+										} else if (result.type === 'failure') {
+											capiFeedback = {
+												ok: false,
+												text:
+													(result.data as { error?: string } | undefined)?.error ??
+													'No se pudo guardar el mapeo'
+											};
+										}
+									};
+								}}
+								class="space-y-3"
+							>
+								<input type="hidden" name="organizationId" value={data.org.id} />
+								<div class="divide-y divide-border rounded-xl border border-border bg-card px-4">
+									{#each sortedStages as stage (stage.id)}
+										<div class="flex items-center justify-between gap-3 py-2.5">
+											<div class="min-w-0">
+												<p class="truncate text-xs font-medium text-ink">{stage.name}</p>
+												<p class="text-[11px] text-ink-muted">
+													{stage.is_terminal ? 'Etapa terminal' : 'Etapa abierta'}
+												</p>
+											</div>
+											<select
+												name="capi_{stage.id}"
+												disabled={!canManage}
+												aria-label="Evento CAPI para {stage.name}"
+												value={stage.capi_event_name ?? ''}
+												class="h-8 rounded-lg border border-border bg-card px-2 text-xs text-ink disabled:opacity-60"
+											>
+												<option value="">Sin evento</option>
+												<option value="Lead">Lead</option>
+												<option value="QualifiedLead">QualifiedLead</option>
+												<option value="Purchase">Purchase</option>
+												<option value="Disqualified">Disqualified (no enviar)</option>
+											</select>
+										</div>
+									{/each}
+								</div>
+								{#if canManage}
+									<button
+										type="submit"
+										disabled={capiBusy}
+										class="inline-flex h-9 items-center rounded-full border border-border bg-card px-4 text-xs font-medium text-ink hover:bg-surface disabled:opacity-50"
+									>
+										Guardar mapeo de etapas
+									</button>
+								{/if}
+							</form>
+						</div>
+					</div>
+
+					<!-- Registro reciente de conversiones -->
+					<div class="space-y-3">
+						<h3 class="text-sm font-semibold text-ink">Registro reciente de conversiones</h3>
+						{#if data.conversionEvents.length > 0}
+							<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+							<div tabindex="0" role="region" aria-label="Eventos de conversión CAPI" class="table-wrapper">
+								<table>
+									<thead>
+										<tr class="border-b border-border text-left text-xs font-normal text-ink-muted">
+											<th scope="col" class="py-2.5 pr-4 font-normal">Evento</th>
+											<th scope="col" class="py-2.5 pr-4 font-normal">Valor</th>
+											<th scope="col" class="py-2.5 pr-4 font-normal">Estado</th>
+											<th scope="col" class="py-2.5 pr-4 font-normal">Detalle</th>
+											<th scope="col" class="py-2.5 font-normal">Fecha</th>
+										</tr>
+									</thead>
+									<tbody class="divide-y divide-border text-xs">
+										{#each data.conversionEvents as ev (ev.id)}
+											<tr>
+												<th scope="row" class="py-2.5 pr-4 font-medium text-ink">
+													{ev.event_name}
+												</th>
+												<td class="py-2.5 pr-4 text-ink-secondary">
+													{ev.value_cents > 0 ? formatCurrencyCents(ev.value_cents, ev.currency) : '—'}
+												</td>
+												<td class="py-2.5 pr-4">
+													<span
+														class="rounded-full px-2 py-0.5 text-[11px] font-medium {ev.status === 'sent'
+															? 'bg-mint-soft text-sage-ink'
+															: ev.status === 'failed'
+																? 'bg-peach-soft/70 text-amber-ink'
+																: 'bg-surface text-ink-secondary'}"
+													>
+														{ev.status === 'sent'
+															? 'Enviado'
+															: ev.status === 'queued'
+																? 'En cola'
+																: ev.status === 'skipped'
+																	? 'Omitido'
+																	: 'Error'}
+													</span>
+												</td>
+												<td class="max-w-xs truncate py-2.5 pr-4 text-ink-muted">
+													{ev.error_detail ?? ev.event_id}
+												</td>
+												<td class="py-2.5 text-ink-muted">
+													{formatSyncTimestamp(ev.sent_at ?? ev.created_at)}
+												</td>
+											</tr>
+										{/each}
+									</tbody>
+								</table>
+							</div>
+						{:else}
+							<p class="rounded-xl border border-dashed border-border px-4 py-4 text-xs text-ink-muted">
+								Todavía no se han disparado eventos CAPI en este workspace. Mueve una oportunidad mapeada en el Pipeline para registrar el primero.
+							</p>
+						{/if}
+					</div>
+				</section>
 			{:else}
 				<!-- Campañas (Frame 31) -->
 				<div class="space-y-5">
@@ -294,6 +674,15 @@
 							{/if}
 						</div>
 						<div class="flex flex-wrap items-center gap-2">
+							<a
+								href="/{data.org.slug}/ads?tab=results#capi"
+								class="inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-card px-4 text-xs font-medium text-ink transition-colors hover:bg-surface"
+							>
+								<span>Conversiones CAPI</span>
+								<span class="rounded-full bg-surface px-2 py-0.5 text-[11px] text-ink-secondary">
+									{data.capiDestinations.filter((d) => d.is_active).length}
+								</span>
+							</a>
 							{#if data.zernioLive && canAct}
 								<form
 									method="POST"

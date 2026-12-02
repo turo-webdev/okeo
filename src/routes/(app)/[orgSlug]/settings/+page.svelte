@@ -3,6 +3,7 @@
 	import { markWorkspaceViewsStale } from '$lib/client/workspace-cache';
 	import SettingsChannelsPanel from '$lib/components/settings/SettingsChannelsPanel.svelte';
 	import SettingsPlanPanel from '$lib/components/settings/SettingsPlanPanel.svelte';
+	import SettingsProfilePanel from '$lib/components/settings/SettingsProfilePanel.svelte';
 	import SettingsTeamPanel from '$lib/components/settings/SettingsTeamPanel.svelte';
 	import SettingsWorkspacePanel from '$lib/components/settings/SettingsWorkspacePanel.svelte';
 	import ModalDialog from '$lib/components/ui/ModalDialog.svelte';
@@ -12,21 +13,21 @@
 
 	let { data, form } = $props();
 
-	type SettingsPanel = '' | 'workspace' | 'canales' | 'equipo' | 'plan';
+	type SettingsPanel = '' | 'perfil' | 'workspace' | 'canales' | 'equipo' | 'plan';
 	let activePanel = $state<SettingsPanel>('');
 	let helpOpen = $state(false);
 	let desiredSlots = $state(1);
 	let connectingKey = $state<string | null>(null);
 	let showDowngradeOffer = $state(false);
 	let connectError = $state<string | null>(null);
-	let billingBusy = $state<'checkout' | 'quantity' | 'portal' | null>(null);
+	let billingBusy = $state<'checkout' | 'quantity' | 'portal' | 'credits' | null>(null);
 	let billingError = $state<string | null>(null);
 	let billingNotice = $state<string | null>(null);
 
 	$effect(() => {
 		if (data.denied) return;
 		const p = data.initialPanel;
-		if (p === 'workspace' || p === 'canales' || p === 'equipo' || p === 'plan') {
+		if (p === 'perfil' || p === 'workspace' || p === 'canales' || p === 'equipo' || p === 'plan') {
 			activePanel = p;
 		}
 		desiredSlots = data.org.channel_slots;
@@ -175,6 +176,30 @@
 		}
 	}
 
+	async function buyAiCreditsPack(packs: number) {
+		if (data.denied || billingBusy) return;
+		billingError = null;
+		billingNotice = null;
+		billingBusy = 'credits';
+		try {
+			const res = await fetch('/api/billing/ai-credits/checkout', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ organizationId: data.org.id, packs })
+			});
+			const payload = (await res.json()) as { checkoutUrl?: string; error?: string };
+			if (!res.ok || !payload.checkoutUrl) {
+				billingError = payload.error ?? 'No se pudo iniciar la compra de créditos extra.';
+				return;
+			}
+			window.location.href = payload.checkoutUrl;
+		} catch {
+			billingError = 'Error de red al abrir el pago de créditos.';
+		} finally {
+			billingBusy = null;
+		}
+	}
+
 	async function startChannelOAuth(platform: Platform, channelId?: string) {
 		if (data.denied) return;
 		connectError = null;
@@ -217,6 +242,37 @@
 				</header>
 
 				<div class="mt-8 divide-y divide-border border-b border-border">
+					<button
+						type="button"
+						onclick={() => (activePanel = 'perfil')}
+						class="flex w-full items-center justify-between py-5 text-left transition-colors hover:bg-surface/50"
+					>
+						<div class="flex items-center gap-3">
+							{#if data.user.avatar_url}
+								<img
+									src={data.user.avatar_url}
+									alt={data.user.full_name}
+									width="36"
+									height="36"
+									class="size-9 shrink-0 rounded-full border border-border object-cover"
+								/>
+							{:else}
+								<span
+									class="inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-soft text-xs font-semibold text-accent-ink"
+								>
+									{data.user.initials}
+								</span>
+							{/if}
+							<div>
+								<p class="text-sm font-semibold text-ink">Mi perfil</p>
+								<p class="mt-0.5 text-xs text-ink-secondary">
+									{data.user.full_name} · {data.user.email}
+								</p>
+							</div>
+						</div>
+						<ChevronRight class="size-4 text-ink-muted" aria-hidden="true" />
+					</button>
+
 					<button
 						type="button"
 						onclick={() => (activePanel = 'workspace')}
@@ -294,6 +350,14 @@
 			</div>
 		</div>
 
+		<SettingsProfilePanel
+			open={activePanel === 'perfil'}
+			onClose={() => (activePanel = '')}
+			orgSlug={data.org.slug}
+			user={data.user}
+			{form}
+		/>
+
 		<SettingsWorkspacePanel
 			open={activePanel === 'workspace'}
 			onClose={() => (activePanel = '')}
@@ -364,6 +428,7 @@
 			onStartCheckout={startStripeCheckout}
 			onUpdateQuantity={updateStripeChannelsQuantity}
 			onOpenPortal={openStripePortal}
+			onBuyAiCredits={buyAiCreditsPack}
 		/>
 	</div>
 

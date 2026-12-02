@@ -201,3 +201,32 @@ Ve a **Ads** (`/[orgSlug]/ads`):
 | Ads no lista Ad Accounts | Permisos de Meta Business / token Zernio | La cuenta de IG/FB conectada no tiene permisos `ads_management` o no está vinculada a un Ad Account en Meta |
 | Error `429` al sincronizar mucho | Respuesta inline en UI | Límite de tasa temporal de Zernio (tier 0–2 cuentas: 60 req/min; 3+ cuentas: 600 req/min); esperar segundos indicados |
 | Error `500` inesperado en pantalla | `wrangler tail` filtrando por el `errorId` mostrado en pantalla | Buscar el `requestId` exacto en los logs JSON para ver el stack/mensaje |
+
+---
+
+## 10. QW-5 y Deep Dive 3C — Ads en vivo + Conversiones CAPI (Round-Trip)
+
+Ejecuta esta verificación en producción cuando tengas al menos una cuenta publicitaria real (Meta Ads / Google Ads / TikTok Ads) conectada vía Zernio y las migraciones hasta `20261202100000_ads_capi_roundtrip.sql` aplicadas:
+
+- [ ] **Conectar cuenta publicitaria real (QW-5):**
+  1. En **Ajustes → Canales**, conecta tu cuenta de **Meta Ads** (o **Google Ads** / **TikTok Ads**) con permisos `ads_management`.
+  2. Entra a `/[orgSlug]/ads` y abre **Crear campaña**.
+  - **Esperado:** el selector **Cuenta publicitaria** carga tus Ad Accounts reales desde Zernio (`listAdAccounts`).
+- [ ] **Ciclo de vida real de campaña y sincronización (QW-5):**
+  1. Guarda una campaña como **Borrador**, edítala, y opcionalmente lánzala en estado **Pausada** (para no gastar presupuesto real).
+  2. Pulsa **Sincronizar** y valida también el cron `/api/internal/ads/sync-metrics`.
+  - **Esperado:** la campaña aparece con `external_campaign_id` y métricas sincronizadas sin errores en `wrangler tail`.
+- [ ] **Configurar destino CAPI y mapeo de etapas (Deep Dive 3C):**
+  1. Entra a `/[orgSlug]/ads?tab=results#capi`.
+  2. Registra un destino CAPI (ej. plataforma `metaads`, `externalAccountId` de tu canal conectado y `destinationId` = Pixel / Dataset ID real).
+  3. Verifica el mapeo de etapas del pipeline: `Nuevo → Lead`, `Calificado → QualifiedLead`, `Ganado → Purchase`, `Perdido → Disqualified`.
+  - **Esperado:** el destino queda listado como activo y las etapas guardan su `capi_event_name`.
+- [ ] **Round-Trip de conversión e idempotencia:**
+  1. Crea o selecciona un contacto de prueba con email o teléfono real (ej. `+52...` o correo de prueba) y una oportunidad en **Pipeline**.
+  2. Mueve la oportunidad a **Calificado** (`QualifiedLead`) y luego a **Ganado** (`Purchase`).
+  3. Vuelve a moverla atrás y otra vez a **Ganado**, y mueve otra oportunidad de prueba a **Perdido** (`Disqualified`).
+  - **Esperado:**
+    - En **Resultados → Registro reciente de conversiones** (y tabla `ad_conversion_events`) aparecen `QualifiedLead` y `Purchase` con estado `sent` (o `skipped` con razón explícita si falta PII o destino).
+    - El segundo movimiento a **Ganado** NO genera un segundo registro gracias a `UNIQUE (organization_id, event_id)` (`okeo_<dealId>_<stageSlug>`).
+    - El movimiento a **Perdido** (`Disqualified`) **nunca** se envía como conversión positiva a Zernio.
+    - En Meta Events Manager → *Test Events* / *Overview*, verifica la llegada del evento con `event_id` deduplicado.

@@ -26,7 +26,7 @@
 		channelError: string;
 		connectError: string | null;
 		connectingKey: string | null;
-		billingBusy: 'checkout' | 'quantity' | 'portal' | null;
+		billingBusy: 'checkout' | 'quantity' | 'portal' | 'credits' | null;
 		billingNotice: string | null;
 		billingError: string | null;
 		showDowngradeOffer: boolean;

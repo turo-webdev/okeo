@@ -5,8 +5,8 @@
 		isVideoMediaUrl,
 		uploadOptimizedContentMedia
 	} from '$lib/client/image-optimizer';
-	import { CONTENT_PLATFORM_OPTIONS } from '$lib/constants/channels';
 	import type { ConnectedChannel, ContentPost, MediaAsset } from '$lib/types/domain';
+	import { getComposerPlatformOptions } from '$lib/utils/content-platforms';
 	import {
 		formatDayKeyInTimezone,
 		formatScheduledSummary,
@@ -23,6 +23,7 @@
 		timezone: string;
 		zernioLive?: boolean;
 		connectedSocialChannels?: ConnectedChannel[];
+		demoChannels?: ConnectedChannel[];
 		availableMedia: string[];
 		editingPost?: ContentPost | null;
 		initialMediaUrl?: string | null;
@@ -39,6 +40,7 @@
 		timezone,
 		zernioLive = false,
 		connectedSocialChannels = [],
+		demoChannels = [],
 		availableMedia,
 		editingPost = null,
 		initialMediaUrl = null,
@@ -92,7 +94,12 @@
 		} else {
 			title = '';
 			caption = '';
-			platform = 'instagram';
+			const initialOptions = getComposerPlatformOptions({
+				connectedChannels: connectedSocialChannels,
+				zernioLive,
+				demoChannels
+			});
+			platform = initialOptions[0]?.id ?? 'instagram';
 			selectedMedia = initialMediaUrl ?? availableMedia[0] ?? '';
 			const todayKey = formatDayKeyInTimezone(new Date(), timezone);
 			const chosenDate = initialDay || defaultSlot.date;
@@ -106,6 +113,15 @@
 	});
 
 	let activeMedia = $derived(customMediaUrl.trim() || selectedMedia);
+	let visiblePlatformOptions = $derived(
+		getComposerPlatformOptions({
+			connectedChannels: connectedSocialChannels,
+			zernioLive,
+			editingPlatform: editingPost?.platform ?? null,
+			demoChannels
+		})
+	);
+	let hasPublishableChannel = $derived(!zernioLive || visiblePlatformOptions.some((o) => !o.legacyDisconnected));
 	let matchedLiveChannel = $derived(
 		connectedSocialChannels.find((c) => c.platform === platform) ?? null
 	);
@@ -223,24 +239,47 @@
 
 			<!-- Platform pills -->
 			<div>
-				<span class="block text-xs font-medium text-ink-secondary">Canal</span>
-				<div class="mt-2 flex flex-wrap gap-2">
-					{#each CONTENT_PLATFORM_OPTIONS as ch (ch.id)}
-						<button
-							type="button"
-							onclick={() => (platform = ch.id)}
-							class="inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors {platform === ch.id
-								? 'bg-mint-soft text-sage-ink'
-								: 'border border-border bg-canvas text-ink-secondary hover:text-ink'}"
-						>
-							{#if platform === ch.id}
-								<Check class="size-3" aria-hidden="true" />
-							{/if}
-							<span>{ch.label}</span>
-						</button>
-					{/each}
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<span class="block text-xs font-medium text-ink-secondary">Canal</span>
+					<a
+						href="/{orgSlug}/settings?panel=canales"
+						class="text-[11px] font-medium text-ink-secondary underline-offset-2 hover:text-ink hover:underline"
+					>
+						+ Conectar más redes
+					</a>
 				</div>
-				{#if zernioLive}
+				{#if visiblePlatformOptions.length > 0}
+					<div class="mt-2 flex flex-wrap gap-2">
+						{#each visiblePlatformOptions as ch (ch.id)}
+							<button
+								type="button"
+								onclick={() => (platform = ch.id)}
+								class="inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-medium transition-colors {platform === ch.id
+									? 'bg-mint-soft text-sage-ink'
+									: 'border border-border bg-canvas text-ink-secondary hover:text-ink'}"
+							>
+								{#if platform === ch.id}
+									<Check class="size-3" aria-hidden="true" />
+								{/if}
+								<span>{ch.label}{ch.legacyDisconnected ? ' (desconectado)' : ''}</span>
+							</button>
+						{/each}
+					</div>
+				{:else}
+					<div class="mt-2 rounded-xl border border-dashed border-border bg-canvas p-3.5 text-xs">
+						<p class="font-medium text-ink">Aún no tienes redes publicables conectadas</p>
+						<p class="mt-0.5 text-ink-secondary">
+							Conecta Instagram, Facebook, TikTok, YouTube, LinkedIn o Google Business para programar o publicar desde aquí.
+						</p>
+						<a
+							href="/{orgSlug}/settings?panel=canales"
+							class="mt-2 inline-flex h-8 items-center rounded-full bg-cta px-3.5 text-[11px] font-semibold text-white hover:bg-cta-hover"
+						>
+							Conectar tu primera red →
+						</a>
+					</div>
+				{/if}
+				{#if zernioLive && visiblePlatformOptions.length > 0}
 					<div class="mt-2 text-[11px]">
 						{#if platform === 'whatsapp'}
 							<p class="text-ink-secondary">
@@ -254,7 +293,7 @@
 						{:else}
 							<p class="text-amber-ink">
 								Sin cuenta de {formatPlatformLabel(platform)} conectada.
-								<a href="/{orgSlug}/settings/channels" class="font-semibold underline">
+								<a href="/{orgSlug}/settings?panel=canales" class="font-semibold underline">
 									Conectar canal →
 								</a>
 							</p>
@@ -459,7 +498,7 @@
 							type="submit"
 							name="status"
 							value="published"
-							disabled={submitting}
+							disabled={submitting || !hasPublishableChannel || (zernioLive && !matchedLiveChannel)}
 							class="h-10 rounded-full border border-border bg-canvas px-4 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
 						>
 							Publicar ahora
@@ -470,7 +509,7 @@
 						type="submit"
 						name="status"
 						value="scheduled"
-						disabled={submitting}
+						disabled={submitting || !hasPublishableChannel || (zernioLive && !matchedLiveChannel)}
 						class="h-10 rounded-full bg-accent px-5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
 					>
 						{submitting ? 'Guardando...' : 'Programar publicación'}

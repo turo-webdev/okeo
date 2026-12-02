@@ -1,6 +1,6 @@
 import { GoogleGenAI, Type, type Part } from '@google/genai';
 import { env } from '$env/dynamic/private';
-import type { AiSimulationResult } from '$lib/types/domain';
+import type { AiSimulationResult, ContactLifecycle } from '$lib/types/domain';
 
 export const GEMINI_CHAT_MODEL = 'gemini-2.5-flash';
 export const GEMINI_FALLBACK_CHAT_MODELS = [
@@ -48,6 +48,25 @@ export interface AiStageOption {
 	hint: string;
 }
 
+export const MAX_ACTIVE_EVENTS_IN_PROMPT = 5;
+
+export interface AiContactContext {
+	lifecycle: ContactLifecycle;
+	currentStageName: string | null;
+	tags: string[];
+	leadSummary: string | null;
+	leadScore: number;
+}
+
+export interface AiActiveEvent {
+	title: string;
+	description: string;
+	startsAt: string;
+	endsAt: string;
+	locationOrUrl?: string | null;
+	ctaInstructions?: string | null;
+}
+
 export interface AiSimulationTurnInput {
 	organizationName: string;
 	businessContext: string;
@@ -57,6 +76,9 @@ export interface AiSimulationTurnInput {
 	history?: AiHistoryTurn[];
 	knowledgeDocs: AiKnowledgeSnippet[];
 	stages: AiStageOption[];
+	contactContext?: AiContactContext;
+	activeEvents?: AiActiveEvent[];
+	timezone?: string;
 }
 
 export interface InboundMediaPart {
@@ -74,6 +96,9 @@ export interface InboundAutoReplyInput {
 	knowledgeDocs: AiKnowledgeSnippet[];
 	stages: AiStageOption[];
 	mediaParts?: InboundMediaPart[];
+	contactContext?: AiContactContext;
+	activeEvents?: AiActiveEvent[];
+	timezone?: string;
 }
 
 export interface InboundAiTurnResult {
@@ -131,6 +156,70 @@ function describeTone(tone: 'friendly' | 'professional' | 'direct'): string {
 	return 'profesional, claro y servicial en español';
 }
 
+function formatEventDateForPrompt(iso: string, timezone = 'America/Mexico_City'): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return iso;
+	try {
+		return new Intl.DateTimeFormat('es-MX', {
+			timeZone: timezone,
+			dateStyle: 'medium',
+			timeStyle: 'short'
+		}).format(d);
+	} catch {
+		return d.toISOString();
+	}
+}
+
+function buildFunnelAndEventsBlock(params: {
+	contactContext?: AiContactContext;
+	activeEvents?: AiActiveEvent[];
+	timezone?: string;
+}): string[] {
+	const lines: string[] = [];
+	const ctx = params.contactContext;
+	if (ctx) {
+		const lifecycleRule =
+			ctx.lifecycle === 'existing_customer'
+				? 'YA ES CLIENTE ACTUAL: prioriza atención, soporte post-venta y retención. No repitas el pitch introductorio de venta para prospectos nuevos. Si solicita cambios de cuenta, facturación o reembolso, marca needs_human_handoff = true.'
+				: ctx.lifecycle === 'returning_lead'
+					? 'LEAD EN SEGUIMIENTO: ya interactuó antes. Retoma desde su contexto previo sin volver a pedir datos que ya compartió.'
+					: 'PROSPECTO NUEVO: responde dudas con claridad usando las fuentes del negocio y guía su calificación hacia la etapa correspondiente.';
+
+		lines.push(
+			'',
+			'Contexto CRM del contacto (útil para adaptar tu trato; nunca menciones nombres internos de etapas o puntajes):',
+			`- Estado en el embudo: ${ctx.lifecycle} (${lifecycleRule})`,
+			ctx.currentStageName ? `- Etapa actual en pipeline: ${ctx.currentStageName}` : '',
+			ctx.tags.length > 0 ? `- Etiquetas: ${ctx.tags.slice(0, 8).join(', ')}` : '',
+			ctx.leadSummary ? `- Resumen previo: ${ctx.leadSummary}` : ''
+		);
+	}
+
+	const events = (params.activeEvents ?? []).slice(0, MAX_ACTIVE_EVENTS_IN_PROMPT);
+	if (events.length > 0) {
+		const tz = params.timezone || 'America/Mexico_City';
+		lines.push(
+			'',
+			`Eventos temporales vigentes del negocio (zona horaria ${tz}; úsalos si el cliente pregunta por fechas, eventos, promos activas o actividades actuales):`
+		);
+		for (const ev of events) {
+			const startLabel = formatEventDateForPrompt(ev.startsAt, tz);
+			const endLabel = formatEventDateForPrompt(ev.endsAt, tz);
+			const extra = [
+				ev.locationOrUrl ? `Lugar/Link: ${ev.locationOrUrl}` : '',
+				ev.ctaInstructions ? `CTA: ${ev.ctaInstructions}` : ''
+			]
+				.filter(Boolean)
+				.join(' · ');
+			lines.push(
+				`- ${ev.title} (${startLabel} al ${endLabel}): ${ev.description}${extra ? ` [${extra}]` : ''}`
+			);
+		}
+	}
+
+	return lines.filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''));
+}
+
 function buildSystemInstruction(input: AiSimulationTurnInput, docs: AiKnowledgeSnippet[]): string {
 	const kbBlock =
 		docs.length > 0
@@ -149,6 +238,11 @@ function buildSystemInstruction(input: AiSimulationTurnInput, docs: AiKnowledgeS
 		`Tono obligatorio: ${describeTone(input.tone)}.`,
 		input.businessContext ? `Contexto y estrategia del negocio: ${input.businessContext}` : '',
 		`Reglas de escalación a humano: ${input.handoffRules || 'Cuando pida hablar con una persona, solicite descuentos o falte información.'}`,
+		...buildFunnelAndEventsBlock({
+			contactContext: input.contactContext,
+			activeEvents: input.activeEvents,
+			timezone: input.timezone
+		}),
 		'',
 		'Etapas no terminales disponibles en el pipeline (elige la más exacta según el historial + último mensaje; nunca inventes otra):',
 		stagesBlock,
@@ -163,7 +257,7 @@ function buildSystemInstruction(input: AiSimulationTurnInput, docs: AiKnowledgeS
 		'4. Brevedad obligatoria en reply_text: escribe respuestas cortas y naturales estilo chat (WhatsApp/Instagram), de preferencia de 2 oraciones y NUNCA más de 3 oraciones en total. Evita párrafos largos o listas extensas.',
 		'5. Devuelve un JSON válido con reply_text, source_title (nombre de la fuente consultada o "Contexto del negocio"), recommended_stage_name (exactamente una de las etapas listadas), follow_up_action, intent_summary y needs_human_handoff.'
 	]
-		.filter(Boolean)
+		.filter((line) => line !== undefined)
 		.join('\n');
 }
 
@@ -261,6 +355,42 @@ function buildKnowledgeAwareFallback(
 			follow_up_action: 'Pausaría la IA y notificaría al equipo según tus reglas de escalación',
 			intent_summary: 'Requiere atención humana · Escalación preventiva',
 			needs_human_handoff: true
+		};
+	}
+
+	const activeEvents = (input.activeEvents ?? []).slice(0, MAX_ACTIVE_EVENTS_IN_PROMPT);
+	const asksEvent =
+		activeEvents.length > 0 &&
+		(normalized.includes('evento') ||
+			normalized.includes('fecha') ||
+			normalized.includes('cuando') ||
+			normalized.includes('proximo') ||
+			normalized.includes('taller') ||
+			normalized.includes('lanzamiento'));
+
+	if (asksEvent) {
+		const ev = activeEvents[0];
+		const when = formatEventDateForPrompt(ev.startsAt, input.timezone);
+		const extra = [ev.locationOrUrl, ev.ctaInstructions].filter(Boolean).join('. ');
+		return {
+			reply_text: `Tenemos activo "${ev.title}" el ${when}. ${ev.description}${extra ? ` ${extra}` : ''}`,
+			source_title: `Evento: ${ev.title}`,
+			recommended_stage_name: midStage,
+			follow_up_action: 'Compartiría detalles del evento activo vigente',
+			intent_summary: 'Consulta sobre evento vigente del negocio',
+			needs_human_handoff: false
+		};
+	}
+
+	if (input.contactContext?.lifecycle === 'existing_customer') {
+		const doc = pickBestKnowledgeDoc(input.userMessage, docs);
+		return {
+			reply_text: `¡Hola de nuevo! Como ya formas parte de ${input.organizationName}, dime exactamente en qué podemos apoyarte con tu servicio o si prefieres que te atienda nuestro equipo de soporte.`,
+			source_title: doc?.title ?? `Soporte a cliente · ${input.organizationName}`,
+			recommended_stage_name: midStage,
+			follow_up_action: 'Atendería en modo soporte a cliente actual sin repetir pitch inicial',
+			intent_summary: 'Cliente actual · Atención post-venta / soporte',
+			needs_human_handoff: false
 		};
 	}
 
@@ -489,6 +619,11 @@ function buildAutoReplySystemInstruction(
 		`Tono obligatorio: ${describeTone(input.tone)}.`,
 		input.businessContext ? `Contexto y estrategia del negocio: ${input.businessContext}` : '',
 		`Reglas de escalación a humano: ${input.handoffRules || 'Cuando pida hablar con una persona, solicite descuentos no autorizados, exista una queja o falte información.'}`,
+		...buildFunnelAndEventsBlock({
+			contactContext: input.contactContext,
+			activeEvents: input.activeEvents,
+			timezone: input.timezone
+		}),
 		'',
 		'Etapas no terminales disponibles (elige un slug exacto en lead_qualification.recommended_stage_slug o null; jamás inventes slugs ni elijas etapas cerradas):',
 		stagesBlock,
@@ -809,7 +944,10 @@ export async function generateInboundAutoReplyTurn(
 				userMessage: input.userMessage,
 				history: input.history,
 				knowledgeDocs: cappedDocs,
-				stages: input.stages
+				stages: input.stages,
+				contactContext: input.contactContext,
+				activeEvents: input.activeEvents,
+				timezone: input.timezone
 			},
 			cappedDocs
 		);

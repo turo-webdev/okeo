@@ -1,5 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions } from './$types';
+import { queueDealStageConversionEvent } from '$lib/server/ads/capi';
 import { requireMemberForAction } from '$lib/server/crm/actions';
 import {
 	addInternalNote,
@@ -40,7 +41,7 @@ export const actions: Actions = {
 		return { ok: true, deal };
 	},
 
-	updateDeal: async ({ request, params, locals }) => {
+	updateDeal: async ({ request, params, locals, platform }) => {
 		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
 		const fd = await request.formData();
 		const parsed = updateDealSchema.safeParse({
@@ -64,6 +65,16 @@ export const actions: Actions = {
 			return fail(400, { error: 'No se pudo actualizar la oportunidad' });
 		}
 		await updateDeal(parsed.data, locals);
+		if (parsed.data.stageId) {
+			await queueDealStageConversionEvent({
+				organizationId: org.id,
+				dealId: parsed.data.dealId,
+				stageId: parsed.data.stageId,
+				platform
+			}).catch((err) => {
+				console.error('[crm/pipeline] Error encolando evento CAPI tras mover etapa:', err);
+			});
+		}
 		return { ok: true };
 	},
 

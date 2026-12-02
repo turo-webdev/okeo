@@ -10,16 +10,41 @@ import {
 	resolveRoleChangeRequest,
 	revokeInvitation,
 	updateMemberRole,
+	updateUserProfile,
 	updateWorkspaceInfo
 } from '$lib/server/crm/repository';
 import { sendTeamInvitationEmail } from '$lib/server/email/invitations';
 import {
 	inviteMemberSchema,
 	updateMemberRoleSchema,
+	updateProfileSchema,
 	updateWorkspaceSchema
 } from '$lib/validation/schemas';
 
 export const actions: Actions = {
+	updateProfile: async ({ request, params, locals }) => {
+		const { user } = await requireMemberForAction(params.orgSlug, locals, 'viewer');
+		const fd = await request.formData();
+		const parsed = updateProfileSchema.safeParse({
+			fullName: fd.get('fullName')
+		});
+		if (!parsed.success) {
+			return fail(400, {
+				action: 'updateProfile',
+				error: parsed.error.issues[0]?.message ?? 'Revisa tu nombre completo'
+			});
+		}
+		try {
+			await updateUserProfile(user.id, { fullName: parsed.data.fullName }, locals);
+			return { ok: true, action: 'updateProfile' };
+		} catch (err) {
+			return fail(400, {
+				action: 'updateProfile',
+				error: err instanceof Error ? err.message : 'No se pudo actualizar tu perfil'
+			});
+		}
+	},
+
 	updateWorkspace: async ({ request, params, locals }) => {
 		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
 		const fd = await request.formData();

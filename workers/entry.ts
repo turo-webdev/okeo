@@ -96,7 +96,13 @@ export default {
 
 		for (const message of batch.messages) {
 			try {
-				const internalRequest = new Request('https://okeo.internal/api/internal/ai/process-job', {
+				const body = message.body as { type?: string } | null;
+				const targetUrl =
+					body?.type === 'send_capi_event'
+						? 'https://okeo.internal/api/internal/ads/process-capi'
+						: 'https://okeo.internal/api/internal/ai/process-job';
+
+				const internalRequest = new Request(targetUrl, {
 					method: 'POST',
 					headers: {
 						'content-type': 'application/json',

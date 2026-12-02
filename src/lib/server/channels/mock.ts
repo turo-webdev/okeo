@@ -19,6 +19,8 @@ import {
 	type MediaPresignResult,
 	type NormalizedWebhookEvent,
 	type SelectedChannelAccount,
+	type SendConversionEventsInput,
+	type SendConversionEventsResult,
 	type SendMessageInput,
 	type UpdateExternalPostInput
 } from './provider';
@@ -350,5 +352,20 @@ export class MockChannelProvider implements ChannelProvider {
 		idempotencyKey?: string;
 	}): Promise<{ replyId: string }> {
 		return { replyId: `rev_reply_mock_${params.externalReviewId}_${Date.now()}` };
+	}
+
+	async sendConversionEvents(input: SendConversionEventsInput): Promise<SendConversionEventsResult> {
+		return {
+			eventsReceived: input.events.length,
+			stored: true,
+			destinations: input.destinations.map((dest) => ({
+				accountId: dest.accountId,
+				destinationId: dest.destinationId,
+				platform: 'metaads',
+				eventsSent: input.events.length,
+				eventsFailed: 0,
+				eventsDropped: 0
+			}))
+		};
 	}
 }

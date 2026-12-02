@@ -247,6 +247,32 @@ export const deleteKnowledgeSchema = z.object({
 	documentId: z.string().min(1)
 });
 
+export const createWorkspaceEventSchema = z
+	.object({
+		organizationId: z.string().min(1),
+		title: z.string().trim().min(2, 'Escribe el nombre del evento').max(140),
+		description: z.string().trim().min(4, 'Describe brevemente el evento').max(2000),
+		locationOrUrl: z.string().trim().max(300).optional().default(''),
+		ctaInstructions: z.string().trim().max(300).optional().default(''),
+		startsAt: z.string().trim().refine((v) => !Number.isNaN(Date.parse(v)), 'Fecha de inicio inválida'),
+		endsAt: z.string().trim().refine((v) => !Number.isNaN(Date.parse(v)), 'Fecha de fin inválida')
+	})
+	.refine((v) => Date.parse(v.endsAt) >= Date.parse(v.startsAt), {
+		message: 'La fecha de cierre debe ser posterior o igual al inicio',
+		path: ['endsAt']
+	});
+
+export const toggleWorkspaceEventSchema = z.object({
+	organizationId: z.string().min(1),
+	eventId: z.string().min(1),
+	isActive: z.boolean()
+});
+
+export const deleteWorkspaceEventSchema = z.object({
+	organizationId: z.string().min(1),
+	eventId: z.string().min(1)
+});
+
 export const aiDraftSchema = z.object({
 	organizationId: z.string().min(1),
 	conversationId: z.string().min(1)
@@ -287,10 +313,23 @@ export const updateWorkspaceSchema = z.object({
 	timezone: z.string().trim().min(2).max(64).optional().default('America/Mexico_City')
 });
 
+export const updateProfileSchema = z.object({
+	fullName: z
+		.string()
+		.trim()
+		.min(2, 'Escribe tu nombre completo (mínimo 2 caracteres)')
+		.max(120, 'El nombre no puede superar 120 caracteres')
+});
+
 export const updateChannelSlotsSchema = z.object({
 	organizationId: z.string().min(1),
 	channelSlots: z.coerce.number().int().min(1).max(100),
 	channelIdsToPause: z.array(z.string().min(1)).max(50).optional()
+});
+
+export const buyAiCreditsSchema = z.object({
+	organizationId: z.string().min(1),
+	packs: z.coerce.number().int().min(1).max(20).optional().default(1)
 });
 
 const safeMediaUrlSchema = z
@@ -411,6 +450,28 @@ export const updateAdCampaignStatusSchema = z.object({
 export const deleteAdCampaignSchema = z.object({
 	organizationId: z.string().min(1),
 	campaignId: z.string().min(1)
+});
+
+export const capiEventNameEnum = z.enum(['Lead', 'QualifiedLead', 'Purchase', 'Disqualified']);
+
+export const upsertCapiDestinationSchema = z.object({
+	organizationId: z.string().min(1),
+	channelId: z.string().trim().min(1).nullable().optional().default(null),
+	platform: z.enum(['metaads', 'googleads', 'tiktokads']),
+	externalAccountId: z.string().trim().min(1, 'Indica el ID de cuenta publicitaria').max(160),
+	destinationId: z.string().trim().min(2, 'Indica el Pixel ID o Conversion Action ID').max(160),
+	label: z.string().trim().max(120).optional().default(''),
+	isActive: z.boolean().optional().default(true)
+});
+
+export const deleteCapiDestinationSchema = z.object({
+	organizationId: z.string().min(1),
+	destinationRowId: z.string().min(1)
+});
+
+export const updateStageCapiMappingSchema = z.object({
+	organizationId: z.string().min(1),
+	mappings: z.record(z.string(), z.union([capiEventNameEnum, z.literal('')]))
 });
 
 export const WAITLIST_FAVORITE_NETWORKS = [

@@ -9,18 +9,26 @@ import { isSafeContentMediaUrlForOrg } from '$lib/server/storage';
 import {
 	createAdCampaign,
 	deleteAdCampaign,
+	deleteAdCapiDestination,
 	getAdCampaignById,
 	getContentPostById,
 	getWorkspaceSnapshot,
 	isUuid,
+	listAdCapiDestinations,
+	listAdConversionEvents,
 	listWorkspaceChannels,
 	updateAdCampaignStatus,
+	updateStageCapiMappings,
+	upsertAdCapiDestination,
 	upsertSyncedAdCampaigns
 } from '$lib/server/crm/repository';
 import {
 	createAdCampaignSchema,
 	deleteAdCampaignSchema,
-	updateAdCampaignStatusSchema
+	deleteCapiDestinationSchema,
+	updateAdCampaignStatusSchema,
+	updateStageCapiMappingSchema,
+	upsertCapiDestinationSchema
 } from '$lib/validation/schemas';
 
 export const load: PageServerLoad = async ({ parent, url, locals }) => {
@@ -70,6 +78,11 @@ export const load: PageServerLoad = async ({ parent, url, locals }) => {
 		}
 	}
 
+	const [capiDestinations, conversionEvents] = await Promise.all([
+		listAdCapiDestinations(parentData.org.id, locals),
+		listAdConversionEvents(parentData.org.id, 20, locals)
+	]);
+
 	return {
 		denied: false as const,
 		org: parentData.org,
@@ -87,7 +100,9 @@ export const load: PageServerLoad = async ({ parent, url, locals }) => {
 		conversations: snapshot?.conversations ?? [],
 		contacts: snapshot?.contacts ?? [],
 		deals: snapshot?.deals ?? [],
-		stages: snapshot?.stages ?? []
+		stages: snapshot?.stages ?? [],
+		capiDestinations,
+		conversionEvents
 	};
 };
 
@@ -384,5 +399,77 @@ export const actions: Actions = {
 				error: err instanceof Error ? err.message : 'No se pudo eliminar el borrador'
 			});
 		}
+	},
+
+	upsertCapiDestination: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
+		const fd = await request.formData();
+		const parsed = upsertCapiDestinationSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			channelId: fd.get('channelId') ? String(fd.get('channelId')) : null,
+			platform: fd.get('platform'),
+			externalAccountId: fd.get('externalAccountId'),
+			destinationId: fd.get('destinationId'),
+			label: fd.get('label') ? String(fd.get('label')) : '',
+			isActive: fd.get('isActive') === null ? true : fd.get('isActive') === 'true' || fd.get('isActive') === 'on'
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, {
+				action: 'upsertCapiDestination',
+				error: parsed.success
+					? 'Organización inválida'
+					: (parsed.error.issues[0]?.message ?? 'Revisa los datos del destino CAPI')
+			});
+		}
+		try {
+			const destination = await upsertAdCapiDestination(parsed.data, locals);
+			return { ok: true, action: 'upsertCapiDestination', destination };
+		} catch (err) {
+			return fail(400, {
+				action: 'upsertCapiDestination',
+				error: err instanceof Error ? err.message : 'No se pudo guardar el destino CAPI'
+			});
+		}
+	},
+
+	deleteCapiDestination: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
+		const fd = await request.formData();
+		const parsed = deleteCapiDestinationSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			destinationRowId: fd.get('destinationRowId')
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, { action: 'deleteCapiDestination', error: 'Destino inválido' });
+		}
+		try {
+			await deleteAdCapiDestination(parsed.data, locals);
+			return { ok: true, action: 'deleteCapiDestination' };
+		} catch (err) {
+			return fail(400, {
+				action: 'deleteCapiDestination',
+				error: err instanceof Error ? err.message : 'No se pudo eliminar el destino'
+			});
+		}
+	},
+
+	updateStageCapiMappings: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
+		const fd = await request.formData();
+		const mappings: Record<string, string> = {};
+		for (const [key, value] of fd.entries()) {
+			if (key.startsWith('capi_')) {
+				mappings[key.slice(5)] = String(value);
+			}
+		}
+		const parsed = updateStageCapiMappingSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			mappings
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, { action: 'updateStageCapiMappings', error: 'Mapeo CAPI inválido' });
+		}
+		await updateStageCapiMappings(org.id, parsed.data.mappings, locals);
+		return { ok: true, action: 'updateStageCapiMappings' };
 	}
 };

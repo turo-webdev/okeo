@@ -2,10 +2,120 @@ import { validateSafeExternalUrl } from '$lib/server/ai/rag';
 import type { MessageAttachment } from '$lib/types/domain';
 import { getSupabaseAdminClient } from './supabase-admin';
 
-export type StorageBucket = 'dm-media' | 'knowledge-files' | 'content-media';
+export type StorageBucket = 'dm-media' | 'knowledge-files' | 'content-media' | 'user-avatars';
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_CONTENT_MEDIA_BYTES = 25 * 1024 * 1024; // 25 MB
+export const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2 MB
+
+const AVATAR_MIME_EXT: Record<string, string> = {
+	'image/jpeg': 'jpg',
+	'image/jpg': 'jpg',
+	'image/png': 'png',
+	'image/webp': 'webp'
+};
+
+export function isAvatarPathOwnedByUser(storagePath: string, userId: string): boolean {
+	const normalized = storagePath.trim();
+	return (
+		Boolean(userId.trim()) &&
+		normalized.startsWith(`${userId.trim()}/`) &&
+		!normalized.includes('..') &&
+		!normalized.includes('\\')
+	);
+}
+
+export function buildUserAvatarUrl(userId: string, storagePath: string, version?: number): string {
+	const v = version ? `&v=${version}` : '';
+	return `/api/media/avatar?user=${encodeURIComponent(userId)}&path=${encodeURIComponent(storagePath)}${v}`;
+}
+
+export function parseUserAvatarUrl(
+	rawUrl: string
+): { userId: string; storagePath: string } | null {
+	const trimmed = rawUrl.trim();
+	if (!trimmed.startsWith('/api/media/avatar?')) return null;
+	try {
+		const parsed = new URL(trimmed, 'https://okeo.local');
+		if (parsed.pathname !== '/api/media/avatar') return null;
+		const userId = parsed.searchParams.get('user')?.trim() ?? '';
+		const storagePath = parsed.searchParams.get('path')?.trim() ?? '';
+		if (!userId || !storagePath) return null;
+		if (!isAvatarPathOwnedByUser(storagePath, userId)) return null;
+		return { userId, storagePath };
+	} catch {
+		return null;
+	}
+}
+
+export async function uploadUserAvatarFile(params: {
+	userId: string;
+	bytes: Uint8Array;
+	mimeType: string;
+}): Promise<{ storagePath: string; sizeBytes: number }> {
+	const cleanMime = params.mimeType.split(';')[0]?.trim().toLowerCase() ?? '';
+	const ext = AVATAR_MIME_EXT[cleanMime];
+	if (!ext) {
+		throw new Error('Formato no permitido para avatar. Usa JPG, PNG o WebP.');
+	}
+	if (params.bytes.byteLength === 0) {
+		throw new Error('La imagen seleccionada está vacía.');
+	}
+	if (params.bytes.byteLength > MAX_AVATAR_BYTES) {
+		throw new Error('La imagen de perfil excede el límite máximo de 2 MB.');
+	}
+
+	const storagePath = `${params.userId.trim()}/avatar.${ext}`;
+	const admin = getSupabaseAdminClient();
+	if (admin) {
+		const { error } = await admin.storage
+			.from('user-avatars')
+			.upload(storagePath, params.bytes, {
+				contentType: cleanMime === 'image/jpg' ? 'image/jpeg' : cleanMime,
+				upsert: true
+			});
+		if (error) {
+			throw new Error(`No se pudo guardar el avatar en Storage: ${error.message}`);
+		}
+	}
+
+	return {
+		storagePath,
+		sizeBytes: params.bytes.byteLength
+	};
+}
+
+export async function createSignedUserAvatarUrl(params: {
+	userId: string;
+	storagePath: string;
+	expiresInSeconds?: number;
+}): Promise<{ signedUrl: string; expiresInSeconds: number; mode: 'supabase' | 'mock' } | null> {
+	if (!isAvatarPathOwnedByUser(params.storagePath, params.userId)) {
+		return null;
+	}
+
+	const expires = Math.min(Math.max(params.expiresInSeconds ?? 300, 60), 900);
+	const admin = getSupabaseAdminClient();
+	if (admin) {
+		const { data, error } = await admin.storage
+			.from('user-avatars')
+			.createSignedUrl(params.storagePath, expires);
+		if (error || !data?.signedUrl) {
+			throw new Error(error?.message ?? 'No se pudo generar la Signed URL del avatar');
+		}
+		return {
+			signedUrl: data.signedUrl,
+			expiresInSeconds: expires,
+			mode: 'supabase'
+		};
+	}
+
+	return {
+		signedUrl: `/api/media/mock?path=${encodeURIComponent(params.storagePath)}`,
+		expiresInSeconds: expires,
+		mode: 'mock'
+	};
+}
 
 export function buildContentMediaUrl(organizationId: string, storagePath: string): string {
 	return `/api/media/content?org=${encodeURIComponent(organizationId)}&path=${encodeURIComponent(storagePath)}`;

@@ -1,5 +1,7 @@
 import type {
 	AdCampaign,
+	AdCapiDestination,
+	AdConversionEvent,
 	AiSettings,
 	ConnectedChannel,
 	Contact,
@@ -21,7 +23,8 @@ import type {
 	PublicComment,
 	Review,
 	RoleChangeRequest,
-	TimelineEvent
+	TimelineEvent,
+	WorkspaceEvent
 } from '$lib/types/domain';
 
 export interface SeedState {
@@ -40,12 +43,15 @@ export interface SeedState {
 	deals: Deal[];
 	aiSettings: AiSettings[];
 	knowledgeDocuments: KnowledgeDocument[];
+	workspaceEvents: WorkspaceEvent[];
 	usagePeriods: OrgUsagePeriod[];
 	roleChangeRequests: RoleChangeRequest[];
 	timelineEvents: TimelineEvent[];
 	contentPosts: ContentPost[];
 	mediaAssets: MediaAsset[];
 	adCampaigns: AdCampaign[];
+	adCapiDestinations: AdCapiDestination[];
+	adConversionEvents: AdConversionEvent[];
 	publicComments: PublicComment[];
 	reviews: Review[];
 	nextMessageId: number;
@@ -2197,12 +2203,15 @@ export function createInitialSeedState(): SeedState {
 		deals,
 		aiSettings,
 		knowledgeDocuments,
+		workspaceEvents: [],
 		usagePeriods,
 		roleChangeRequests,
 		timelineEvents,
 		contentPosts,
 		mediaAssets: [],
 		adCampaigns,
+		adCapiDestinations: [],
+		adConversionEvents: [],
 		publicComments,
 		reviews,
 		nextMessageId: 21,

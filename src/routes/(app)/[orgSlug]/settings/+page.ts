@@ -14,7 +14,10 @@ export const load: PageLoad = async ({ url, params, parent, fetch, depends }) =>
 		orgSlug: params.orgSlug,
 		view: 'settings',
 		loadNonce: parentData.loadNonce,
-		forceFresh: url.searchParams.has('connected') || billingFeedback === 'success'
+		forceFresh:
+			url.searchParams.has('connected') ||
+			billingFeedback === 'success' ||
+			billingFeedback === 'credits_success'
 	});
 
 	return {

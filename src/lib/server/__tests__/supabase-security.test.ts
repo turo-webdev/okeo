@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { createSignedStorageUrl, isPathOwnedByOrganization } from '$lib/server/storage';
+import {
+	buildUserAvatarUrl,
+	createSignedStorageUrl,
+	createSignedUserAvatarUrl,
+	isAvatarPathOwnedByUser,
+	isPathOwnedByOrganization,
+	parseUserAvatarUrl
+} from '$lib/server/storage';
 
 describe('Supabase Storage multi-tenant path ownership', () => {
 	const orgA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -24,6 +31,32 @@ describe('Supabase Storage multi-tenant path ownership', () => {
 			bucket: 'knowledge-files'
 		});
 		expect(res).toBeNull();
+	});
+
+	it('enforces user ownership on user-avatars paths and avatar URLs', async () => {
+		const userA = '11111111-1111-4111-8111-111111111111';
+		const userB = '22222222-2222-4222-8222-222222222222';
+
+		expect(isAvatarPathOwnedByUser(`${userA}/avatar.jpg`, userA)).toBe(true);
+		expect(isAvatarPathOwnedByUser(`${userB}/avatar.jpg`, userA)).toBe(false);
+		expect(isAvatarPathOwnedByUser(`${userA}/../${userB}/avatar.jpg`, userA)).toBe(false);
+		expect(isAvatarPathOwnedByUser(`${userA}\\avatar.jpg`, userA)).toBe(false);
+
+		const url = buildUserAvatarUrl(userA, `${userA}/avatar.jpg`, 123);
+		expect(parseUserAvatarUrl(url)).toEqual({
+			userId: userA,
+			storagePath: `${userA}/avatar.jpg`
+		});
+		expect(
+			parseUserAvatarUrl(`/api/media/avatar?user=${userA}&path=${encodeURIComponent(`${userB}/avatar.jpg`)}`)
+		).toBeNull();
+
+		expect(
+			await createSignedUserAvatarUrl({
+				userId: userA,
+				storagePath: `${userB}/avatar.jpg`
+			})
+		).toBeNull();
 	});
 });
 

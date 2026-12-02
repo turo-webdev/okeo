@@ -19,12 +19,14 @@ export interface ConsumeAiQuotaResult {
 interface LocalDemoQuotaState {
 	usedAiReplies: number;
 	includedAiReplies: number;
+	bonusAiReplies: number;
 	overageAiReplies: number;
 	draftCount: number;
 	testChatCount: number;
 }
 
 const localDemoUsage = new Map<string, LocalDemoQuotaState>();
+const localCreditedSessions = new Set<string>();
 
 function isUuid(value: string | null | undefined): boolean {
 	return Boolean(value && UUID_REGEX.test(value.trim()));
@@ -105,6 +107,7 @@ export async function consumeAiQuota(params: {
 	const existing = localDemoUsage.get(params.organizationId) ?? {
 		usedAiReplies: 0,
 		includedAiReplies: 1000,
+		bonusAiReplies: 0,
 		overageAiReplies: 0,
 		draftCount: 0,
 		testChatCount: 0
@@ -116,17 +119,20 @@ export async function consumeAiQuota(params: {
 				allowed: false,
 				reason: 'test_chat_limit_reached',
 				usagePeriodId: 1,
-				...existing
+				...existing,
+				includedAiReplies: existing.includedAiReplies + existing.bonusAiReplies
 			};
 		}
 		existing.testChatCount += 1;
 	} else {
-		if (existing.usedAiReplies >= existing.includedAiReplies) {
+		const effectiveIncluded = existing.includedAiReplies + existing.bonusAiReplies;
+		if (existing.usedAiReplies >= effectiveIncluded) {
 			return {
 				allowed: false,
 				reason: 'quota_exhausted',
 				usagePeriodId: 1,
-				...existing
+				...existing,
+				includedAiReplies: effectiveIncluded
 			};
 		}
 		existing.usedAiReplies += 1;
@@ -138,7 +144,8 @@ export async function consumeAiQuota(params: {
 		allowed: true,
 		reason: 'ok',
 		usagePeriodId: 1,
-		...existing
+		...existing,
+		includedAiReplies: existing.includedAiReplies + existing.bonusAiReplies
 	};
 }
 
@@ -208,6 +215,7 @@ export async function syncUsagePeriodQuota(params: {
 		localDemoUsage.set(params.organizationId, {
 			usedAiReplies: existing?.usedAiReplies ?? 0,
 			includedAiReplies: safeIncluded,
+			bonusAiReplies: existing?.bonusAiReplies ?? 0,
 			overageAiReplies: existing?.overageAiReplies ?? 0,
 			draftCount: existing?.draftCount ?? 0,
 			testChatCount: existing?.testChatCount ?? 0
@@ -264,4 +272,84 @@ export async function syncUsagePeriodQuota(params: {
 		}
 		throw new Error(`No se pudo crear org_usage_periods: ${insertErr.message}`);
 	}
+}
+
+export interface CreditAiBonusRepliesResult {
+	credited: boolean;
+	reason: string;
+	usagePeriodId: number | null;
+	bonusAiReplies: number;
+}
+
+/**
+ * Acredita paquetes extra de respuestas IA de forma atómica e idempotente (por `stripeSessionId`).
+ * Fuente única de escritura sobre `bonus_ai_replies` en `org_usage_periods` (AGENTS.md §4).
+ */
+export async function creditAiBonusReplies(params: {
+	organizationId: string;
+	stripeSessionId: string;
+	paymentIntentId?: string | null;
+	repliesCredited: number;
+	amountCents: number;
+	currency: string;
+}): Promise<CreditAiBonusRepliesResult> {
+	const safeReplies = Math.max(0, Math.round(params.repliesCredited));
+	if (safeReplies <= 0) {
+		return {
+			credited: false,
+			reason: 'invalid_replies_amount',
+			usagePeriodId: null,
+			bonusAiReplies: 0
+		};
+	}
+
+	const admin = isUuid(params.organizationId) ? getSupabaseAdminClient() : null;
+	if (admin) {
+		const { data, error } = await admin.rpc('credit_ai_bonus_replies_rpc', {
+			p_org_id: params.organizationId,
+			p_session_id: params.stripeSessionId.trim(),
+			p_payment_intent_id: params.paymentIntentId?.trim() || '',
+			p_replies: safeReplies,
+			p_amount_cents: Math.max(0, Math.round(params.amountCents || 0)),
+			p_currency: params.currency.trim().toUpperCase() || 'USD'
+		});
+		if (error) {
+			throw new Error(`No se pudieron acreditar los créditos extra de IA: ${error.message}`);
+		}
+		const row = Array.isArray(data) ? data[0] : data;
+		return {
+			credited: Boolean(row?.credited),
+			reason: row?.reason ?? 'unknown',
+			usagePeriodId: row?.usage_period_id ?? null,
+			bonusAiReplies: Number(row?.bonus_ai_replies ?? 0)
+		};
+	}
+
+	// Fallback idempotente en memoria para pruebas/demo sin Supabase
+	if (localCreditedSessions.has(params.stripeSessionId)) {
+		const existing = localDemoUsage.get(params.organizationId);
+		return {
+			credited: false,
+			reason: 'already_credited',
+			usagePeriodId: 1,
+			bonusAiReplies: existing?.bonusAiReplies ?? 0
+		};
+	}
+	localCreditedSessions.add(params.stripeSessionId);
+	const existing = localDemoUsage.get(params.organizationId) ?? {
+		usedAiReplies: 0,
+		includedAiReplies: 1000,
+		bonusAiReplies: 0,
+		overageAiReplies: 0,
+		draftCount: 0,
+		testChatCount: 0
+	};
+	existing.bonusAiReplies += safeReplies;
+	localDemoUsage.set(params.organizationId, existing);
+	return {
+		credited: true,
+		reason: 'ok',
+		usagePeriodId: 1,
+		bonusAiReplies: existing.bonusAiReplies
+	};
 }

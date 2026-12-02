@@ -9,7 +9,8 @@
 		type AiMode,
 		type AiSimulationResult,
 		type DemoLeadState,
-		type KnowledgeDocument
+		type KnowledgeDocument,
+		type WorkspaceEvent
 	} from '$lib/types/domain';
 	import {
 		FileText,
@@ -24,7 +25,8 @@
 		RotateCcw,
 		Pencil,
 		Trash2,
-		ExternalLink
+		ExternalLink,
+		CalendarClock
 	} from 'lucide-svelte';
 
 	let { data, form } = $props();
@@ -34,6 +36,7 @@
 		| 'prueba'
 		| 'conocimiento'
 		| 'editar_conocimiento'
+		| 'eventos'
 		| 'preferencias'
 		| 'reglas';
 	let activePanel = $state<PanelKind>('');
@@ -125,12 +128,41 @@
 
 	$effect(() => {
 		const p = data.denied ? '' : data.initialPanel;
-		if (p === 'prueba' || p === 'conocimiento' || p === 'preferencias' || p === 'reglas') {
+		if (p === 'prueba' || p === 'conocimiento' || p === 'eventos' || p === 'preferencias' || p === 'reglas') {
 			activePanel = p;
 		}
 	});
 
 	let canManage = $derived(!data.denied && hasMinRole(data.effectiveRole, 'admin'));
+
+	function getEventStatusBadge(ev: WorkspaceEvent): { label: string; cls: string } {
+		if (!ev.is_active) {
+			return { label: 'Pausado', cls: 'bg-surface text-ink-muted' };
+		}
+		const nowMs = Date.now();
+		const startMs = Date.parse(ev.starts_at);
+		const endMs = Date.parse(ev.ends_at);
+		if (Number.isFinite(endMs) && endMs < nowMs) {
+			return { label: 'Vencido', cls: 'bg-surface text-ink-muted' };
+		}
+		if (Number.isFinite(startMs) && startMs > nowMs) {
+			return { label: 'Próximo', cls: 'bg-accent-soft text-accent-ink' };
+		}
+		return { label: 'Activo', cls: 'bg-mint-soft text-sage-ink' };
+	}
+
+	function formatEventWindow(ev: WorkspaceEvent, tz: string): string {
+		try {
+			const fmt = new Intl.DateTimeFormat('es-MX', {
+				timeZone: tz || 'America/Mexico_City',
+				dateStyle: 'medium',
+				timeStyle: 'short'
+			});
+			return `${fmt.format(new Date(ev.starts_at))} → ${fmt.format(new Date(ev.ends_at))}`;
+		} catch {
+			return `${ev.starts_at} → ${ev.ends_at}`;
+		}
+	}
 
 	// Conocimiento form state (11_Paneles_contextuales.png)
 	let kbType = $state<'faq' | 'file' | 'url' | 'text'>('faq');
@@ -528,6 +560,51 @@
 						>
 							{showAllSources ? 'Ver menos fuentes' : `Ver las ${data.knowledgeDocuments.length} fuentes`}
 						</button>
+					{/if}
+				</section>
+
+				<!-- Eventos temporales activos (QW-2 / Deep Dive 3A) -->
+				<section class="mt-10 border-t border-border pt-8">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<div>
+							<h2 class="text-sm font-semibold text-ink">Eventos activos y promociones</h2>
+							<p class="mt-0.5 text-xs text-ink-secondary">
+								La IA responde sobre estos eventos mientras estén vigentes y los omite automáticamente al vencer.
+							</p>
+						</div>
+						{#if canManage}
+							<button
+								type="button"
+								onclick={() => (activePanel = 'eventos')}
+								class="inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-xs font-medium text-ink hover:bg-surface"
+							>
+								<CalendarClock class="size-3.5" aria-hidden="true" />
+								<span>Gestionar eventos</span>
+							</button>
+						{/if}
+					</div>
+
+					{#if (data.events ?? []).length === 0}
+						<p class="mt-3 text-xs text-ink-muted">
+							Sin eventos temporales configurados. Agrega lanzamientos, fechas o dinámicas vigentes.
+						</p>
+					{:else}
+						<ul class="mt-4 divide-y divide-border rounded-2xl border border-border bg-canvas px-4">
+							{#each (data.events ?? []).slice(0, 4) as ev (ev.id)}
+								{@const badge = getEventStatusBadge(ev)}
+								<li class="flex items-center justify-between gap-3 py-3 text-xs">
+									<div class="min-w-0">
+										<p class="truncate font-medium text-ink">{ev.title}</p>
+										<p class="mt-0.5 truncate text-[11px] text-ink-muted">
+											{formatEventWindow(ev, data.org.timezone)}
+										</p>
+									</div>
+									<span class="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium {badge.cls}">
+										{badge.label}
+									</span>
+								</li>
+							{/each}
+						</ul>
 					{/if}
 				</section>
 
@@ -1218,7 +1295,7 @@
 				<input type="hidden" name="organizationId" value={data.org.id} />
 				<div class="divide-y divide-border">
 					{#each data.stages as stage (stage.id)}
-						<div class="py-3">
+						<div class="space-y-2 py-3">
 							<label for="rule-{stage.id}" class="block text-xs font-medium text-ink">
 								{stage.name}
 							</label>
@@ -1228,12 +1305,35 @@
 								type="text"
 								disabled={!canManage}
 								value={stage.ai_qualification_hint}
-								class="mt-1.5 h-9 w-full rounded-lg border border-border px-2.5 text-xs text-ink-secondary disabled:bg-surface/50 disabled:opacity-75"
+								class="h-9 w-full rounded-lg border border-border px-2.5 text-xs text-ink-secondary disabled:bg-surface/50 disabled:opacity-75"
 							/>
+							<div class="flex items-center justify-between gap-2">
+								<label for="capi-{stage.id}" class="text-[11px] text-ink-muted">
+									Evento CAPI al entrar
+								</label>
+								<select
+									id="capi-{stage.id}"
+									name="capi_{stage.id}"
+									disabled={!canManage}
+									value={stage.capi_event_name ?? ''}
+									class="h-8 rounded-lg border border-border bg-card px-2 text-[11px] text-ink-secondary disabled:opacity-75"
+								>
+									<option value="">Sin evento CAPI</option>
+									<option value="Lead">Lead</option>
+									<option value="QualifiedLead">QualifiedLead</option>
+									<option value="Purchase">Purchase</option>
+									<option value="Disqualified">Disqualified (no enviar)</option>
+								</select>
+							</div>
 						</div>
 					{/each}
 				</div>
-				<p class="text-[11px] text-ink-muted">Ganado y Perdido solo los cambia tu equipo.</p>
+				<p class="text-[11px] text-ink-muted">
+					Ganado y Perdido solo los cambia tu equipo; mapea sus eventos CAPI y píxeles en
+					<a href="/{data.org.slug}/ads?tab=results#capi" class="underline hover:text-ink">
+						Anuncios → Resultados CAPI
+					</a>.
+				</p>
 				{#if form?.error && form?.action === 'updateRules'}
 					<p role="alert" class="text-xs text-amber-ink">{form.error}</p>
 				{/if}
@@ -1243,6 +1343,192 @@
 					</button>
 				{/if}
 			</form>
+		</SidePanel>
+
+		<!-- Panel contextual: Eventos temporales activos (QW-2 / Deep Dive 3A) -->
+		<SidePanel
+			open={activePanel === 'eventos'}
+			title="Eventos activos"
+			subtitle="La IA prioriza los próximos 5 eventos vigentes."
+			widthClass="lg:w-[460px]"
+			onClose={() => (activePanel = '')}
+		>
+			<div class="space-y-6">
+				{#if canManage}
+					<form
+						method="POST"
+						action="?/createEvent"
+						use:enhance={() => {
+							return async ({ result, update }) => {
+								if (result.type === 'success' && !data.denied) {
+									markWorkspaceViewsStale(data.org.slug, ['ai']);
+								}
+								await update();
+							};
+						}}
+						class="space-y-3 rounded-xl border border-border bg-canvas p-4 text-xs"
+					>
+						<input type="hidden" name="organizationId" value={data.org.id} />
+						<p class="font-semibold text-ink">Nuevo evento temporal</p>
+						<div>
+							<label for="evt-title" class="block font-medium text-ink-secondary">Título</label>
+							<input
+								id="evt-title"
+								name="title"
+								type="text"
+								required
+								placeholder="Ej. Masterclass 10 de diciembre"
+								class="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2.5 text-xs text-ink"
+							/>
+						</div>
+						<div class="grid gap-2.5 sm:grid-cols-2">
+							<div>
+								<label for="evt-start" class="block font-medium text-ink-secondary">Inicio</label>
+								<input
+									id="evt-start"
+									name="startsAt"
+									type="datetime-local"
+									required
+									class="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2 text-xs text-ink"
+								/>
+							</div>
+							<div>
+								<label for="evt-end" class="block font-medium text-ink-secondary">Cierre / Vigencia</label>
+								<input
+									id="evt-end"
+									name="endsAt"
+									type="datetime-local"
+									required
+									class="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2 text-xs text-ink"
+								/>
+							</div>
+						</div>
+						<div>
+							<label for="evt-desc" class="block font-medium text-ink-secondary">Detalles para la IA</label>
+							<textarea
+								id="evt-desc"
+								name="description"
+								rows="3"
+								required
+								placeholder="Qué incluye, precio o requisitos del evento..."
+								class="mt-1 w-full rounded-lg border border-border bg-card p-2.5 text-xs text-ink"
+							></textarea>
+						</div>
+						<div class="grid gap-2.5 sm:grid-cols-2">
+							<div>
+								<label for="evt-loc" class="block font-medium text-ink-secondary">Lugar o URL (opcional)</label>
+								<input
+									id="evt-loc"
+									name="locationOrUrl"
+									type="text"
+									placeholder="https://... o dirección"
+									class="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2.5 text-xs text-ink"
+								/>
+							</div>
+							<div>
+								<label for="evt-cta" class="block font-medium text-ink-secondary">Llamado a la acción</label>
+								<input
+									id="evt-cta"
+									name="ctaInstructions"
+									type="text"
+									placeholder="Ej. Pide correo para apartar lugar"
+									class="mt-1 h-9 w-full rounded-lg border border-border bg-card px-2.5 text-xs text-ink"
+								/>
+							</div>
+						</div>
+
+						{#if form?.error && form?.action === 'createEvent'}
+							<p role="alert" class="text-xs text-amber-ink">{form.error}</p>
+						{/if}
+
+						<button
+							type="submit"
+							class="h-9 w-full rounded-lg bg-cta text-xs font-medium text-white hover:bg-cta-hover"
+						>
+							Agregar evento
+						</button>
+					</form>
+				{/if}
+
+				<div class="space-y-2.5">
+					<p class="text-xs font-semibold text-ink">
+						Eventos registrados ({(data.events ?? []).length})
+					</p>
+					{#each data.events ?? [] as ev (ev.id)}
+						{@const badge = getEventStatusBadge(ev)}
+						<div class="rounded-xl border border-border bg-canvas p-3.5 text-xs">
+							<div class="flex items-start justify-between gap-2">
+								<div class="min-w-0">
+									<p class="font-semibold text-ink">{ev.title}</p>
+									<p class="mt-0.5 text-[11px] text-ink-muted">
+										{formatEventWindow(ev, data.org.timezone)}
+									</p>
+								</div>
+								<span class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium {badge.cls}">
+									{badge.label}
+								</span>
+							</div>
+							<p class="mt-2 whitespace-pre-line text-ink-secondary">{ev.description}</p>
+							{#if ev.location_or_url || ev.cta_instructions}
+								<p class="mt-1.5 text-[11px] text-ink-muted">
+									{[ev.location_or_url, ev.cta_instructions].filter(Boolean).join(' · ')}
+								</p>
+							{/if}
+							{#if canManage}
+								<div class="mt-3 flex items-center justify-end gap-2">
+									<form
+										method="POST"
+										action="?/toggleEvent"
+										use:enhance={() => {
+											return async ({ result, update }) => {
+												if (result.type === 'success' && !data.denied) {
+													markWorkspaceViewsStale(data.org.slug, ['ai']);
+												}
+												await update();
+											};
+										}}
+									>
+										<input type="hidden" name="organizationId" value={data.org.id} />
+										<input type="hidden" name="eventId" value={ev.id} />
+										<input type="hidden" name="isActive" value={String(!ev.is_active)} />
+										<button
+											type="submit"
+											class="h-7 rounded-lg border border-border bg-card px-2.5 text-[11px] font-medium text-ink hover:bg-surface"
+										>
+											{ev.is_active ? 'Pausar' : 'Activar'}
+										</button>
+									</form>
+									<form
+										method="POST"
+										action="?/deleteEvent"
+										use:enhance={() => {
+											return async ({ result, update }) => {
+												if (result.type === 'success' && !data.denied) {
+													markWorkspaceViewsStale(data.org.slug, ['ai']);
+												}
+												await update();
+											};
+										}}
+									>
+										<input type="hidden" name="organizationId" value={data.org.id} />
+										<input type="hidden" name="eventId" value={ev.id} />
+										<button
+											type="submit"
+											aria-label={`Eliminar ${ev.title}`}
+											class="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-card px-2.5 text-[11px] font-medium text-amber-ink hover:bg-peach-soft/40"
+										>
+											<Trash2 class="size-3" aria-hidden="true" />
+											<span>Eliminar</span>
+										</button>
+									</form>
+								</div>
+							{/if}
+						</div>
+					{:else}
+						<p class="text-xs text-ink-muted">Todavía no hay eventos en este workspace.</p>
+					{/each}
+				</div>
+			</div>
 		</SidePanel>
 	</div>
 

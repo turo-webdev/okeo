@@ -6,6 +6,9 @@ export const CHANNEL_PRICE_USD = 9;
 export const MXN_EXCHANGE_RATE = 21;
 export const CHANNEL_PRICE_MXN = CHANNEL_PRICE_USD * MXN_EXCHANGE_RATE;
 export const INCLUDED_AI_REPLIES_PER_CHANNEL = 1000;
+export const AI_CREDIT_PACK_REPLIES = 1000;
+export const AI_CREDIT_PACK_PRICE_USD = 6;
+export const AI_CREDIT_PACK_PRICE_MXN = AI_CREDIT_PACK_PRICE_USD * MXN_EXCHANGE_RATE;
 export const KB_DOCUMENTS_PER_CHANNEL = 15;
 export const UNLIMITED_USERS = true;
 
@@ -17,6 +20,12 @@ export function normalizeCurrency(currency?: string | null): BillingCurrency {
 
 export function getChannelUnitPrice(currency?: string | null): number {
 	return normalizeCurrency(currency) === 'USD' ? CHANNEL_PRICE_USD : CHANNEL_PRICE_MXN;
+}
+
+export function getAiCreditPackPrice(currency?: string | null): number {
+	return normalizeCurrency(currency) === 'USD'
+		? AI_CREDIT_PACK_PRICE_USD
+		: AI_CREDIT_PACK_PRICE_MXN;
 }
 
 export function calculateMonthlyTotal(channelSlots: number, currency?: string | null): number {

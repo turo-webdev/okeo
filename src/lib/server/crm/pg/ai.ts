@@ -17,7 +17,8 @@ import {
 	type AiSettings,
 	type DemoLeadState,
 	type KnowledgeDocument,
-	type PipelineStage
+	type PipelineStage,
+	type WorkspaceEvent
 } from '$lib/types/domain';
 import { matchOpenStage, scoreForDemoStage } from '../demo-lead';
 import {
@@ -25,6 +26,7 @@ import {
 	mapAiSettings,
 	mapKnowledgeDoc,
 	mapStage,
+	mapWorkspaceEvent,
 	type DbClient
 } from './shared';
 
@@ -33,7 +35,7 @@ export async function pgGetAiPageData(
 	organizationId: string,
 	demoEmail: string
 ) {
-	const [aiRes, kbRes, stagesRes, demoContactRes, dealsRes] = await Promise.all([
+	const [aiRes, kbRes, stagesRes, demoContactRes, dealsRes, eventsRes] = await Promise.all([
 		supabase.from('ai_settings').select('*').eq('organization_id', organizationId).maybeSingle(),
 		supabase
 			.from('knowledge_documents')
@@ -56,7 +58,12 @@ export async function pgGetAiPageData(
 			.from('deals')
 			.select('id, stage_id, contact_id')
 			.eq('organization_id', organizationId)
-			.order('position', { ascending: true })
+			.order('position', { ascending: true }),
+		supabase
+			.from('workspace_events')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('starts_at', { ascending: true })
 	]);
 
 	const openStages = (stagesRes.data ?? []).map(mapStage);
@@ -80,8 +87,98 @@ export async function pgGetAiPageData(
 		aiSettings: aiRes.data ? mapAiSettings(aiRes.data) : null,
 		knowledgeDocuments: (kbRes.data ?? []).map(mapKnowledgeDoc),
 		stages: openStages,
-		initialDemoLead
+		initialDemoLead,
+		events: (eventsRes.data ?? []).map(mapWorkspaceEvent)
 	};
+}
+
+export async function pgListWorkspaceEvents(
+	supabase: DbClient,
+	organizationId: string,
+	onlyActiveFuture = false
+): Promise<WorkspaceEvent[]> {
+	let query = supabase
+		.from('workspace_events')
+		.select('*')
+		.eq('organization_id', organizationId)
+		.order('starts_at', { ascending: true });
+
+	if (onlyActiveFuture) {
+		query = query.eq('is_active', true).gte('ends_at', new Date().toISOString()).limit(5);
+	}
+
+	const { data, error } = await query;
+	if (error) throw new Error(error.message);
+	return (data ?? []).map(mapWorkspaceEvent);
+}
+
+export async function pgCreateWorkspaceEvent(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		createdBy: string | null;
+		title: string;
+		description: string;
+		locationOrUrl?: string;
+		ctaInstructions?: string;
+		startsAt: string;
+		endsAt: string;
+	}
+): Promise<WorkspaceEvent> {
+	const { data, error } = await supabase
+		.from('workspace_events')
+		.insert({
+			organization_id: params.organizationId,
+			created_by: params.createdBy,
+			title: params.title,
+			description: params.description,
+			location_or_url: params.locationOrUrl?.trim() || null,
+			cta_instructions: params.ctaInstructions?.trim() || null,
+			starts_at: new Date(params.startsAt).toISOString(),
+			ends_at: new Date(params.endsAt).toISOString(),
+			is_active: true
+		})
+		.select('*')
+		.single();
+	if (error || !data) {
+		throw new Error(error?.message ?? 'No se pudo crear el evento');
+	}
+	return mapWorkspaceEvent(data);
+}
+
+export async function pgToggleWorkspaceEvent(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		eventId: string;
+		isActive: boolean;
+	}
+): Promise<WorkspaceEvent> {
+	const { data, error } = await supabase
+		.from('workspace_events')
+		.update({ is_active: params.isActive })
+		.eq('id', params.eventId)
+		.eq('organization_id', params.organizationId)
+		.select('*')
+		.single();
+	if (error || !data) {
+		throw new Error(error?.message ?? 'Evento no encontrado');
+	}
+	return mapWorkspaceEvent(data);
+}
+
+export async function pgDeleteWorkspaceEvent(
+	supabase: DbClient,
+	organizationId: string,
+	eventId: string
+): Promise<{ deletedId: string }> {
+	const { error } = await supabase
+		.from('workspace_events')
+		.delete()
+		.eq('id', eventId)
+		.eq('organization_id', organizationId);
+	if (error) throw new Error(error.message);
+	return { deletedId: eventId };
 }
 
 export async function pgUpdateAiMode(
@@ -187,18 +284,7 @@ export async function pgUpdatePipelineQualificationRules(
 		.eq('organization_id', organizationId)
 		.eq('is_terminal', false)
 		.order('position', { ascending: true });
-	return (data ?? []).map((s) => ({
-		id: s.id,
-		organization_id: s.organization_id,
-		pipeline_id: s.pipeline_id,
-		name: s.name,
-		slug: s.slug,
-		color: s.color,
-		position: s.position,
-		is_terminal: s.is_terminal,
-		ai_qualification_hint: s.ai_qualification_hint,
-		created_at: s.created_at
-	}));
+	return (data ?? []).map(mapStage);
 }
 
 async function syncKnowledgeChunksWithEmbeddings(

@@ -37,6 +37,10 @@ export type MessageStatus = 'queued' | 'sent' | 'delivered' | 'read' | 'failed';
 export type AiMode = 'copilot' | 'auto' | 'paused';
 export type AiTone = 'friendly' | 'professional' | 'direct';
 export type InboundAudioPolicy = 'transcribe_and_reply' | 'handoff_human';
+export type ContactLifecycle = 'new_lead' | 'returning_lead' | 'existing_customer';
+export type StageTerminalOutcome = 'won' | 'lost';
+export type CapiEventName = 'Lead' | 'QualifiedLead' | 'Purchase' | 'Disqualified';
+export type CapiConversionStatus = 'queued' | 'sent' | 'failed' | 'skipped';
 export type KnowledgeSourceType = 'faq' | 'text' | 'file' | 'url';
 export type KnowledgeStatus = 'processing' | 'ready' | 'error';
 export type InvitationStatus = 'pending' | 'accepted' | 'expired' | 'revoked';
@@ -375,6 +379,8 @@ export interface PipelineStage {
 	color: string;
 	position: number;
 	is_terminal: boolean;
+	terminal_outcome?: StageTerminalOutcome | null;
+	capi_event_name?: CapiEventName | null;
 	ai_qualification_hint: string;
 	created_at: string;
 }
@@ -447,6 +453,7 @@ export interface OrgUsagePeriod {
 	period_start: string;
 	period_end: string;
 	included_ai_replies: number;
+	bonus_ai_replies?: number;
 	used_ai_replies: number;
 	overage_ai_replies: number;
 	draft_count: number;
@@ -505,10 +512,63 @@ export const DEMO_SIM_CONTACT_EMAIL = 'demo-ia@okeo.test';
 export const DEMO_SIM_CONTACT_NAME = 'Prospecto Demo (IA)';
 export const DEMO_SIM_DEAL_TITLE = 'Simulación de Asistente IA';
 
+export interface WorkspaceEvent {
+	id: string;
+	organization_id: string;
+	title: string;
+	description: string;
+	location_or_url: string | null;
+	cta_instructions: string | null;
+	starts_at: string;
+	ends_at: string;
+	is_active: boolean;
+	created_by: string | null;
+	created_at: string;
+	updated_at: string;
+}
+
 export interface DemoLeadState {
 	contactId: string;
 	dealId: string;
 	stageId: string;
 	stageName: string;
 	stageSlug: string;
+}
+
+export interface AdCapiDestination {
+	id: string;
+	organization_id: string;
+	channel_id: string | null;
+	platform: AdsPlatform;
+	external_account_id: string;
+	destination_id: string;
+	label: string;
+	is_active: boolean;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface AdConversionEvent {
+	id: number;
+	organization_id: string;
+	deal_id: string | null;
+	contact_id: string | null;
+	ad_campaign_id: string | null;
+	event_id: string;
+	event_name: CapiEventName;
+	value_cents: number;
+	currency: string;
+	status: CapiConversionStatus;
+	destination_results: Array<{
+		accountId?: string;
+		destinationId?: string;
+		platform?: string;
+		eventsSent?: number;
+		eventsFailed?: number;
+		eventsDropped?: number;
+		error?: string;
+	}>;
+	error_detail: string | null;
+	sent_at: string | null;
+	created_at: string;
 }

@@ -6,7 +6,12 @@ import { formatPlatformLabel } from '$lib/utils/format';
 import type {
 	AdCampaign,
 	AdCampaignPlatform,
+	AdCapiDestination,
+	AdConversionEvent,
+	AdsPlatform,
 	AiSettings,
+	CapiConversionStatus,
+	CapiEventName,
 	CommentPlatform,
 	ConnectedChannel,
 	Contact,
@@ -31,7 +36,8 @@ import type {
 	Profile,
 	PublicComment,
 	Review,
-	TimelineEvent
+	TimelineEvent,
+	WorkspaceEvent
 } from '$lib/types/domain';
 
 export type DbClient = SupabaseClient<Database>;
@@ -483,8 +489,67 @@ export function mapStage(row: Tables['pipeline_stages']['Row']): PipelineStage {
 		color: row.color,
 		position: row.position,
 		is_terminal: row.is_terminal,
+		terminal_outcome: (row.terminal_outcome as PipelineStage['terminal_outcome']) ?? null,
+		capi_event_name: (row.capi_event_name as CapiEventName | null) ?? null,
 		ai_qualification_hint: row.ai_qualification_hint,
 		created_at: row.created_at
+	};
+}
+
+export function mapAdCapiDestination(
+	row: Tables['ad_capi_destinations']['Row']
+): AdCapiDestination {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		channel_id: row.channel_id,
+		platform: row.platform as AdsPlatform,
+		external_account_id: row.external_account_id,
+		destination_id: row.destination_id,
+		label: row.label,
+		is_active: row.is_active,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+export function mapAdConversionEvent(
+	row: Tables['ad_conversion_events']['Row']
+): AdConversionEvent {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		deal_id: row.deal_id,
+		contact_id: row.contact_id,
+		ad_campaign_id: row.ad_campaign_id,
+		event_id: row.event_id,
+		event_name: row.event_name as CapiEventName,
+		value_cents: row.value_cents,
+		currency: row.currency,
+		status: row.status as CapiConversionStatus,
+		destination_results: Array.isArray(row.destination_results)
+			? (row.destination_results as AdConversionEvent['destination_results'])
+			: [],
+		error_detail: row.error_detail,
+		sent_at: row.sent_at,
+		created_at: row.created_at
+	};
+}
+
+export function mapWorkspaceEvent(row: Tables['workspace_events']['Row']): WorkspaceEvent {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		title: row.title,
+		description: row.description,
+		location_or_url: row.location_or_url,
+		cta_instructions: row.cta_instructions,
+		starts_at: row.starts_at,
+		ends_at: row.ends_at,
+		is_active: row.is_active,
+		created_by: row.created_by,
+		created_at: row.created_at,
+		updated_at: row.updated_at
 	};
 }
 
@@ -510,6 +575,7 @@ export function mapUsagePeriod(row: Tables['org_usage_periods']['Row']): OrgUsag
 		period_start: row.period_start,
 		period_end: row.period_end,
 		included_ai_replies: row.included_ai_replies,
+		bonus_ai_replies: row.bonus_ai_replies ?? 0,
 		used_ai_replies: row.used_ai_replies,
 		overage_ai_replies: row.overage_ai_replies,
 		draft_count: row.draft_count,

@@ -1,5 +1,9 @@
 import Stripe from 'stripe';
 import { env } from '$env/dynamic/private';
+import {
+	AI_CREDIT_PACK_REPLIES,
+	getAiCreditPackPrice
+} from '$lib/constants/plans';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { SubscriptionStatus } from '$lib/types/domain';
 
@@ -235,6 +239,96 @@ export async function createChannelCheckoutSession(params: {
 		subscription_data: {
 			metadata: {
 				organizationId: params.organizationId
+			}
+		},
+		success_url: params.successUrl,
+		cancel_url: params.cancelUrl
+	});
+
+	if (!session.url) {
+		throw new Error('Stripe Checkout no devolvió una URL de pago.');
+	}
+
+	return {
+		checkoutUrl: session.url,
+		customerId,
+		sessionId: session.id
+	};
+}
+
+export async function createAiCreditPackCheckoutSession(params: {
+	organizationId: string;
+	organizationName: string;
+	email?: string | null;
+	existingCustomerId?: string | null;
+	packs: number;
+	currency?: 'MXN' | 'USD';
+	language?: 'es' | 'en';
+	successUrl: string;
+	cancelUrl: string;
+}): Promise<{ checkoutUrl: string; customerId: string; sessionId: string }> {
+	const stripe = getStripeClient();
+	const currency = params.currency ?? 'USD';
+	const safePacks = Math.max(1, Math.min(20, Math.round(params.packs)));
+	const packReplies = safePacks * AI_CREDIT_PACK_REPLIES;
+	const unitAmountCents = getAiCreditPackPrice(currency) * 100;
+	const configuredPriceId =
+		currency === 'MXN'
+			? env.STRIPE_AI_PACK_PRICE_ID_MXN?.trim()
+			: env.STRIPE_AI_PACK_PRICE_ID?.trim();
+
+	const customerId = await createOrGetStripeCustomer({
+		organizationId: params.organizationId,
+		organizationName: params.organizationName,
+		email: params.email,
+		existingCustomerId: params.existingCustomerId
+	});
+
+	const lineItem: Stripe.Checkout.SessionCreateParams.LineItem = configuredPriceId
+		? { price: configuredPriceId, quantity: safePacks }
+		: {
+				price_data: {
+					currency: currency.toLowerCase(),
+					unit_amount: unitAmountCents,
+					product_data: {
+						name: `Okeo · Paquete de ${AI_CREDIT_PACK_REPLIES.toLocaleString('en-US')} respuestas IA`,
+						description: 'Créditos adicionales de respuestas IA para el ciclo actual.'
+					}
+				},
+				quantity: safePacks
+			};
+
+	const automaticTaxEnabled = env.STRIPE_AUTOMATIC_TAX?.trim() === 'true';
+	const session = await stripe.checkout.sessions.create({
+		mode: 'payment',
+		customer: customerId,
+		client_reference_id: params.organizationId,
+		line_items: [lineItem],
+		locale: params.language === 'en' ? 'en' : 'es-419',
+		billing_address_collection: 'auto',
+		tax_id_collection: { enabled: true },
+		customer_update: {
+			name: 'auto',
+			address: 'auto'
+		},
+		branding_settings: {
+			background_color: '#FFFCF3',
+			button_color: '#30312E',
+			border_style: 'rounded',
+			display_name: 'Okeo'
+		},
+		...(automaticTaxEnabled ? { automatic_tax: { enabled: true } } : {}),
+		metadata: {
+			kind: 'ai_credit_pack',
+			organizationId: params.organizationId,
+			packs: String(safePacks),
+			packReplies: String(packReplies)
+		},
+		payment_intent_data: {
+			metadata: {
+				kind: 'ai_credit_pack',
+				organizationId: params.organizationId,
+				packReplies: String(packReplies)
 			}
 		},
 		success_url: params.successUrl,

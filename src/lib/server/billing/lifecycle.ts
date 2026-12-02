@@ -1,10 +1,11 @@
 import type Stripe from 'stripe';
-import { syncUsagePeriodQuota } from '$lib/server/ai/usage';
+import { creditAiBonusReplies, syncUsagePeriodQuota } from '$lib/server/ai/usage';
 import { getChannelProvider } from '$lib/server/channels/zernio';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { Json } from '$lib/types/database.types';
 import type { ConnectedChannel, SubscriptionStatus } from '$lib/types/domain';
 import {
+	AI_CREDIT_PACK_REPLIES,
 	INCLUDED_AI_REPLIES_PER_CHANNEL,
 	KB_DOCUMENTS_PER_CHANNEL
 } from './plans';
@@ -59,6 +60,7 @@ export interface BillingLifecycleDeps {
 		}
 	) => Promise<void>;
 	syncUsageQuota: typeof syncUsagePeriodQuota;
+	creditBonusReplies: typeof creditAiBonusReplies;
 	retrieveCheckoutSession: (sessionId: string) => Promise<Stripe.Checkout.Session>;
 	retrieveSubscription: (subscriptionId: string) => Promise<NormalizedStripeSubscription>;
 	listOverdueTrialOrgIds: (nowIso: string) => Promise<string[]>;
@@ -154,6 +156,7 @@ function createDefaultLifecycleDeps(): BillingLifecycleDeps {
 		},
 
 		syncUsageQuota: syncUsagePeriodQuota,
+		creditBonusReplies: creditAiBonusReplies,
 		retrieveCheckoutSession,
 		retrieveSubscription: retrieveNormalizedStripeSubscription,
 
@@ -366,6 +369,54 @@ export async function syncStripeSubscriptionToOrg(
 	};
 }
 
+export async function applyAiCreditPackCheckoutSession(
+	session: Stripe.Checkout.Session,
+	deps: BillingLifecycleDeps,
+	expectedOrgId?: string | null
+): Promise<{ handled: boolean; organizationId?: string; credited?: boolean; reason?: string }> {
+	if (session.mode !== 'payment' || session.metadata?.kind !== 'ai_credit_pack') {
+		return { handled: false, reason: 'not_ai_credit_pack' };
+	}
+
+	const sessionOrgId =
+		session.metadata?.organizationId?.trim() || session.client_reference_id?.trim() || null;
+	if (!sessionOrgId) {
+		return { handled: false, reason: 'missing_organization_id' };
+	}
+	if (expectedOrgId && sessionOrgId !== expectedOrgId) {
+		return { handled: false, reason: 'organization_mismatch' };
+	}
+	if (session.payment_status !== 'paid') {
+		return { handled: false, reason: 'payment_not_paid' };
+	}
+
+	const rawReplies = Number(session.metadata?.packReplies ?? AI_CREDIT_PACK_REPLIES);
+	const repliesCredited =
+		Number.isFinite(rawReplies) && rawReplies > 0
+			? Math.round(rawReplies)
+			: AI_CREDIT_PACK_REPLIES;
+	const paymentIntentId =
+		typeof session.payment_intent === 'string'
+			? session.payment_intent
+			: session.payment_intent?.id ?? null;
+
+	const creditRes = await deps.creditBonusReplies({
+		organizationId: sessionOrgId,
+		stripeSessionId: session.id,
+		paymentIntentId,
+		repliesCredited,
+		amountCents: Math.max(0, Number(session.amount_total ?? 0) || 0),
+		currency: (session.currency || 'USD').toUpperCase()
+	});
+
+	return {
+		handled: true,
+		organizationId: sessionOrgId,
+		credited: creditRes.credited,
+		reason: creditRes.reason
+	};
+}
+
 /**
  * Reconcilia de forma síncrona una Checkout Session completada al volver a Ajustes -> Plan,
  * verificando pertenencia al workspace y evitando depender únicamente del timing del webhook.
@@ -376,7 +427,7 @@ export async function reconcileCheckoutSessionForOrg(
 		sessionId: string;
 	},
 	overrides?: Partial<BillingLifecycleDeps>
-): Promise<{ synced: boolean; subscriptionId?: string; reason?: string }> {
+): Promise<{ synced: boolean; subscriptionId?: string; credited?: boolean; reason?: string }> {
 	const cleanId = params.sessionId.trim();
 	if (!cleanId.startsWith('cs_')) {
 		return { synced: false, reason: 'invalid_session_id' };
@@ -384,6 +435,17 @@ export async function reconcileCheckoutSessionForOrg(
 
 	const deps: BillingLifecycleDeps = { ...createDefaultLifecycleDeps(), ...overrides };
 	const session = await deps.retrieveCheckoutSession(cleanId);
+
+	if (session.mode === 'payment' && session.metadata?.kind === 'ai_credit_pack') {
+		const creditResult = await applyAiCreditPackCheckoutSession(
+			session,
+			deps,
+			params.organizationId
+		);
+		return creditResult.handled
+			? { synced: true, credited: creditResult.credited, reason: creditResult.reason }
+			: { synced: false, reason: creditResult.reason };
+	}
 
 	if (session.mode !== 'subscription') {
 		return { synced: false, reason: 'non_subscription_checkout' };
@@ -423,6 +485,16 @@ export async function handleVerifiedStripeEvent(
 	switch (event.type) {
 		case 'checkout.session.completed': {
 			const session = event.data.object as Stripe.Checkout.Session;
+			if (session.mode === 'payment' && session.metadata?.kind === 'ai_credit_pack') {
+				const creditResult = await applyAiCreditPackCheckoutSession(session, deps);
+				return creditResult.handled
+					? {
+							handled: true,
+							organizationId: creditResult.organizationId,
+							reason: creditResult.reason
+						}
+					: { handled: false, reason: creditResult.reason };
+			}
 			if (session.mode !== 'subscription') {
 				return { handled: false, reason: 'non_subscription_checkout' };
 			}

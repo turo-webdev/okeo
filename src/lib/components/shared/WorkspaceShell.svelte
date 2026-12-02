@@ -207,22 +207,60 @@
 					popoverClass="min-w-[260px] p-2"
 				>
 					{#snippet leading()}
-						<img
-							src="/product/icons/settings-22-muted.svg"
-							alt=""
-							width="20"
-							height="20"
-							aria-hidden="true"
-						/>
+						{#if user.avatar_url}
+							<img
+								src={user.avatar_url}
+								alt={user.full_name}
+								width="28"
+								height="28"
+								class="size-7 rounded-full object-cover"
+							/>
+						{:else}
+							<img
+								src="/product/icons/settings-22-muted.svg"
+								alt=""
+								width="20"
+								height="20"
+								aria-hidden="true"
+							/>
+						{/if}
 					{/snippet}
 					{#snippet children({ close })}
-						<div class="px-2.5 py-2">
-							<p class="truncate text-sm font-semibold text-ink">{user.full_name}</p>
-							<p class="truncate text-xs text-ink-secondary">
-								{currentOrg.name} · {formatRoleLabel(effectiveRole)}
-							</p>
+						<div class="flex items-center gap-2.5 px-2.5 py-2">
+							{#if user.avatar_url}
+								<img
+									src={user.avatar_url}
+									alt={user.full_name}
+									width="32"
+									height="32"
+									class="size-8 shrink-0 rounded-full border border-border object-cover"
+								/>
+							{:else}
+								<span
+									class="inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[11px] font-semibold text-accent-ink"
+								>
+									{user.initials}
+								</span>
+							{/if}
+							<div class="min-w-0">
+								<p class="truncate text-sm font-semibold text-ink">{user.full_name}</p>
+								<p class="truncate text-xs text-ink-secondary">
+									{currentOrg.name} · {formatRoleLabel(effectiveRole)}
+								</p>
+							</div>
 						</div>
 						<hr class="my-1 border-border" />
+
+						<a
+							href="{base}/settings?panel=perfil"
+							onclick={close}
+							class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-sm text-ink transition-colors hover:bg-surface"
+						>
+							<span class="inline-flex size-4 items-center justify-center text-xs font-semibold text-ink-secondary">
+								{user.initials.slice(0, 1)}
+							</span>
+							<span>Mi perfil</span>
+						</a>
 
 						<a
 							href="{base}/ai"

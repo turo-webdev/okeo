@@ -43,6 +43,19 @@ export const POST: RequestHandler = async (event) => {
 		hint: s.ai_qualification_hint
 	}));
 
+	const nowMs = Date.now();
+	const activeEvents = (aiData?.events ?? [])
+		.filter((ev) => ev.is_active && Date.parse(ev.ends_at) >= nowMs)
+		.slice(0, 5)
+		.map((ev) => ({
+			title: ev.title,
+			description: ev.description,
+			startsAt: ev.starts_at,
+			endsAt: ev.ends_at,
+			locationOrUrl: ev.location_or_url,
+			ctaInstructions: ev.cta_instructions
+		}));
+
 	try {
 		const { result, provider, model, usage } = await generateAiSimulationTurn({
 			organizationName: org.name,
@@ -55,7 +68,9 @@ export const POST: RequestHandler = async (event) => {
 				title: d.title,
 				content: d.content
 			})),
-			stages: openStages
+			stages: openStages,
+			activeEvents,
+			timezone: org.timezone || 'America/Mexico_City'
 		});
 
 		await recordAiUsageLedger({

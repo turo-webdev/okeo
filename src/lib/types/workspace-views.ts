@@ -19,7 +19,8 @@ import type {
 	PublicComment,
 	Review,
 	RoleChangeRequest,
-	TimelineEvent
+	TimelineEvent,
+	WorkspaceEvent
 } from './domain';
 
 export type WorkspaceViewName = 'inbox' | 'pipeline' | 'contacts' | 'ai' | 'settings';
@@ -33,6 +34,8 @@ export interface UsageSummary {
 	activeChannelsCount: number;
 	channelSlots: number;
 	includedAiReplies: number;
+	baseIncludedAiReplies?: number;
+	bonusAiReplies?: number;
 	usedAiReplies: number;
 	remainingAiReplies: number;
 	usagePercent: number;
@@ -95,6 +98,7 @@ export interface AiViewPayload {
 	aiSettings: AiSettings;
 	knowledgeDocuments: KnowledgeDocument[];
 	stages: PipelineStage[];
+	events?: WorkspaceEvent[];
 }
 
 export interface SettingsViewPayload {

@@ -270,6 +270,60 @@ export interface ExternalReviewSummary {
 	createdAt: string;
 }
 
+export interface SendConversionDestination {
+	accountId: string;
+	destinationId: string;
+}
+
+export interface SendConversionEventItem {
+	eventName: string;
+	eventTime: number;
+	eventId: string;
+	value?: number;
+	currency?: string;
+	user: {
+		email?: string;
+		phone?: string;
+		firstName?: string;
+		lastName?: string;
+		externalId?: string;
+	};
+	campaign?: {
+		id?: string;
+		name?: string;
+	};
+	actionSource?:
+		| 'web'
+		| 'app'
+		| 'offline'
+		| 'crm'
+		| 'phone_call'
+		| 'system_generated'
+		| 'business_messaging';
+}
+
+export interface SendConversionEventsInput {
+	profileId: string;
+	destinations: SendConversionDestination[];
+	events: SendConversionEventItem[];
+	mode?: 'sync' | 'async';
+	idempotencyKey?: string;
+}
+
+export interface SendConversionEventsResult {
+	eventsReceived: number;
+	stored: boolean;
+	destinations: Array<{
+		accountId?: string;
+		destinationId?: string;
+		platform?: string;
+		eventsSent: number;
+		eventsFailed: number;
+		eventsDropped: number;
+		error?: string;
+	}>;
+}
+
 export class WebhookSignatureError extends Error {
 	constructor(message = 'Firma X-Zernio-Signature inválida') {
 		super(message);
@@ -371,4 +425,5 @@ export interface ChannelProvider {
 		message: string;
 		idempotencyKey?: string;
 	}): Promise<{ replyId: string }>;
+	sendConversionEvents(input: SendConversionEventsInput): Promise<SendConversionEventsResult>;
 }

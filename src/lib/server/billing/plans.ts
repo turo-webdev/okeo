@@ -1,4 +1,7 @@
 import {
+	AI_CREDIT_PACK_PRICE_MXN,
+	AI_CREDIT_PACK_PRICE_USD,
+	AI_CREDIT_PACK_REPLIES,
 	CHANNEL_PRICE_MXN,
 	CHANNEL_PRICE_USD,
 	INCLUDED_AI_REPLIES_PER_CHANNEL,
@@ -9,12 +12,16 @@ import {
 	TRIAL_KB_DOCUMENT_LIMIT,
 	UNLIMITED_USERS,
 	calculateMonthlyTotal,
+	getAiCreditPackPrice,
 	getChannelUnitPrice,
 	normalizeCurrency
 } from '$lib/constants/plans';
 import type { Organization, OrgUsagePeriod } from '$lib/types/domain';
 
 export {
+	AI_CREDIT_PACK_PRICE_MXN,
+	AI_CREDIT_PACK_PRICE_USD,
+	AI_CREDIT_PACK_REPLIES,
 	CHANNEL_PRICE_MXN,
 	CHANNEL_PRICE_USD,
 	INCLUDED_AI_REPLIES_PER_CHANNEL,
@@ -23,7 +30,8 @@ export {
 	TRIAL_DAYS,
 	TRIAL_INCLUDED_AI_REPLIES,
 	TRIAL_KB_DOCUMENT_LIMIT,
-	UNLIMITED_USERS
+	UNLIMITED_USERS,
+	getAiCreditPackPrice
 };
 
 export function isOrganizationTrialExpired(org: Pick<Organization, 'billing_mode' | 'trial_ends_at'>): boolean {
@@ -78,7 +86,9 @@ export function calculateMonthlyTotalUsd(channelSlots: number): number {
 }
 
 export function getUsageSummary(org: Organization, period: OrgUsagePeriod, activeChannelsCount: number) {
-	const included = period.included_ai_replies || calculateIncludedAiReplies(org);
+	const baseIncluded = period.included_ai_replies || calculateIncludedAiReplies(org);
+	const bonus = Math.max(0, period.bonus_ai_replies ?? 0);
+	const included = baseIncluded + bonus;
 	const used = period.used_ai_replies;
 	const remaining = Math.max(0, included - used);
 	const percent = included > 0 ? Math.min(100, Math.round((used / included) * 100)) : 0;
@@ -96,6 +106,8 @@ export function getUsageSummary(org: Organization, period: OrgUsagePeriod, activ
 		activeChannelsCount,
 		channelSlots: org.channel_slots,
 		includedAiReplies: included,
+		baseIncludedAiReplies: baseIncluded,
+		bonusAiReplies: bonus,
 		usedAiReplies: used,
 		remainingAiReplies: remaining,
 		usagePercent: percent,

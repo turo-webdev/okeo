@@ -3,14 +3,16 @@
 	import ChannelIcon from '$lib/components/shared/ChannelIcon.svelte';
 	import SidePanel from '$lib/components/ui/SidePanel.svelte';
 	import {
+		AI_CREDIT_PACK_REPLIES,
 		INCLUDED_AI_REPLIES_PER_CHANNEL,
 		formatCurrencyAmount,
+		getAiCreditPackPrice,
 		getChannelUnitPrice,
 		normalizeCurrency
 	} from '$lib/constants/plans';
 	import type { ConnectedChannel, Organization, SubscriptionStatus } from '$lib/types/domain';
 	import type { UsageSummary } from '$lib/types/workspace-views';
-	import { Check, ExternalLink } from 'lucide-svelte';
+	import { Check, ExternalLink, Sparkles } from 'lucide-svelte';
 
 	interface Props {
 		open: boolean;
@@ -23,7 +25,7 @@
 		hasActiveStripeSubscription: boolean;
 		stripeConfigured: boolean;
 		billingFeedback: string;
-		billingBusy: 'checkout' | 'quantity' | 'portal' | null;
+		billingBusy: 'checkout' | 'quantity' | 'portal' | 'credits' | null;
 		billingNotice: string | null;
 		billingError: string | null;
 		desiredSlots: number;
@@ -34,6 +36,7 @@
 		onStartCheckout: () => void;
 		onUpdateQuantity: (targetSlots: number, channelIdsToPause?: string[]) => void;
 		onOpenPortal: () => void;
+		onBuyAiCredits?: (packs: number) => void;
 	}
 
 	let {
@@ -54,12 +57,15 @@
 		subscriptionStatusLabel,
 		onStartCheckout,
 		onUpdateQuantity,
-		onOpenPortal
+		onOpenPortal,
+		onBuyAiCredits
 	}: Props = $props();
 
 	let selectedPauseChannelIds = $state<string[]>([]);
+	let creditPacks = $state(1);
 
 	let unitPrice = $derived(getChannelUnitPrice(org.currency));
+	let creditPackPrice = $derived(getAiCreditPackPrice(org.currency));
 	let currency = $derived(normalizeCurrency(org.currency));
 	let activeChannelsCount = $derived(activeChannels.length);
 	let channelsToPauseCount = $derived(
@@ -125,6 +131,10 @@
 						Pago recibido. Estamos sincronizando tu suscripción; recarga en unos segundos si aún no se refleja.
 					</p>
 				{/if}
+			{:else if billingFeedback === 'credits_success'}
+				<p class="rounded-lg bg-sage-soft px-3 py-2 text-xs text-ink">
+					✓ Créditos extra de IA acreditados a tu periodo actual.
+				</p>
 			{:else if billingFeedback === 'canceled'}
 				<p class="rounded-lg border border-note-border bg-note-soft px-3 py-2 text-xs text-amber-ink">
 					El proceso de pago fue cancelado; no se realizó ningún cargo.
@@ -167,6 +177,11 @@
 						style="width: {usageSummary.usagePercent}%"
 					></div>
 				</div>
+				{#if (usageSummary.bonusAiReplies ?? 0) > 0}
+					<p class="mt-1.5 text-[11px] text-sage-ink">
+						Incluye +{usageSummary.bonusAiReplies?.toLocaleString('en-US')} respuestas extra compradas en este ciclo.
+					</p>
+				{/if}
 			</div>
 
 			<p class="text-xs text-ink-secondary">
@@ -297,6 +312,49 @@
 						</p>
 					{/if}
 				</div>
+
+				{#if onBuyAiCredits}
+					<div class="space-y-3 rounded-xl border border-border bg-canvas p-3.5 text-xs">
+						<div class="flex items-start justify-between gap-2">
+							<div>
+								<p class="flex items-center gap-1.5 font-semibold text-ink">
+									<Sparkles class="size-3.5 text-accent-ink" aria-hidden="true" />
+									<span>Créditos extra de IA (Top-Up)</span>
+								</p>
+								<p class="mt-0.5 text-[11px] text-ink-secondary">
+									Suma +{AI_CREDIT_PACK_REPLIES.toLocaleString('en-US')} respuestas IA al instante sin cambiar tu suscripción.
+								</p>
+							</div>
+							<span class="shrink-0 font-semibold text-ink">
+								{formatCurrencyAmount(creditPackPrice, currency)}/pack
+							</span>
+						</div>
+						<div class="flex items-center gap-2">
+							<label for="ai-credit-packs" class="text-[11px] text-ink-secondary">Paquetes</label>
+							<select
+								id="ai-credit-packs"
+								bind:value={creditPacks}
+								disabled={billingBusy !== null}
+								class="h-9 rounded-lg border border-border bg-card px-2 text-xs text-ink"
+							>
+								<option value={1}>1 (+1,000 resp.)</option>
+								<option value={2}>2 (+2,000 resp.)</option>
+								<option value={5}>5 (+5,000 resp.)</option>
+								<option value={10}>10 (+10,000 resp.)</option>
+							</select>
+							<button
+								type="button"
+								disabled={!stripeConfigured || billingBusy !== null}
+								onclick={() => onBuyAiCredits(creditPacks)}
+								class="h-9 flex-1 rounded-lg border border-border bg-card px-3 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+							>
+								{billingBusy === 'credits'
+									? 'Abriendo pago...'
+									: `Comprar (${formatCurrencyAmount(creditPacks * creditPackPrice, currency)})`}
+							</button>
+						</div>
+					</div>
+				{/if}
 			{/if}
 
 			<p class="text-[11px] text-ink-muted">

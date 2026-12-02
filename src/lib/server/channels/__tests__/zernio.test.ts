@@ -1154,4 +1154,88 @@ describe('Multi-tenant Zernio repository behaviors', () => {
 			headers: { 'X-Temp-Token': 'tmp_tok_1', 'X-Connect-Token': 'ct_tok_1' }
 		});
 	});
+
+	it('delegates sendConversionEvents to conversions.sendEvents with Idempotency-Key', async () => {
+		const sendEventsSpy = vi.fn(async () => ({
+			data: {
+				eventsReceived: 1,
+				stored: true,
+				destinations: [
+					{
+						accountId: 'acc_meta_1',
+						destinationId: 'pixel_123',
+						platform: 'metaads',
+						eventsSent: 1,
+						eventsFailed: 0,
+						eventsDropped: 0
+					}
+				]
+			}
+		}));
+
+		const provider = new ZernioChannelProvider('zrn_test_key', {
+			conversions: {
+				sendEvents: sendEventsSpy
+			}
+		} as unknown as Zernio);
+
+		const res = await provider.sendConversionEvents({
+			profileId: 'prof_1',
+			destinations: [{ accountId: 'acc_meta_1', destinationId: 'pixel_123' }],
+			events: [
+				{
+					eventName: 'Purchase',
+					eventTime: 1764687600,
+					eventId: 'okeo_deal_1_ganado',
+					value: 1500,
+					currency: 'MXN',
+					actionSource: 'crm',
+					user: {
+						email: 'lead@example.com',
+						externalId: 'cnt_1'
+					}
+				}
+			],
+			idempotencyKey: 'okeo_deal_1_ganado'
+		});
+
+		expect(sendEventsSpy).toHaveBeenCalledWith({
+			body: {
+				profileId: 'prof_1',
+				destinations: [{ accountId: 'acc_meta_1', destinationId: 'pixel_123' }],
+				events: [
+					{
+						eventName: 'Purchase',
+						eventTime: 1764687600,
+						eventId: 'okeo_deal_1_ganado',
+						value: 1500,
+						currency: 'MXN',
+						actionSource: 'crm',
+						user: {
+							email: 'lead@example.com',
+							externalId: 'cnt_1'
+						}
+					}
+				],
+				mode: 'sync'
+			},
+			headers: {
+				'Idempotency-Key': 'okeo_deal_1_ganado'
+			}
+		});
+		expect(res).toEqual({
+			eventsReceived: 1,
+			stored: true,
+			destinations: [
+				{
+					accountId: 'acc_meta_1',
+					destinationId: 'pixel_123',
+					platform: 'metaads',
+					eventsSent: 1,
+					eventsFailed: 0,
+					eventsDropped: 0
+				}
+			]
+		});
+	});
 });

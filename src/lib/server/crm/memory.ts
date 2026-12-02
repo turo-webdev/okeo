@@ -10,8 +10,12 @@ import {
 	hasMinRole,
 	type AdCampaign,
 	type AdCampaignPlatform,
+	type AdCapiDestination,
+	type AdConversionEvent,
+	type AdsPlatform,
 	type AiMode,
 	type AiSettings,
+	type CapiEventName,
 	type CommentPlatform,
 	type ConnectedChannel,
 	type Contact,
@@ -37,7 +41,8 @@ import {
 	type PublicComment,
 	type Review,
 	type RoleChangeRequest,
-	type TimelineEvent
+	type TimelineEvent,
+	type WorkspaceEvent
 } from '$lib/types/domain';
 
 const globalKey = '__okeo_seed_state_v1__';
@@ -130,6 +135,9 @@ export function getWorkspaceSnapshot(organizationId: string) {
 		.sort((a, b) => a.position - b.position);
 	const aiSettings = s.aiSettings.find((a) => a.organization_id === organizationId) ?? null;
 	const knowledgeDocuments = s.knowledgeDocuments.filter((k) => k.organization_id === organizationId);
+	const workspaceEvents = s.workspaceEvents
+		.filter((ev) => ev.organization_id === organizationId)
+		.sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
 	const usagePeriod = s.usagePeriods.find((u) => u.organization_id === organizationId) ?? null;
 	const invitations = s.invitations.filter((inv) => inv.organization_id === organizationId);
 	const roleChangeRequests = s.roleChangeRequests.filter(
@@ -165,6 +173,7 @@ export function getWorkspaceSnapshot(organizationId: string) {
 		deals,
 		aiSettings,
 		knowledgeDocuments,
+		workspaceEvents,
 		usagePeriod,
 		usageSummary,
 		invitations,
@@ -910,6 +919,77 @@ export function retryKnowledgeDocument(organizationId: string, documentId: strin
 	return doc;
 }
 
+export function listWorkspaceEvents(
+	organizationId: string,
+	onlyActiveFuture = false
+): WorkspaceEvent[] {
+	const nowMs = Date.now();
+	const list = getState()
+		.workspaceEvents.filter((ev) => {
+			if (ev.organization_id !== organizationId) return false;
+			if (!onlyActiveFuture) return true;
+			return ev.is_active && Date.parse(ev.ends_at) >= nowMs;
+		})
+		.sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
+	return onlyActiveFuture ? list.slice(0, 5) : list;
+}
+
+export function createWorkspaceEvent(params: {
+	organizationId: string;
+	createdBy: string | null;
+	title: string;
+	description: string;
+	locationOrUrl?: string;
+	ctaInstructions?: string;
+	startsAt: string;
+	endsAt: string;
+}): WorkspaceEvent {
+	const nowIso = new Date().toISOString();
+	const ev: WorkspaceEvent = {
+		id: `evt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+		organization_id: params.organizationId,
+		title: params.title,
+		description: params.description,
+		location_or_url: params.locationOrUrl?.trim() || null,
+		cta_instructions: params.ctaInstructions?.trim() || null,
+		starts_at: new Date(params.startsAt).toISOString(),
+		ends_at: new Date(params.endsAt).toISOString(),
+		is_active: true,
+		created_by: params.createdBy,
+		created_at: nowIso,
+		updated_at: nowIso
+	};
+	getState().workspaceEvents.push(ev);
+	return ev;
+}
+
+export function toggleWorkspaceEvent(params: {
+	organizationId: string;
+	eventId: string;
+	isActive: boolean;
+}): WorkspaceEvent {
+	const ev = getState().workspaceEvents.find(
+		(item) => item.id === params.eventId && item.organization_id === params.organizationId
+	);
+	if (!ev) throw new Error('Evento no encontrado');
+	ev.is_active = params.isActive;
+	ev.updated_at = new Date().toISOString();
+	return ev;
+}
+
+export function deleteWorkspaceEvent(
+	organizationId: string,
+	eventId: string
+): { deletedId: string } {
+	const list = getState().workspaceEvents;
+	const idx = list.findIndex(
+		(item) => item.id === eventId && item.organization_id === organizationId
+	);
+	if (idx === -1) throw new Error('Evento no encontrado');
+	list.splice(idx, 1);
+	return { deletedId: eventId };
+}
+
 export function createInvitation(params: {
 	organizationId: string;
 	email: string;
@@ -1065,6 +1145,29 @@ export function updateWorkspaceInfo(params: {
 		org.timezone = params.timezone;
 	}
 	return org;
+}
+
+export function updateUserProfile(
+	userId: string,
+	patch: { fullName?: string; avatarUrl?: string | null }
+): Profile {
+	const s = getState();
+	const profile = s.profiles.find((p) => p.id === userId) ?? s.profiles[0];
+	if (!profile) throw new Error('Perfil no encontrado');
+	if (patch.fullName !== undefined) {
+		const trimmed = patch.fullName.trim();
+		profile.full_name = trimmed;
+		const parts = trimmed.split(/\s+/).filter(Boolean);
+		profile.initials =
+			parts.length >= 2
+				? (parts[0][0] + parts[1][0]).toUpperCase()
+				: (parts[0]?.slice(0, 2) ?? 'OK').toUpperCase();
+	}
+	if (patch.avatarUrl !== undefined) {
+		profile.avatar_url = patch.avatarUrl;
+	}
+	profile.updated_at = new Date().toISOString();
+	return profile;
 }
 
 export function updateOrganizationChannelSlots(organizationId: string, channelSlots: number): Organization {
@@ -2787,4 +2890,82 @@ export function upsertSyncedReviews(
 		}
 	}
 	return synced;
+}
+
+export function listAdCapiDestinations(organizationId: string): AdCapiDestination[] {
+	const s = getState();
+	return s.adCapiDestinations.filter((d) => d.organization_id === organizationId);
+}
+
+export function upsertAdCapiDestination(params: {
+	organizationId: string;
+	channelId?: string | null;
+	platform: AdsPlatform;
+	externalAccountId: string;
+	destinationId: string;
+	label?: string;
+	isActive?: boolean;
+}): AdCapiDestination {
+	const s = getState();
+	const nowIso = new Date().toISOString();
+	const existing = s.adCapiDestinations.find(
+		(d) =>
+			d.organization_id === params.organizationId &&
+			d.platform === params.platform &&
+			d.destination_id === params.destinationId
+	);
+	if (existing) {
+		existing.channel_id = params.channelId ?? existing.channel_id;
+		existing.external_account_id = params.externalAccountId;
+		existing.label = params.label ?? existing.label;
+		existing.is_active = params.isActive ?? true;
+		existing.updated_at = nowIso;
+		return existing;
+	}
+	const created: AdCapiDestination = {
+		id: `capi_dest_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+		organization_id: params.organizationId,
+		channel_id: params.channelId ?? null,
+		platform: params.platform,
+		external_account_id: params.externalAccountId,
+		destination_id: params.destinationId,
+		label: params.label ?? '',
+		is_active: params.isActive ?? true,
+		created_at: nowIso,
+		updated_at: nowIso
+	};
+	s.adCapiDestinations.unshift(created);
+	return created;
+}
+
+export function deleteAdCapiDestination(params: {
+	organizationId: string;
+	destinationRowId: string;
+}): void {
+	const s = getState();
+	const idx = s.adCapiDestinations.findIndex(
+		(d) => d.id === params.destinationRowId && d.organization_id === params.organizationId
+	);
+	if (idx !== -1) s.adCapiDestinations.splice(idx, 1);
+}
+
+export function listAdConversionEvents(organizationId: string, limit = 20): AdConversionEvent[] {
+	const s = getState();
+	return s.adConversionEvents
+		.filter((ev) => ev.organization_id === organizationId)
+		.slice(0, limit);
+}
+
+export function updateStageCapiMappings(
+	organizationId: string,
+	mappings: Record<string, CapiEventName | ''>
+): PipelineStage[] {
+	const s = getState();
+	const stages = s.stages.filter((st) => st.organization_id === organizationId);
+	for (const stage of stages) {
+		if (mappings[stage.id] !== undefined) {
+			stage.capi_event_name = mappings[stage.id] === '' ? null : (mappings[stage.id] as CapiEventName);
+		}
+	}
+	return stages.sort((a, b) => a.position - b.position);
 }

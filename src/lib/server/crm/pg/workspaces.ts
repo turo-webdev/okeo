@@ -32,6 +32,7 @@ import {
 	type Pipeline,
 	type PipelineStage,
 	type Platform,
+	type Profile,
 	type PublicComment,
 	type Review,
 	type RoleChangeRequest,
@@ -56,6 +57,7 @@ import {
 	mapMessage,
 	mapNoteRow,
 	mapOrganization,
+	mapProfile,
 	mapPublicComment,
 	mapReview,
 	mapStage,
@@ -1260,4 +1262,25 @@ export async function pgUpdateOrganizationZernioProfileId(
 		.from('organizations')
 		.update({ zernio_profile_id: profileId })
 		.eq('id', organizationId);
+}
+
+export async function pgUpdateUserProfile(
+	supabase: DbClient,
+	userId: string,
+	patch: { fullName?: string; avatarUrl?: string | null }
+): Promise<Profile> {
+	const updateFields: { full_name?: string; avatar_url?: string | null } = {};
+	if (patch.fullName !== undefined) updateFields.full_name = patch.fullName.trim();
+	if (patch.avatarUrl !== undefined) updateFields.avatar_url = patch.avatarUrl;
+
+	const { data, error } = await supabase
+		.from('profiles')
+		.update(updateFields)
+		.eq('id', userId)
+		.select('*')
+		.single();
+	if (error || !data) {
+		throw new Error(error?.message ?? 'No se pudo actualizar el perfil');
+	}
+	return mapProfile(data);
 }

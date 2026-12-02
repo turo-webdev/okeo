@@ -11,6 +11,7 @@ import type {
 	AiSettings,
 	ConnectedChannel,
 	Contact,
+	ContactLifecycle,
 	Conversation,
 	KnowledgeDocument,
 	MessageAttachment,
@@ -22,6 +23,8 @@ import type {
 import {
 	generateInboundAutoReplyTurn,
 	generateMockAiTurn,
+	type AiActiveEvent,
+	type AiContactContext,
 	type AiUsageTokens,
 	type InboundAiTurnResult,
 	type InboundMediaPart
@@ -64,7 +67,7 @@ export interface AiProcessorContext {
 		| 'billing_mode'
 		| 'trial_ends_at'
 		| 'ai_overage_enabled'
-	>;
+	> & { timezone?: string };
 	channel: Pick<ConnectedChannel, 'id' | 'external_account_id' | 'platform' | 'status'> | null;
 	conv: Pick<
 		Conversation,
@@ -89,7 +92,11 @@ export interface AiProcessorContext {
 		| 'handoff_rules'
 		| 'max_ai_replies_per_thread'
 	>;
-	contact: Pick<Contact, 'id' | 'name' | 'email' | 'phone'> | null;
+	contact: (Pick<Contact, 'id' | 'name' | 'email' | 'phone'> & {
+		tags?: string[];
+		lead_score?: number;
+		lead_summary?: string | null;
+	}) | null;
 	recentMessages: Array<{
 		id: number;
 		direction: 'inbound' | 'outbound';
@@ -98,17 +105,68 @@ export interface AiProcessorContext {
 	}>;
 	defaultPipelineId: string | null;
 	stages: Array<
-		Pick<PipelineStage, 'id' | 'pipeline_id' | 'name' | 'slug' | 'position' | 'is_terminal' | 'ai_qualification_hint'>
+		Pick<
+			PipelineStage,
+			'id' | 'pipeline_id' | 'name' | 'slug' | 'position' | 'is_terminal' | 'terminal_outcome' | 'ai_qualification_hint'
+		>
 	>;
 	latestDeal: {
 		id: string;
 		stage_id: string;
 		value_cents: number;
 	} | null;
+	hasWonDeal?: boolean;
+	activeEvents?: AiActiveEvent[];
 	usagePeriod: Pick<
 		OrgUsagePeriod,
-		'id' | 'used_ai_replies' | 'included_ai_replies'
+		'id' | 'used_ai_replies' | 'included_ai_replies' | 'bonus_ai_replies'
 	> | null;
+}
+
+export function isStageWonOutcome(stage: {
+	is_terminal?: boolean;
+	terminal_outcome?: string | null;
+	slug?: string;
+	name?: string;
+}): boolean {
+	if (!stage.is_terminal) return false;
+	if (stage.terminal_outcome === 'won') return true;
+	if (stage.terminal_outcome === 'lost') return false;
+	const slug = (stage.slug ?? '').toLowerCase();
+	const name = (stage.name ?? '').toLowerCase();
+	return (
+		slug === 'won' ||
+		slug === 'ganado' ||
+		slug === 'cliente' ||
+		slug === 'closed_won' ||
+		name.includes('ganad') ||
+		name.includes('cliente')
+	);
+}
+
+export function deriveContactLifecycle(params: {
+	hasWonDeal: boolean;
+	hasOpenDeal: boolean;
+	contactTags: string[];
+	leadScore: number;
+	priorConversationsCount?: number;
+}): ContactLifecycle {
+	const normalizedTags = params.contactTags.map((t) => t.trim().toLowerCase());
+	if (
+		params.hasWonDeal ||
+		normalizedTags.includes('cliente') ||
+		normalizedTags.includes('customer')
+	) {
+		return 'existing_customer';
+	}
+	if (
+		params.hasOpenDeal ||
+		params.leadScore > 0 ||
+		(params.priorConversationsCount ?? 0) > 1
+	) {
+		return 'returning_lead';
+	}
+	return 'new_lead';
 }
 
 export interface QualificationPlan {
@@ -277,6 +335,9 @@ export interface AiProcessorDeps {
 		knowledgeDocs: Array<{ title: string; content: string }>;
 		stages: Array<{ name: string; slug: string; hint: string }>;
 		mediaParts: InboundMediaPart[];
+		contactContext?: AiContactContext;
+		activeEvents?: AiActiveEvent[];
+		timezone?: string;
 	}) => Promise<{ result: InboundAiTurnResult; model: string; usage: AiUsageTokens }>;
 	saveQualification: (orgId: string, plan: QualificationPlan) => Promise<void>;
 	consumeQuota: (params: {
@@ -420,12 +481,13 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 			const admin = getSupabaseAdminClient();
 			if (!admin) return null;
 
-			const [orgRes, convRes, aiRes, msgsRes, pipelinesRes, stagesRes, usageRes] =
+			const nowIso = new Date().toISOString();
+			const [orgRes, convRes, aiRes, msgsRes, pipelinesRes, stagesRes, usageRes, eventsRes] =
 				await Promise.all([
 					admin
 						.from('organizations')
 						.select(
-							'id, name, currency, subscription_status, billing_mode, trial_ends_at, ai_overage_enabled'
+							'id, name, currency, timezone, subscription_status, billing_mode, trial_ends_at, ai_overage_enabled'
 						)
 						.eq('id', orgId)
 						.maybeSingle(),
@@ -459,16 +521,24 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 						.limit(1),
 					admin
 						.from('pipeline_stages')
-						.select('id, pipeline_id, name, slug, position, is_terminal, ai_qualification_hint')
+						.select('id, pipeline_id, name, slug, position, is_terminal, terminal_outcome, ai_qualification_hint')
 						.eq('organization_id', orgId)
 						.order('position', { ascending: true }),
 					admin
 						.from('org_usage_periods')
-						.select('id, used_ai_replies, included_ai_replies')
+						.select('id, used_ai_replies, included_ai_replies, bonus_ai_replies')
 						.eq('organization_id', orgId)
 						.order('period_start', { ascending: false })
 						.limit(1)
-						.maybeSingle()
+						.maybeSingle(),
+					admin
+						.from('workspace_events')
+						.select('title, description, starts_at, ends_at, location_or_url, cta_instructions')
+						.eq('organization_id', orgId)
+						.eq('is_active', true)
+						.gte('ends_at', nowIso)
+						.order('starts_at', { ascending: true })
+						.limit(5)
 				]);
 
 			if (!orgRes.data || !convRes.data || !aiRes.data) {
@@ -478,7 +548,18 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 			const defaultPipelineId =
 				pipelinesRes.data?.[0]?.id ?? stagesRes.data?.[0]?.pipeline_id ?? null;
 
-			const [channelRes, contactRes, dealRes] = await Promise.all([
+			const wonStageIds = (stagesRes.data ?? [])
+				.filter((s) =>
+					isStageWonOutcome({
+						is_terminal: s.is_terminal,
+						terminal_outcome: s.terminal_outcome,
+						slug: s.slug,
+						name: s.name
+					})
+				)
+				.map((s) => s.id);
+
+			const [channelRes, contactRes, dealRes, wonDealRes] = await Promise.all([
 				admin
 					.from('connected_channels')
 					.select('id, external_account_id, platform, status')
@@ -487,7 +568,7 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 					.maybeSingle(),
 				admin
 					.from('contacts')
-					.select('id, name, email, phone')
+					.select('id, name, email, phone, tags, lead_score, lead_summary')
 					.eq('id', convRes.data.contact_id)
 					.eq('organization_id', orgId)
 					.maybeSingle(),
@@ -499,6 +580,16 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 							.eq('pipeline_id', defaultPipelineId)
 							.eq('contact_id', convRes.data.contact_id)
 							.order('created_at', { ascending: false })
+							.limit(1)
+							.maybeSingle()
+					: Promise.resolve({ data: null }),
+				wonStageIds.length > 0
+					? admin
+							.from('deals')
+							.select('id')
+							.eq('organization_id', orgId)
+							.eq('contact_id', convRes.data.contact_id)
+							.in('stage_id', wonStageIds)
 							.limit(1)
 							.maybeSingle()
 					: Promise.resolve({ data: null })
@@ -513,6 +604,15 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 					body: m.body,
 					attachments: parseMessageAttachments(m.attachments)
 				}));
+
+			const activeEvents: AiActiveEvent[] = (eventsRes.data ?? []).map((ev) => ({
+				title: ev.title,
+				description: ev.description,
+				startsAt: ev.starts_at,
+				endsAt: ev.ends_at,
+				locationOrUrl: ev.location_or_url,
+				ctaInstructions: ev.cta_instructions
+			}));
 
 			return {
 				org: {
@@ -539,8 +639,13 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 				contact: contactRes.data ?? null,
 				recentMessages,
 				defaultPipelineId,
-				stages: stagesRes.data ?? [],
+				stages: (stagesRes.data ?? []).map((s) => ({
+					...s,
+					terminal_outcome: s.terminal_outcome as PipelineStage['terminal_outcome']
+				})),
 				latestDeal: dealRes.data ?? null,
+				hasWonDeal: Boolean(wonDealRes.data),
+				activeEvents,
 				usagePeriod: usageRes.data ?? null
 			};
 		},
@@ -632,6 +737,17 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 					})
 					.eq('id', plan.dealUpdate.dealId)
 					.eq('organization_id', orgId);
+
+				if (plan.dealUpdate.stageChanged) {
+					const { queueDealStageConversionEvent } = await import('$lib/server/ads/capi');
+					await queueDealStageConversionEvent({
+						organizationId: orgId,
+						dealId: plan.dealUpdate.dealId,
+						stageId: plan.dealUpdate.stageId
+					}).catch((err) => {
+						console.error('[ai/processor] Error encolando evento CAPI tras calificación:', err);
+					});
+				}
 				return;
 			}
 
@@ -645,21 +761,36 @@ function createDefaultProcessorDeps(): AiProcessorDeps {
 					.limit(1)
 					.maybeSingle();
 
-				await admin.from('deals').insert({
-					organization_id: orgId,
-					pipeline_id: plan.dealInsert.pipelineId,
-					stage_id: plan.dealInsert.stageId,
-					contact_id: plan.dealInsert.contactId,
-					conversation_id: plan.dealInsert.conversationId,
-					title: plan.dealInsert.title,
-					deal_type: plan.dealInsert.dealType,
-					value_cents: plan.dealInsert.valueCents,
-					currency: plan.dealInsert.currency,
-					position: (lastInCol?.position ?? 0) + 1000,
-					last_moved_by: plan.dealInsert.lastMovedBy,
-					ai_last_reason: plan.dealInsert.aiLastReason,
-					qualification_data: (plan.dealInsert.qualificationData ?? {}) as NonNullable<Json>
-				});
+				const { data: insertedDeal } = await admin
+					.from('deals')
+					.insert({
+						organization_id: orgId,
+						pipeline_id: plan.dealInsert.pipelineId,
+						stage_id: plan.dealInsert.stageId,
+						contact_id: plan.dealInsert.contactId,
+						conversation_id: plan.dealInsert.conversationId,
+						title: plan.dealInsert.title,
+						deal_type: plan.dealInsert.dealType,
+						value_cents: plan.dealInsert.valueCents,
+						currency: plan.dealInsert.currency,
+						position: (lastInCol?.position ?? 0) + 1000,
+						last_moved_by: plan.dealInsert.lastMovedBy,
+						ai_last_reason: plan.dealInsert.aiLastReason,
+						qualification_data: (plan.dealInsert.qualificationData ?? {}) as NonNullable<Json>
+					})
+					.select('id')
+					.maybeSingle();
+
+				if (insertedDeal?.id) {
+					const { queueDealStageConversionEvent } = await import('$lib/server/ads/capi');
+					await queueDealStageConversionEvent({
+						organizationId: orgId,
+						dealId: insertedDeal.id,
+						stageId: plan.dealInsert.stageId
+					}).catch((err) => {
+						console.error('[ai/processor] Error encolando evento CAPI al crear oportunidad:', err);
+					});
+				}
 			}
 		},
 
@@ -851,7 +982,8 @@ export async function processAiDebounceJob(
 			ctx.aiSettings.auto_reply_enabled &&
 			!ctx.org.ai_overage_enabled &&
 			ctx.usagePeriod &&
-			ctx.usagePeriod.used_ai_replies >= ctx.usagePeriod.included_ai_replies
+			ctx.usagePeriod.used_ai_replies >=
+				ctx.usagePeriod.included_ai_replies + (ctx.usagePeriod.bonus_ai_replies ?? 0)
 		) {
 			processedMessageId = job.messageId;
 			return { status: 'skipped', reason: 'quota_exhausted' };
@@ -876,6 +1008,30 @@ export async function processAiDebounceJob(
 			limit: 5
 		});
 
+		const currentDealStage = ctx.latestDeal
+			? (ctx.stages.find((s) => s.id === ctx.latestDeal!.stage_id) ?? null)
+			: null;
+		const hasWonDeal = Boolean(
+			ctx.hasWonDeal || (currentDealStage && isStageWonOutcome(currentDealStage))
+		);
+		const hasOpenDeal = Boolean(
+			ctx.latestDeal && currentDealStage && !currentDealStage.is_terminal
+		);
+		const contactContext: AiContactContext | undefined = ctx.contact
+			? {
+					lifecycle: deriveContactLifecycle({
+						hasWonDeal,
+						hasOpenDeal,
+						contactTags: ctx.contact.tags ?? [],
+						leadScore: ctx.contact.lead_score ?? 0
+					}),
+					currentStageName: currentDealStage?.name ?? null,
+					tags: ctx.contact.tags ?? [],
+					leadSummary: ctx.contact.lead_summary ?? null,
+					leadScore: ctx.contact.lead_score ?? 0
+				}
+			: undefined;
+
 		const { result: turn, model, usage } = await deps.generateReply({
 			organizationName: ctx.org.name,
 			businessContext: ctx.aiSettings.business_context,
@@ -889,7 +1045,10 @@ export async function processAiDebounceJob(
 				slug: s.slug,
 				hint: s.ai_qualification_hint
 			})),
-			mediaParts
+			mediaParts,
+			contactContext,
+			activeEvents: (ctx.activeEvents ?? []).slice(0, 5),
+			timezone: ctx.org.timezone || 'America/Mexico_City'
 		});
 
 		const hasAudioTokens = mediaParts.some((p) => p.mimeType.startsWith('audio/'));

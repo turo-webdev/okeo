@@ -5,21 +5,29 @@ import type { KnowledgeUploadedFile } from '$lib/server/ai/knowledge-ingest';
 import { requireMemberForAction } from '$lib/server/crm/actions';
 import {
 	addKnowledgeDocument,
+	createWorkspaceEvent,
 	deleteKnowledgeDocument,
+	deleteWorkspaceEvent,
 	retryKnowledgeDocument,
+	toggleWorkspaceEvent,
 	updateAiMode,
 	updateAiPreferences,
 	updateKnowledgeDocument,
-	updatePipelineQualificationRules
+	updatePipelineQualificationRules,
+	updateStageCapiMappings
 } from '$lib/server/crm/repository';
 import { MAX_UPLOAD_BYTES } from '$lib/server/storage';
 import {
 	addKnowledgeSchema,
+	createWorkspaceEventSchema,
 	deleteKnowledgeSchema,
+	deleteWorkspaceEventSchema,
+	toggleWorkspaceEventSchema,
 	updateAiModeSchema,
 	updateAiPreferencesSchema,
 	updateKnowledgeSchema,
-	updatePipelineRulesSchema
+	updatePipelineRulesSchema,
+	updateStageCapiMappingSchema
 } from '$lib/validation/schemas';
 
 export const actions: Actions = {
@@ -65,9 +73,12 @@ export const actions: Actions = {
 		const fd = await request.formData();
 		const orgId = String(fd.get('organizationId') ?? '');
 		const rules: Record<string, string> = {};
+		const capiMappings: Record<string, string> = {};
 		for (const [k, v] of fd.entries()) {
 			if (k.startsWith('rule_')) {
 				rules[k.slice(5)] = String(v);
+			} else if (k.startsWith('capi_')) {
+				capiMappings[k.slice(5)] = String(v);
 			}
 		}
 		const parsed = updatePipelineRulesSchema.safeParse({ organizationId: orgId, rules });
@@ -75,6 +86,15 @@ export const actions: Actions = {
 			return fail(400, { action: 'updateRules', error: 'Reglas inválidas' });
 		}
 		await updatePipelineQualificationRules(org.id, parsed.data.rules, locals);
+		if (Object.keys(capiMappings).length > 0) {
+			const parsedCapi = updateStageCapiMappingSchema.safeParse({
+				organizationId: orgId,
+				mappings: capiMappings
+			});
+			if (parsedCapi.success) {
+				await updateStageCapiMappings(org.id, parsedCapi.data.mappings, locals);
+			}
+		}
 		return { ok: true, action: 'updateRules' };
 	},
 
@@ -189,6 +209,99 @@ export const actions: Actions = {
 			return fail(400, {
 				action: 'retryKnowledge',
 				error: err instanceof Error ? err.message : 'No se pudo reintentar la indexación'
+			});
+		}
+	},
+
+	createEvent: async ({ request, params, locals }) => {
+		const { user, org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
+		const fd = await request.formData();
+		const parsed = createWorkspaceEventSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			title: fd.get('title'),
+			description: fd.get('description'),
+			locationOrUrl: fd.get('locationOrUrl') ?? '',
+			ctaInstructions: fd.get('ctaInstructions') ?? '',
+			startsAt: fd.get('startsAt'),
+			endsAt: fd.get('endsAt')
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, {
+				action: 'createEvent',
+				error: parsed.success
+					? 'Organización inválida'
+					: (parsed.error.issues[0]?.message ?? 'Revisa los datos del evento')
+			});
+		}
+		try {
+			await createWorkspaceEvent(
+				{
+					organizationId: org.id,
+					createdBy: user.id,
+					title: parsed.data.title,
+					description: parsed.data.description,
+					locationOrUrl: parsed.data.locationOrUrl,
+					ctaInstructions: parsed.data.ctaInstructions,
+					startsAt: parsed.data.startsAt,
+					endsAt: parsed.data.endsAt
+				},
+				locals
+			);
+			return { ok: true, action: 'createEvent' };
+		} catch (err) {
+			return fail(400, {
+				action: 'createEvent',
+				error: err instanceof Error ? err.message : 'No se pudo crear el evento'
+			});
+		}
+	},
+
+	toggleEvent: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
+		const fd = await request.formData();
+		const parsed = toggleWorkspaceEventSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			eventId: fd.get('eventId'),
+			isActive: fd.get('isActive') === 'true'
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, { action: 'toggleEvent', error: 'Evento inválido' });
+		}
+		try {
+			await toggleWorkspaceEvent(
+				{
+					organizationId: org.id,
+					eventId: parsed.data.eventId,
+					isActive: parsed.data.isActive
+				},
+				locals
+			);
+			return { ok: true, action: 'toggleEvent' };
+		} catch (err) {
+			return fail(400, {
+				action: 'toggleEvent',
+				error: err instanceof Error ? err.message : 'No se pudo actualizar el evento'
+			});
+		}
+	},
+
+	deleteEvent: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
+		const fd = await request.formData();
+		const parsed = deleteWorkspaceEventSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			eventId: fd.get('eventId')
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, { action: 'deleteEvent', error: 'Evento inválido' });
+		}
+		try {
+			await deleteWorkspaceEvent(org.id, parsed.data.eventId, locals);
+			return { ok: true, action: 'deleteEvent' };
+		} catch (err) {
+			return fail(400, {
+				action: 'deleteEvent',
+				error: err instanceof Error ? err.message : 'No se pudo eliminar el evento'
 			});
 		}
 	}

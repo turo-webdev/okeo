@@ -50,13 +50,17 @@ export const load: LayoutServerLoad = async ({ params, locals, url }) => {
 	}
 
 	let effectiveRole = matched.role;
+	const billingParam = url.searchParams.get('billing');
 	const sessionId = url.searchParams.get('session_id')?.trim() ?? '';
+	const needsSubReconcile =
+		billingParam === 'success' &&
+		(!matched.stripe_subscription_id || !isOrganizationOnboardingComplete(matched));
+	const needsCreditsReconcile = billingParam === 'credits_success';
 	if (
-		url.searchParams.get('billing') === 'success' &&
+		(needsSubReconcile || needsCreditsReconcile) &&
 		sessionId.startsWith('cs_') &&
 		hasMinRole(effectiveRole, 'admin') &&
-		isStripeConfigured() &&
-		(!matched.stripe_subscription_id || !isOrganizationOnboardingComplete(matched))
+		isStripeConfigured()
 	) {
 		try {
 			const res = await reconcileCheckoutSessionForOrg({
