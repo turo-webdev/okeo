@@ -1,3 +1,4 @@
+import { workspaceViewDependency } from '$lib/client/workspace-dependency';
 import { browser } from '$app/environment';
 import { invalidate } from '$app/navigation';
 import type {
@@ -120,7 +121,7 @@ function revalidateViewInBackground<K extends WorkspaceViewName>(
 				24
 			);
 			if (changed) {
-				await invalidate(`app:view:${orgSlug}:${view}`);
+				await invalidate(workspaceViewDependency(orgSlug, view));
 			}
 		})
 		.catch(() => {
@@ -171,7 +172,7 @@ function revalidateContactInBackground(
 				64
 			);
 			if (changed) {
-				await invalidate(`app:view:${orgSlug}:contact:${contactId}`);
+				await invalidate(workspaceViewDependency(orgSlug, 'contact', contactId));
 			}
 		})
 		.catch(() => {

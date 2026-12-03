@@ -1,3 +1,4 @@
+import { workspaceViewDependency } from '$lib/client/workspace-dependency';
 import { browser } from '$app/environment';
 import { invalidate } from '$app/navigation';
 import type { InboxListPayload } from '$lib/types/workspace-views';
@@ -63,5 +64,5 @@ export async function revalidateInboxPage(
 	_nonce = ''
 ): Promise<void> {
 	clearInboxListCache();
-	await invalidate(`app:view:${orgSlug}:inbox`);
+	await invalidate(workspaceViewDependency(orgSlug, 'inbox'));
 }

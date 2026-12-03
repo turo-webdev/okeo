@@ -268,3 +268,12 @@ Sesión existente comprobada en Safari y API autenticada HTTP200. El reintento r
 | Recuperar corrida autenticada | ✅ | Se conservan once casos y se identifica un fallo de medios para investigar |
 | p50/p95 controlado y volumen representativo | ⬜ | Distinguir latencia real de red/servidor de pausas del navegador |
 | Walkthrough completo y persistencia QA | ⬜ | Confirmar navegación y guardado en la interfaz antes de cerrar la validación |
+
+## Correcciones del walkthrough autenticado
+
+| Hallazgo | Estado | Beneficio / cambio para el usuario |
+| --- | --- | --- |
+| Error 500 al hidratar vistas en el navegador integrado | En validación | Identificadores compartidos `okeo:workspace/...` para abrir Inbox, Pipeline, Contactos, IA y Ajustes sin colisionar con el protocolo `app:` del navegador |
+| Google oculto por la pantalla de acceso anticipado | En validación | Botón Google también disponible en beta; cuenta verificada contra la lista autorizada después del proveedor, incluido el callback OAuth |
+
+La sesión del usuario quedó activa por enlace de correo. El error visual 500 se reprodujo después de renderizar Inbox; la consola señaló `depends()` y se contrastó en el mismo navegador: `app:view:...` arroja Invalid URL, `okeo:workspace/...` se interpreta correctamente. La consulta acotada de logs no recuperó una excepción de servidor para esa recarga. No se trata el error visual como evidencia de un HTTP500 del Worker.

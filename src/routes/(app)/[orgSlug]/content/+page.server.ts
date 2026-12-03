@@ -40,7 +40,7 @@ function resolveSocialChannelForPost(
 }
 
 export const load: PageServerLoad = async ({ parent, url, locals, depends }) => {
-	depends('app:content');
+	depends('okeo:content');
 	const parentData = await parent();
 	if (parentData.accessDenied) {
 		return { denied: true as const };

@@ -53,7 +53,7 @@
 		return subscribeOrgRealtime({
 			organizationId: data.org.id,
 			tables: ['ad_campaigns', 'ad_conversion_events'],
-			onChange: () => void invalidate('app:ads')
+			onChange: () => void invalidate('okeo:ads')
 		});
 	});
 
@@ -134,7 +134,7 @@
 	async function handleCampaignCreated(campaign: AdCampaign) {
 		composing = false;
 		editingDraft = null;
-		await invalidate('app:ads');
+		await invalidate('okeo:ads');
 		selectedCampaignId = campaign.id;
 	}
 
@@ -142,7 +142,7 @@
 		selectedCampaignId = null;
 		editingDraft = null;
 		adsFeedback = { ok: true, text: 'Borrador de campaña eliminado.' };
-		await invalidate('app:ads');
+		await invalidate('okeo:ads');
 	}
 </script>
 
@@ -177,7 +177,7 @@
 					campaignId={selectedCampaignId}
 					{canAct}
 					onBack={() => (selectedCampaignId = null)}
-					onStatusChanged={() => void invalidate('app:ads')}
+					onStatusChanged={() => void invalidate('okeo:ads')}
 					onEditDraft={(draft, sourcePost) => {
 						draftSourcePost = sourcePost ?? null;
 						editingDraft = draft;
@@ -332,7 +332,7 @@
 																		? `${count} campañas sincronizadas.`
 																		: 'Campañas al día.'
 												};
-												await invalidate('app:ads');
+												await invalidate('okeo:ads');
 											} else if (result.type === 'failure') {
 												adsFeedback = {
 													ok: false,

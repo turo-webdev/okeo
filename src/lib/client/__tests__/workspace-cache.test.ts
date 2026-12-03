@@ -152,7 +152,7 @@ describe('workspace-cache SWR and tenant/user isolation', () => {
 
 			await vi.waitFor(() => {
 				expect(bgFetch).toHaveBeenCalledTimes(1);
-				expect(invalidateMock).toHaveBeenCalledWith('app:view:sportika:pipeline');
+				expect(invalidateMock).toHaveBeenCalledWith('okeo:workspace/sportika/pipeline');
 			});
 
 			const refreshed = await loadWorkspaceView({
@@ -397,7 +397,7 @@ describe('workspace-cache SWR and tenant/user isolation', () => {
 			await Promise.all([p1, p2]);
 
 			expect(bgFetch).toHaveBeenCalledTimes(1);
-			expect(invalidateMock).toHaveBeenCalledWith('app:view:okeo-ai:inbox');
+			expect(invalidateMock).toHaveBeenCalledWith('okeo:workspace/okeo-ai/inbox');
 
 			const refreshed = await loadWorkspaceView({
 				fetch: loadFetch,
@@ -452,10 +452,30 @@ it('does not invalidate an equal payload with reordered JSON keys, but publishes
 				)
 		) as typeof fetch;
 		await revalidateWorkspaceViewNow('one', 'workspace', 'contacts', 'revision');
-		expect(invalidateMock).toHaveBeenCalledExactlyOnceWith('app:view:workspace:contacts');
+		expect(invalidateMock).toHaveBeenCalledExactlyOnceWith('okeo:workspace/workspace/contacts');
 		expect((await loadWorkspaceView(params)).contacts[0].name).toBe('Ana actualizada');
 	} finally {
 		globalThis.fetch = original;
 		clearWorkspaceCache();
 	}
+});
+
+
+describe('workspace dependency URL compatibility', () => {
+	it('keeps tenant, view and contact identities distinct without the reserved app protocol', async () => {
+		const { workspaceViewDependency } = await import('$lib/client/workspace-dependency');
+		const keys = [
+			workspaceViewDependency('okeo-ai', 'inbox'),
+			workspaceViewDependency('other-workspace', 'inbox'),
+			workspaceViewDependency('okeo-ai', 'contacts'),
+			workspaceViewDependency('okeo-ai', 'contact', 'contact/one'),
+			workspaceViewDependency('okeo-ai', 'contact', 'contact%2Fone')
+		];
+		expect(new Set(keys).size).toBe(keys.length);
+		for (const key of keys) {
+			const parsed = new URL(key, 'https://app.okeo.ai/okeo-ai/crm/inbox');
+			expect(parsed.protocol).toBe('okeo:');
+			expect(parsed.href).toBe(key);
+		}
+	});
 });

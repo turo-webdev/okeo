@@ -112,7 +112,6 @@
 	$effect(() => {
 		if (
 			typeof window === 'undefined' ||
-			data.betaLocked ||
 			!data.supabaseConfigured ||
 			!data.googleClientId ||
 			!googleButtonEl
@@ -203,6 +202,50 @@
 	<title>Entra a Okeo</title>
 </svelte:head>
 
+{#snippet googleLogin()}
+	{#if data.supabaseConfigured && data.googleClientId && !gisFailed}
+		<div class="mt-8">
+			{#if googlePending}
+				<div class="flex h-11 w-full items-center justify-center rounded-lg border border-border bg-surface text-sm font-medium text-ink-secondary">
+					Iniciando sesión con Google...
+				</div>
+			{:else}
+				<div class="relative min-h-[44px] w-full">
+					{#if !gisReady}
+						<div
+							aria-hidden="true"
+							class="flex h-11 w-full items-center justify-center gap-2.5 rounded-lg border border-border bg-canvas text-sm font-medium text-ink-secondary"
+						>
+							<span class="font-semibold">G</span>
+							<span>Continuar con Google</span>
+						</div>
+					{/if}
+					<div
+						bind:this={googleButtonEl}
+						class="flex w-full justify-center {gisReady ? '' : 'sr-only'}"
+					></div>
+				</div>
+			{/if}
+		</div>
+	{:else}
+		<form
+			method="POST"
+			action="?/googleOAuth"
+			use:enhance
+			class="mt-8"
+		>
+			<input type="hidden" name="next" value={data.nextPath} />
+			<button
+				type="submit"
+				class="flex h-11 w-full items-center justify-center gap-2.5 rounded-lg border border-border bg-canvas text-sm font-medium text-ink transition-colors hover:bg-surface"
+			>
+				<span class="font-semibold" aria-hidden="true">G</span>
+				<span>Continuar con Google</span>
+			</button>
+		</form>
+	{/if}
+{/snippet}
+
 <div class="flex min-h-dvh flex-col bg-canvas px-6 py-7 text-ink sm:px-10">
 	<header>
 		<a href={data.marketingHomeUrl} class="inline-flex items-center">
@@ -221,6 +264,9 @@
 			<p class="mt-2 text-sm leading-relaxed text-ink-secondary">
 				Estamos terminando pruebas privadas con los primeros negocios. Déjanos tus datos en la lista de espera para darte acceso prioritario.
 			</p>
+
+			{@render googleLogin()}
+			<p class="mt-2 text-xs text-ink-secondary">Si ya tienes acceso, continúa con tu cuenta de Google autorizada.</p>
 
 			<a
 				href={waitlistHref}
@@ -303,47 +349,7 @@
 			<h1 class="text-[32px] font-semibold tracking-tight text-ink">Entra a Okeo.</h1>
 			<p class="mt-2 text-sm text-ink-secondary">Tu trabajo, en un solo lugar.</p>
 
-			{#if data.supabaseConfigured && data.googleClientId && !gisFailed}
-				<div class="mt-8">
-					{#if googlePending}
-						<div class="flex h-11 w-full items-center justify-center rounded-lg border border-border bg-surface text-sm font-medium text-ink-secondary">
-							Iniciando sesión con Google...
-						</div>
-					{:else}
-						<div class="relative min-h-[44px] w-full">
-							{#if !gisReady}
-								<div
-									aria-hidden="true"
-									class="flex h-11 w-full items-center justify-center gap-2.5 rounded-lg border border-border bg-canvas text-sm font-medium text-ink-secondary"
-								>
-									<span class="font-semibold">G</span>
-									<span>Continuar con Google</span>
-								</div>
-							{/if}
-							<div
-								bind:this={googleButtonEl}
-								class="flex w-full justify-center {gisReady ? '' : 'sr-only'}"
-							></div>
-						</div>
-					{/if}
-				</div>
-			{:else}
-				<form
-					method="POST"
-					action="?/googleOAuth"
-					use:enhance
-					class="mt-8"
-				>
-					<input type="hidden" name="next" value={data.nextPath} />
-					<button
-						type="submit"
-						class="flex h-11 w-full items-center justify-center gap-2.5 rounded-lg border border-border bg-canvas text-sm font-medium text-ink transition-colors hover:bg-surface"
-					>
-						<span class="font-semibold" aria-hidden="true">G</span>
-						<span>Continuar con Google</span>
-					</button>
-				</form>
-			{/if}
+			{@render googleLogin()}
 
 			<div class="my-6 flex items-center gap-3 text-xs text-ink-muted">
 				<div class="h-px flex-1 bg-border"></div>

@@ -114,19 +114,14 @@ export const actions: Actions = {
 		return { sent: true, email: parsed.data.email };
 	},
 
-	googleOAuth: async ({ request, locals, url, cookies }) => {
+	googleOAuth: async ({ request, locals, url }) => {
 		if (!locals.supabase) {
 			return fail(503, { error: 'Autenticación no configurada en este servidor.' });
 		}
 		const fd = await request.formData();
 		const rawNext = fd.get('next') ?? url.searchParams.get('next');
-		const nextPath = resolveSafeNextPath(typeof rawNext === 'string' ? rawNext : null);
-		const allowed = await hasBetaAccessGrant({ cookies, nextPath });
-		if (!allowed) {
-			return fail(403, {
-				error: 'Okeo está en acceso anticipado. Únete a la lista de espera en okeo.ai.'
-			});
-		}
+		// Google identifies the account first. The callback verifies beta access
+		// against that validated email before redirecting into the app.
 
 		const redirectTo = buildCallbackUrl(url, rawNext);
 		const { data, error } = await locals.supabase.auth.signInWithOAuth({

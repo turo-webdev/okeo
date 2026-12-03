@@ -12,7 +12,7 @@ import { redirect } from '@sveltejs/kit';
 import type { LayoutServerLoad } from './$types';
 
 export const load: LayoutServerLoad = async ({ params, locals, url, cookies, depends }) => {
-	depends('app:workspace-layout');
+	depends('okeo:workspace-layout');
 	const auth = await locals.safeGetAuth();
 	if (auth.authMode !== 'supabase' || !auth.userId) {
 		const nextPath = `${url.pathname}${url.search}`;

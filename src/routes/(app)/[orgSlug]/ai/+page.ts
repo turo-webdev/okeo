@@ -1,8 +1,9 @@
+import { workspaceViewDependency } from '$lib/client/workspace-dependency';
 import { loadWorkspaceView } from '$lib/client/workspace-cache';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ url, params, parent, fetch, depends }) => {
-	depends(`app:view:${params.orgSlug}:ai`);
+	depends(workspaceViewDependency(params.orgSlug, 'ai'));
 	const parentData = await parent();
 	if (parentData.accessDenied) return { denied: true as const };
 

@@ -49,7 +49,7 @@ import { z } from 'zod';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ parent, url, locals, depends }) => {
-	depends('app:ads');
+	depends('okeo:ads');
 	const parentData = await parent();
 	if (parentData.accessDenied) {
 		return { denied: true as const };

@@ -1,9 +1,10 @@
+import { workspaceViewDependency } from '$lib/client/workspace-dependency';
 import { loadInboxList } from '$lib/client/inbox-data';
 import type { InboxViewPayload } from '$lib/types/workspace-views';
 import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ url, params, parent, fetch, depends }) => {
-	depends(`app:view:${params.orgSlug}:inbox`);
+	depends(workspaceViewDependency(params.orgSlug, 'inbox'));
 	const parentData = await parent();
 	if (parentData.accessDenied) return { denied: true as const };
 	const viewMode =

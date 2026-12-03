@@ -72,7 +72,7 @@
 		return subscribeOrgRealtime({
 			organizationId: data.org.id,
 			tables: ['content_posts', 'media_assets'],
-			onChange: () => void invalidate('app:content')
+			onChange: () => void invalidate('okeo:content')
 		});
 	});
 
@@ -149,7 +149,7 @@
 				}
 			}
 
-			await invalidate('app:content');
+			await invalidate('okeo:content');
 
 			if (uploadedCount > 0 && errors.length === 0) {
 				const savedBytes = Math.max(0, totalOriginalBytes - totalFinalBytes);
@@ -211,7 +211,7 @@
 							: `Publicación programada para el ${summary} (${tz}).`
 			};
 		}
-		await invalidate('app:content');
+		await invalidate('okeo:content');
 		if (!data.denied) {
 			const nextTab = post.status === 'draft' ? 'drafts' : 'calendar';
 			if (data.activeTab !== nextTab) {
@@ -223,7 +223,7 @@
 	async function handleComposerDeleted() {
 		composing = false;
 		editingPost = null;
-		await invalidate('app:content');
+		await invalidate('okeo:content');
 	}
 </script>
 
@@ -253,7 +253,7 @@
 											? `${count} publicaciones sincronizadas desde tus redes.`
 											: 'Calendario al día.'
 							};
-							await invalidate('app:content');
+							await invalidate('okeo:content');
 						} else if (result.type === 'failure') {
 							contentFeedback = {
 								ok: false,
@@ -299,7 +299,7 @@
 					}}
 					onSaved={handleComposerSaved}
 					onDeleted={handleComposerDeleted}
-					onMediaUploaded={() => void invalidate('app:content')}
+					onMediaUploaded={() => void invalidate('okeo:content')}
 				/>
 			{:else if data.activeTab === 'drafts'}
 				<!-- Borradores / Sin programar (Frame 24) -->
@@ -414,7 +414,7 @@
 												contentFeedback = null;
 												return async ({ result }) => {
 													if (result.type === 'success') {
-														await invalidate('app:content');
+														await invalidate('okeo:content');
 													} else if (result.type === 'failure') {
 														contentFeedback = {
 															ok: false,
@@ -574,7 +574,7 @@
 													return async ({ result }) => {
 														if (result.type === 'success') {
 															mediaFeedback = { ok: true, text: 'Archivo eliminado de Medios.' };
-															await invalidate('app:content');
+															await invalidate('okeo:content');
 														} else if (result.type === 'failure') {
 															mediaFeedback = {
 																ok: false,

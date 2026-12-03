@@ -1,9 +1,10 @@
+import { workspaceViewDependency } from '$lib/client/workspace-dependency';
 import { error } from '@sveltejs/kit';
 import type { PageLoad } from './$types';
 import { loadContactDetailView } from '$lib/client/workspace-cache';
 
 export const load: PageLoad = async ({ params, parent, fetch, depends }) => {
-	depends(`app:view:${params.orgSlug}:contact:${params.id}`);
+	depends(workspaceViewDependency(params.orgSlug, 'contact', params.id));
 	const parentData = await parent();
 	if (parentData.accessDenied) return { denied: true as const };
 

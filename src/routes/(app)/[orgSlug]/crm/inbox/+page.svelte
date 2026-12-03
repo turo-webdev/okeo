@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { workspaceViewDependency } from '$lib/client/workspace-dependency';
 	import { untrack } from 'svelte';
 	import { goto, invalidate } from '$app/navigation';
 	import { clearInboxListCache, revalidateInboxPage } from '$lib/client/inbox-data';
@@ -257,7 +258,7 @@
 			onChange: (change) => {
 				if (data.denied) return;
 				markWorkspaceViewsStale(data.org.slug, ['contacts', 'pipeline', 'ai']);
-				if (change.tables.includes('connected_channels')) void invalidate('app:workspace-layout');
+				if (change.tables.includes('connected_channels')) void invalidate('okeo:workspace-layout');
 				const catchup = change.tables.length === 0;
 				const contextChanged =
 					catchup ||
@@ -278,7 +279,7 @@
 						void refreshMessages();
 				}
 				clearInboxListCache();
-				void invalidate(`app:view:${data.org.slug}:inbox`);
+				void invalidate(workspaceViewDependency(data.org.slug, 'inbox'));
 			}
 		});
 	});

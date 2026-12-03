@@ -1,8 +1,9 @@
+import { workspaceViewDependency } from '$lib/client/workspace-dependency';
 import type { PageLoad } from './$types';
 import { loadWorkspaceView } from '$lib/client/workspace-cache';
 
 export const load: PageLoad = async ({ params, parent, fetch, depends }) => {
-	depends(`app:view:${params.orgSlug}:contacts`);
+	depends(workspaceViewDependency(params.orgSlug, 'contacts'));
 	const parentData = await parent();
 	if (parentData.accessDenied) return { denied: true as const };
 
