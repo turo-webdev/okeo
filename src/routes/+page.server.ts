@@ -19,6 +19,8 @@ export const load: PageServerLoad = async ({ url, locals }) => {
 	}
 
 	return {
-		waitlistMode: isPrivateBetaEnabled()
+		waitlistMode: isPrivateBetaEnabled(),
+		trackingPublicKey: publicEnv.PUBLIC_OKEO_TRACKING_KEY?.trim() || null,
+		firstPartyScriptUrl: publicEnv.PUBLIC_OKEO_FIRST_PARTY_SCRIPT_URL?.trim() || null
 	};
 };

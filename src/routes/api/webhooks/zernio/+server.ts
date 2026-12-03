@@ -12,10 +12,13 @@ import {
 } from '$lib/server/channels/zernio';
 import {
 	attributeConversationFromReferral,
+	findMatchingCommentAutomation,
+	incrementCommentAutomationTrigger,
 	ingestExternalEchoMessage,
 	ingestInboundComment,
 	ingestInboundReview,
 	ingestInboundWebhookMessage,
+	ingestWebLeadFromWebhook,
 	markChannelDisconnectedByExternalId,
 	releaseZernioWebhookEvent,
 	tryClaimZernioWebhookEvent,
@@ -24,7 +27,11 @@ import {
 	updateMessageDeliveryStatus
 } from '$lib/server/crm/repository';
 import { getRequestId, logEvent } from '$lib/server/observability';
-import { enqueueAiDebounceJob } from '$lib/server/queue/producer';
+import {
+	enqueueAiDebounceJob,
+	enqueueCommentAiJob,
+	enqueueReviewAiJob
+} from '$lib/server/queue/producer';
 
 export const POST: RequestHandler = async ({ request, locals, platform }) => {
 	const startedAt = Date.now();
@@ -162,7 +169,20 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 				externalThreadId: event.externalThreadId,
 				referralAdId: event.referralAdId,
 				referralPostId: event.referralPostId,
-				referralTitle: event.referralTitle
+				referralTitle: event.referralTitle,
+				referralCtwaClid: event.referralCtwaClid,
+				referralSourceUrl: event.referralSourceUrl
+			});
+		} else if (event.type === 'lead.received') {
+			await ingestWebLeadFromWebhook({
+				profileId: event.profileId,
+				email: event.leadEmail,
+				phone: event.leadPhone,
+				name: event.leadName,
+				sourceUrl: event.leadSourceUrl,
+				visitorId: event.leadVisitorId,
+				clickIds: event.leadClickIds,
+				utm: event.leadUtm
 			});
 		} else if (
 			event.type === 'comment.received' &&
@@ -177,7 +197,7 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 				event.platform === 'linkedin'
 					? event.platform
 					: 'instagram';
-			await ingestInboundComment({
+			const commentResult = await ingestInboundComment({
 				externalAccountId: event.externalAccountId,
 				externalCommentId: event.externalCommentId,
 				externalPostId: event.externalPostId,
@@ -186,8 +206,68 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 				authorHandle: event.authorHandle ?? '',
 				body: event.body ?? ''
 			});
+			let handledByStaticAutomation = false;
+			if (
+				commentResult &&
+				!commentResult.deduplicated &&
+				event.externalPostId &&
+				(commentPlatform === 'instagram' || commentPlatform === 'facebook')
+			) {
+				try {
+					const matchedRule = await findMatchingCommentAutomation({
+						organizationId: commentResult.organizationId,
+						externalAccountId: event.externalAccountId,
+						externalPostId: event.externalPostId,
+						commentBody: event.body ?? ''
+					});
+					if (matchedRule) {
+						handledByStaticAutomation = true;
+						const provider = getChannelProvider();
+						await provider.sendPrivateReplyToComment({
+							externalAccountId: event.externalAccountId,
+							externalPostId: event.externalPostId,
+							externalCommentId: event.externalCommentId,
+							message: matchedRule.dm_message,
+							buttons: matchedRule.dm_buttons.map((b) => ({
+								type: 'url' as const,
+								title: b.title,
+								url: b.url
+							}))
+						});
+						if (matchedRule.public_reply.trim()) {
+							await provider
+								.replyToComment({
+									externalAccountId: event.externalAccountId,
+									externalPostId: event.externalPostId,
+									externalCommentId: event.externalCommentId,
+									message: matchedRule.public_reply,
+									idempotencyKey: `cmt-auto-${matchedRule.id}-${event.externalCommentId}`
+								})
+								.catch(() => {});
+						}
+						await incrementCommentAutomationTrigger(commentResult.organizationId, matchedRule.id);
+					}
+				} catch (autoErr) {
+					logEvent('warn', 'webhook.zernio.comment_automation_failed', {
+						requestId,
+						externalAccountId: event.externalAccountId,
+						externalCommentId: event.externalCommentId,
+						error: autoErr instanceof Error ? autoErr.message : String(autoErr)
+					});
+				}
+			}
+			if (commentResult && !commentResult.deduplicated && !handledByStaticAutomation) {
+				await enqueueCommentAiJob(
+					{
+						type: 'comment_ai_reply',
+						organizationId: commentResult.organizationId,
+						commentId: commentResult.id
+					},
+					{ platform }
+				);
+			}
 		} else if (event.type === 'review.new' && event.externalReviewId) {
-			await ingestInboundReview({
+			const reviewResult = await ingestInboundReview({
 				externalAccountId: event.externalAccountId,
 				externalReviewId: event.externalReviewId,
 				providerPlatform: event.platform === 'facebook' ? 'facebook' : 'google',
@@ -195,6 +275,16 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 				rating: event.rating ?? 5,
 				body: event.body ?? ''
 			});
+			if (reviewResult && !reviewResult.deduplicated) {
+				await enqueueReviewAiJob(
+					{
+						type: 'review_ai_reply',
+						organizationId: reviewResult.organizationId,
+						reviewId: reviewResult.id
+					},
+					{ platform }
+				);
+			}
 		}
 	} catch (err) {
 		if (eventId) {

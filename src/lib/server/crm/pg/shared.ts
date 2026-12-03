@@ -4,13 +4,18 @@ import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import { isUuid, UUID_REGEX } from '$lib/server/ids';
 import type { Database } from '$lib/types/database.types';
 import { formatPlatformLabel } from '$lib/utils/format';
+import { DEFAULT_DM_REPLY_VARIATIONS } from '$lib/types/domain';
 import type {
 	AdCampaign,
 	AdCampaignPlatform,
 	AdCapiDestination,
 	AdConversionEvent,
+	AdSalesSource,
+	AdTrackingSite,
 	AdsPlatform,
 	AiSettings,
+	AttributionData,
+	CapiActionSource,
 	CapiConversionStatus,
 	CapiEventName,
 	CommentPlatform,
@@ -37,7 +42,9 @@ import type {
 	Profile,
 	PublicComment,
 	Review,
+	SalesSourceType,
 	TimelineEvent,
+	TrackingSiteMode,
 	WorkspaceEvent
 } from '$lib/types/domain';
 
@@ -287,6 +294,11 @@ export function mapChannel(row: Tables['connected_channels']['Row']): ConnectedC
 	};
 }
 
+function parseAttributionJson(raw: unknown): AttributionData {
+	if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
+	return raw as AttributionData;
+}
+
 export function mapContact(row: Tables['contacts']['Row']): Contact {
 	const step = formatNextStepLabel(row.next_step_at);
 	return {
@@ -306,6 +318,7 @@ export function mapContact(row: Tables['contacts']['Row']): Contact {
 		next_step_title: row.next_step_title,
 		next_step_at_label: step.label,
 		next_step_overdue: step.overdue,
+		attribution: parseAttributionJson(row.attribution),
 		created_at: row.created_at,
 		updated_at: row.updated_at
 	};
@@ -335,11 +348,19 @@ export function mapConversation(row: Tables['conversations']['Row']): Conversati
 		assigned_to: row.assigned_to,
 		needs_reply: row.needs_reply,
 		ai_paused: row.ai_paused,
+		ai_paused_at: row.ai_paused_at ?? null,
+		ai_pause_source: (row.ai_pause_source as Conversation['ai_pause_source']) ?? null,
+		last_human_reply_at: row.last_human_reply_at ?? null,
+		ai_conversation_phase:
+			(row.ai_conversation_phase as Conversation['ai_conversation_phase']) ?? 'greeting',
+		ai_consecutive_repair_count: row.ai_consecutive_repair_count ?? 0,
 		ai_handoff_reason: row.ai_handoff_reason,
 		ai_reply_count: row.ai_reply_count,
 		ai_processing_locked_until: row.ai_processing_locked_until,
 		last_processed_inbound_message_id: row.last_processed_inbound_message_id,
 		last_inbound_at: row.last_inbound_at,
+		followup_sent_at: row.followup_sent_at ?? null,
+		followup_count: row.followup_count ?? 0,
 		last_message_preview: row.last_message_preview,
 		last_message_at: row.last_message_at,
 		display_time: formatDisplayTime(row.last_message_at),
@@ -349,6 +370,7 @@ export function mapConversation(row: Tables['conversations']['Row']): Conversati
 		source_comment_id: row.source_comment_id ?? null,
 		origin_type: (row.origin_type as Conversation['origin_type']) ?? 'direct',
 		origin_label: row.origin_label ?? null,
+		attribution: parseAttributionJson(row.attribution),
 		created_at: row.created_at,
 		updated_at: row.updated_at
 	};
@@ -506,6 +528,12 @@ export function mapPublicComment(row: Tables['public_comments']['Row']): PublicC
 		public_replied_at: row.public_replied_at,
 		status: row.status as PublicComment['status'],
 		assigned_to: row.assigned_to,
+		ai_intent: (row.ai_intent as PublicComment['ai_intent']) ?? null,
+		ai_sentiment: (row.ai_sentiment as PublicComment['ai_sentiment']) ?? null,
+		ai_safety_risk: (row.ai_safety_risk as PublicComment['ai_safety_risk']) ?? null,
+		ai_suggested_reply: row.ai_suggested_reply ?? null,
+		ai_suggested_dm: row.ai_suggested_dm ?? null,
+		ai_replied: row.ai_replied ?? false,
 		is_demo: row.is_demo,
 		created_at: row.created_at,
 		updated_at: row.updated_at
@@ -526,6 +554,8 @@ export function mapReview(row: Tables['reviews']['Row']): Review {
 		reply_status: row.reply_status as Review['reply_status'],
 		replied_at: row.replied_at,
 		replied_by: row.replied_by,
+		ai_suggested_reply: row.ai_suggested_reply ?? null,
+		ai_replied: row.ai_replied ?? false,
 		is_demo: row.is_demo,
 		created_at: row.created_at,
 		updated_at: row.updated_at
@@ -594,6 +624,10 @@ export function mapAdConversionEvent(
 		ad_campaign_id: row.ad_campaign_id,
 		event_id: row.event_id,
 		event_name: row.event_name as CapiEventName,
+		action_source: ((row.action_source as CapiActionSource | undefined) ?? 'crm'),
+		match_signals: Array.isArray(row.match_signals)
+			? row.match_signals.filter((s): s is string => typeof s === 'string')
+			: [],
 		value_cents: row.value_cents,
 		currency: row.currency,
 		status: row.status as CapiConversionStatus,
@@ -603,6 +637,49 @@ export function mapAdConversionEvent(
 		error_detail: row.error_detail,
 		sent_at: row.sent_at,
 		created_at: row.created_at
+	};
+}
+
+export function mapAdTrackingSite(row: Tables['ad_tracking_sites']['Row']): AdTrackingSite {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		mode: row.mode as TrackingSiteMode,
+		domain: row.domain,
+		allowed_domains: row.allowed_domains ?? [],
+		public_key: row.public_key,
+		zernio_site_id: row.zernio_site_id,
+		zernio_site_key: row.zernio_site_key,
+		custom_hostname: row.custom_hostname,
+		custom_hostname_status:
+			(row.custom_hostname_status as AdTrackingSite['custom_hostname_status']) ?? null,
+		dns_cname_name: row.dns_cname_name,
+		dns_cname_target: row.dns_cname_target,
+		install_snippet: row.install_snippet,
+		setup_status: (row.setup_status as AdTrackingSite['setup_status']) ?? 'pending',
+		checks: Array.isArray(row.checks) ? (row.checks as AdTrackingSite['checks']) : [],
+		capture_forms: row.capture_forms,
+		is_active: row.is_active,
+		created_at: row.created_at,
+		updated_at: row.updated_at
+	};
+}
+
+export function mapAdSalesSource(row: Tables['ad_sales_sources']['Row']): AdSalesSource {
+	return {
+		id: row.id,
+		organization_id: row.organization_id,
+		source_type: row.source_type as SalesSourceType,
+		label: row.label,
+		external_account_id: row.external_account_id,
+		webhook_token_prefix: row.webhook_token_prefix,
+		is_active: row.is_active,
+		metadata:
+			typeof row.metadata === 'object' && row.metadata !== null && !Array.isArray(row.metadata)
+				? (row.metadata as Record<string, unknown>)
+				: {},
+		created_at: row.created_at,
+		updated_at: row.updated_at
 	};
 }
 
@@ -634,6 +711,38 @@ export function mapAiSettings(row: Tables['ai_settings']['Row']): AiSettings {
 		tone: row.tone as AiSettings['tone'],
 		handoff_rules: row.handoff_rules,
 		max_ai_replies_per_thread: row.max_ai_replies_per_thread,
+		bot_goal: row.bot_goal as AiSettings['bot_goal'],
+		offer_type: row.offer_type as AiSettings['offer_type'],
+		primary_cta_url: row.primary_cta_url,
+		handoff_message: row.handoff_message,
+		auto_resume_after_hours: row.auto_resume_after_hours,
+		auto_resume_after_human_hours: row.auto_resume_after_human_hours,
+		assistant_name: row.assistant_name ?? '',
+		disclose_ai_identity: row.disclose_ai_identity ?? false,
+		interactive_buttons_enabled: row.interactive_buttons_enabled ?? true,
+		followup_enabled: row.followup_enabled ?? false,
+		followup_delay_hours: row.followup_delay_hours ?? 6,
+		followup_message: row.followup_message ?? '',
+		comment_ai_mode: (row.comment_ai_mode as AiSettings['comment_ai_mode']) ?? 'copilot',
+		comment_personality:
+			(row.comment_personality as AiSettings['comment_personality']) ?? 'friendly',
+		comment_dm_handoff_enabled: row.comment_dm_handoff_enabled ?? true,
+		comment_dm_reply_variations:
+			Array.isArray(row.comment_dm_reply_variations) &&
+			row.comment_dm_reply_variations.length > 0
+				? row.comment_dm_reply_variations
+				: [...DEFAULT_DM_REPLY_VARIATIONS],
+		comment_auto_reply_positive: row.comment_auto_reply_positive ?? true,
+		comment_auto_reply_playful: row.comment_auto_reply_playful ?? true,
+		comment_negative_policy:
+			(row.comment_negative_policy as AiSettings['comment_negative_policy']) ?? 'empathy_to_dm',
+		review_ai_mode: (row.review_ai_mode as AiSettings['review_ai_mode']) ?? 'copilot',
+		copywriter_style:
+			(row.copywriter_style as AiSettings['copywriter_style']) ?? 'conversational',
+		copywriter_instructions: row.copywriter_instructions ?? '',
+		ads_focus_goal:
+			(row.ads_focus_goal as AiSettings['ads_focus_goal']) ?? 'messages',
+		ads_instructions: row.ads_instructions ?? '',
 		updated_at: row.updated_at
 	};
 }

@@ -392,8 +392,12 @@ export async function pgSendManualMessage(
 		.from('conversations')
 		.update({
 			ai_paused: true,
+			ai_paused_at: nowIso,
+			ai_pause_source: 'manual_human',
+			last_human_reply_at: nowIso,
 			ai_handoff_reason: 'Intervención humana en Inbox',
 			ai_reply_count: 0,
+			ai_consecutive_repair_count: 0,
 			needs_reply: false,
 			unread_count: 0,
 			last_message_preview: previewText,
@@ -468,8 +472,14 @@ export async function pgUpdateConversationState(
 	}
 	if (params.aiPaused !== undefined) {
 		patch.ai_paused = params.aiPaused;
-		if (!params.aiPaused) {
+		if (params.aiPaused) {
+			patch.ai_paused_at = new Date().toISOString();
+			patch.ai_pause_source = 'manual_human';
+		} else {
+			patch.ai_paused_at = null;
+			patch.ai_pause_source = null;
 			patch.ai_reply_count = 0;
+			patch.ai_consecutive_repair_count = 0;
 			patch.ai_handoff_reason = null;
 		}
 	}

@@ -1,14 +1,43 @@
 import { getChannelProvider } from '$lib/server/channels/zernio';
 import type {
+	SendConversionEventItem,
 	SendConversionEventsInput,
 	SendConversionEventsResult
 } from '$lib/server/channels/provider';
 import { UUID_REGEX } from '$lib/server/ids';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { Database, Json } from '$lib/types/database.types';
-import type { CapiConversionStatus, CapiEventName } from '$lib/types/domain';
+import type {
+	AttributionData,
+	CapiActionSource,
+	CapiConversionStatus,
+	CapiEventName
+} from '$lib/types/domain';
+import { extractClickIdsFromAttribution, mergeAttributionData } from './attribution';
 
 export type DispatchableCapiEventName = 'Lead' | 'QualifiedLead' | 'Purchase';
+
+const CTWA_ATTRIBUTION_WINDOW_MS = 7 * 86400_000;
+
+export interface EventAttributionPayload {
+	email?: string;
+	phone?: string;
+	firstName?: string;
+	lastName?: string;
+	sourceUrl?: string;
+	ipAddress?: string;
+	userAgent?: string;
+	visitorId?: string;
+	ctwaClid?: string;
+	clickIds?: {
+		fbc?: string;
+		fbp?: string;
+		gclid?: string;
+		gbraid?: string;
+		wbraid?: string;
+		ttclid?: string;
+	};
+}
 
 export function buildCapiEventId(dealId: string, stageSlug: string): string {
 	return `okeo_${dealId}_${stageSlug}`;
@@ -38,6 +67,31 @@ function splitContactName(fullName: string | null | undefined): {
 	};
 }
 
+function isWithinCtwaWindow(capturedAtIso: string | undefined): boolean {
+	if (!capturedAtIso) return true;
+	const ts = Date.parse(capturedAtIso);
+	if (Number.isNaN(ts)) return true;
+	return Date.now() - ts <= CTWA_ATTRIBUTION_WINDOW_MS;
+}
+
+export function computeMatchSignals(
+	user: SendConversionEventItem['user'],
+	ctwaClid?: string
+): string[] {
+	const signals: string[] = [];
+	if (user.email) signals.push('email');
+	if (user.phone) signals.push('phone');
+	if (ctwaClid) signals.push('ctwa_clid');
+	if (user.visitorId) signals.push('visitor_id');
+	if (user.clickIds?.fbc) signals.push('fbc');
+	if (user.clickIds?.fbp) signals.push('fbp');
+	if (user.clickIds?.gclid) signals.push('gclid');
+	if (user.clickIds?.gbraid) signals.push('gbraid');
+	if (user.clickIds?.wbraid) signals.push('wbraid');
+	if (user.clickIds?.ttclid) signals.push('ttclid');
+	return signals;
+}
+
 export interface LoadedCapiContext {
 	event: {
 		id: number;
@@ -47,6 +101,8 @@ export interface LoadedCapiContext {
 		ad_campaign_id: string | null;
 		event_id: string;
 		event_name: CapiEventName;
+		action_source?: CapiActionSource;
+		attribution_payload?: EventAttributionPayload;
 		value_cents: number;
 		currency: string;
 		status: CapiConversionStatus;
@@ -62,7 +118,9 @@ export interface LoadedCapiContext {
 		name: string;
 		email: string | null;
 		phone: string | null;
+		attribution?: AttributionData;
 	} | null;
+	conversationAttribution?: AttributionData | null;
 	destinations: Array<{
 		id: string;
 		platform: string;
@@ -79,6 +137,7 @@ export interface LoadedCapiContext {
 export interface CapiStatusPatch {
 	status: CapiConversionStatus;
 	destinationResults?: SendConversionEventsResult['destinations'];
+	matchSignals?: string[];
 	errorDetail?: string | null;
 	sentAt?: string | null;
 }
@@ -96,6 +155,11 @@ export interface CapiProcessorDeps {
 	sendConversionEvents: (input: SendConversionEventsInput) => Promise<SendConversionEventsResult>;
 }
 
+function parseJsonObject<T>(val: unknown): T | undefined {
+	if (typeof val !== 'object' || val === null || Array.isArray(val)) return undefined;
+	return val as T;
+}
+
 function createDefaultCapiDeps(): CapiProcessorDeps {
 	return {
 		async loadContext(organizationId, conversionEventId) {
@@ -110,7 +174,7 @@ function createDefaultCapiDeps(): CapiProcessorDeps {
 				.maybeSingle();
 			if (!evRow) return null;
 
-			const [orgRes, destRes, contactRes, campaignRes] = await Promise.all([
+			const [orgRes, destRes, contactRes, campaignRes, dealConvRes] = await Promise.all([
 				admin
 					.from('organizations')
 					.select('id, zernio_profile_id, currency')
@@ -124,7 +188,7 @@ function createDefaultCapiDeps(): CapiProcessorDeps {
 				evRow.contact_id
 					? admin
 							.from('contacts')
-							.select('id, name, email, phone')
+							.select('id, name, email, phone, attribution')
 							.eq('organization_id', organizationId)
 							.eq('id', evRow.contact_id)
 							.maybeSingle()
@@ -136,10 +200,40 @@ function createDefaultCapiDeps(): CapiProcessorDeps {
 							.eq('organization_id', organizationId)
 							.eq('id', evRow.ad_campaign_id)
 							.maybeSingle()
+					: Promise.resolve({ data: null }),
+				evRow.deal_id
+					? admin
+							.from('deals')
+							.select('conversation_id')
+							.eq('organization_id', organizationId)
+							.eq('id', evRow.deal_id)
+							.maybeSingle()
 					: Promise.resolve({ data: null })
 			]);
 
 			if (!orgRes.data) return null;
+
+			let conversationAttribution: AttributionData | null = null;
+			const convId = dealConvRes.data?.conversation_id;
+			if (convId) {
+				const { data: convRow } = await admin
+					.from('conversations')
+					.select('attribution')
+					.eq('organization_id', organizationId)
+					.eq('id', convId)
+					.maybeSingle();
+				conversationAttribution = parseJsonObject<AttributionData>(convRow?.attribution) ?? null;
+			} else if (evRow.contact_id) {
+				const { data: convRow } = await admin
+					.from('conversations')
+					.select('attribution')
+					.eq('organization_id', organizationId)
+					.eq('contact_id', evRow.contact_id)
+					.order('last_message_at', { ascending: false })
+					.limit(1)
+					.maybeSingle();
+				conversationAttribution = parseJsonObject<AttributionData>(convRow?.attribution) ?? null;
+			}
 
 			return {
 				event: {
@@ -150,6 +244,8 @@ function createDefaultCapiDeps(): CapiProcessorDeps {
 					ad_campaign_id: evRow.ad_campaign_id,
 					event_id: evRow.event_id,
 					event_name: evRow.event_name as CapiEventName,
+					action_source: (evRow.action_source as CapiActionSource | undefined) ?? 'crm',
+					attribution_payload: parseJsonObject<EventAttributionPayload>(evRow.attribution_payload),
 					value_cents: evRow.value_cents,
 					currency: evRow.currency,
 					status: evRow.status as CapiConversionStatus,
@@ -165,9 +261,11 @@ function createDefaultCapiDeps(): CapiProcessorDeps {
 							id: contactRes.data.id,
 							name: contactRes.data.name,
 							email: contactRes.data.email,
-							phone: contactRes.data.phone
+							phone: contactRes.data.phone,
+							attribution: parseJsonObject<AttributionData>(contactRes.data.attribution)
 						}
 					: null,
+				conversationAttribution,
 				destinations: destRes.data ?? [],
 				campaign: campaignRes.data
 					? {
@@ -187,6 +285,9 @@ function createDefaultCapiDeps(): CapiProcessorDeps {
 				status: patch.status,
 				...(patch.destinationResults !== undefined
 					? { destination_results: patch.destinationResults as unknown as NonNullable<Json> }
+					: {}),
+				...(patch.matchSignals !== undefined
+					? { match_signals: patch.matchSignals as unknown as NonNullable<Json> }
 					: {}),
 				...(patch.errorDetail !== undefined ? { error_detail: patch.errorDetail } : {}),
 				...(patch.sentAt !== undefined ? { sent_at: patch.sentAt } : {})
@@ -256,6 +357,7 @@ export async function queueDealStageConversionEvent(params: {
 			ad_campaign_id: deal.source_ad_id,
 			event_id: eventId,
 			event_name: stage.capi_event_name,
+			action_source: 'crm',
 			value_cents: Math.max(0, deal.value_cents ?? 0),
 			currency: deal.currency || 'MXN',
 			status: 'queued'
@@ -285,6 +387,76 @@ export async function queueDealStageConversionEvent(params: {
 		conversionEventId: inserted.id,
 		eventId,
 		eventName: stage.capi_event_name
+	};
+}
+
+/**
+ * Encola un evento de conversión directo (píxel web `/api/t/event` o webhook externo `/api/webhooks/conversions`).
+ */
+export async function queueDirectConversionEvent(params: {
+	organizationId: string;
+	eventName: DispatchableCapiEventName;
+	eventId: string;
+	actionSource: CapiActionSource;
+	valueCents?: number;
+	currency?: string;
+	contactId?: string | null;
+	dealId?: string | null;
+	adCampaignId?: string | null;
+	attributionPayload?: EventAttributionPayload;
+	platform?: App.Platform;
+}): Promise<
+	| { queued: true; conversionEventId: number; eventId: string }
+	| { queued: false; reason: string }
+> {
+	if (!UUID_REGEX.test(params.organizationId)) {
+		return { queued: false, reason: 'non_uuid_demo_entity' };
+	}
+
+	const admin = getSupabaseAdminClient();
+	if (!admin) {
+		return { queued: false, reason: 'admin_db_not_configured' };
+	}
+
+	const { data: inserted, error } = await admin
+		.from('ad_conversion_events')
+		.insert({
+			organization_id: params.organizationId,
+			deal_id: params.dealId ?? null,
+			contact_id: params.contactId ?? null,
+			ad_campaign_id: params.adCampaignId ?? null,
+			event_id: params.eventId,
+			event_name: params.eventName,
+			action_source: params.actionSource,
+			attribution_payload: (params.attributionPayload ?? {}) as unknown as NonNullable<Json>,
+			value_cents: Math.max(0, Math.round(params.valueCents ?? 0)),
+			currency: (params.currency || 'USD').toUpperCase(),
+			status: 'queued'
+		})
+		.select('id')
+		.single();
+
+	if (error) {
+		if (error.code === '23505') {
+			return { queued: false, reason: 'duplicate_event_id' };
+		}
+		throw new Error(error.message);
+	}
+
+	const { enqueueCapiConversionJob } = await import('$lib/server/queue/producer');
+	await enqueueCapiConversionJob(
+		{
+			type: 'send_capi_event',
+			organizationId: params.organizationId,
+			conversionEventId: inserted.id
+		},
+		{ platform: params.platform }
+	);
+
+	return {
+		queued: true,
+		conversionEventId: inserted.id,
+		eventId: params.eventId
 	};
 }
 
@@ -330,20 +502,94 @@ export async function processCapiConversionJob(
 		return { status: 'skipped', reason: 'missing_zernio_profile' };
 	}
 
-	const email = ctx.contact?.email?.trim() || undefined;
-	const phone = ctx.contact?.phone?.trim() || undefined;
-	if (!email && !phone) {
+	const payload = ctx.event.attribution_payload ?? {};
+	const mergedAttribution = mergeAttributionData(
+		ctx.contact?.attribution,
+		ctx.conversationAttribution
+	);
+
+	const email = (payload.email?.trim() || ctx.contact?.email?.trim()) || undefined;
+	const phone = (payload.phone?.trim() || ctx.contact?.phone?.trim()) || undefined;
+	const visitorId =
+		(payload.visitorId?.trim() || mergedAttribution.visitor_id?.trim()) || undefined;
+	const ctwaClid =
+		(payload.ctwaClid?.trim() || mergedAttribution.ctwa_clid?.trim()) || undefined;
+
+	const storedClickIds = extractClickIdsFromAttribution(mergedAttribution);
+	const mergedClickIds = {
+		...(storedClickIds ?? {}),
+		...(payload.clickIds ?? {})
+	};
+	const clickIds = Object.keys(mergedClickIds).length > 0 ? mergedClickIds : undefined;
+
+	const hasAnyMatchKey = Boolean(email || phone || ctwaClid || visitorId || clickIds);
+	if (!hasAnyMatchKey) {
 		await deps.markStatus(job.organizationId, job.conversionEventId, {
 			status: 'skipped',
-			errorDetail: 'El contacto no tiene email ni teléfono para hacer match en CAPI.'
+			errorDetail:
+				'El contacto no tiene email, teléfono ni identificador de clic (click_id / ctwa_clid) para hacer match en CAPI.'
 		});
 		return { status: 'skipped', reason: 'missing_contact_pii' };
 	}
 
-	const { firstName, lastName } = splitContactName(ctx.contact?.name);
+	const contactSplit = splitContactName(ctx.contact?.name);
+	const firstName = payload.firstName?.trim() || contactSplit.firstName;
+	const lastName = payload.lastName?.trim() || contactSplit.lastName;
 	const parsedCreatedAt = Date.parse(ctx.event.created_at);
 	const eventTime = Math.floor((Number.isNaN(parsedCreatedAt) ? Date.now() : parsedCreatedAt) / 1000);
 	const value = ctx.event.value_cents > 0 ? Number((ctx.event.value_cents / 100).toFixed(2)) : undefined;
+
+	const baseActionSource: CapiActionSource = ctx.event.action_source ?? 'crm';
+	const useCtwaMessaging =
+		Boolean(ctwaClid) &&
+		(baseActionSource === 'crm' || baseActionSource === 'business_messaging') &&
+		isWithinCtwaWindow(mergedAttribution.captured_at);
+	const effectiveActionSource: CapiActionSource = useCtwaMessaging
+		? 'business_messaging'
+		: baseActionSource;
+
+	const userObj: SendConversionEventItem['user'] = {
+		...(email ? { email } : {}),
+		...(phone ? { phone } : {}),
+		...(firstName ? { firstName } : {}),
+		...(lastName ? { lastName } : {}),
+		...(ctx.contact?.id ? { externalId: ctx.contact.id } : {}),
+		...(payload.ipAddress ? { ipAddress: payload.ipAddress } : {}),
+		...(payload.userAgent ? { userAgent: payload.userAgent } : {}),
+		...(visitorId ? { visitorId } : {}),
+		...(clickIds ? { clickIds } : {})
+	};
+
+	const matchSignals = computeMatchSignals(userObj, useCtwaMessaging ? ctwaClid : undefined);
+
+	const eventItem: SendConversionEventItem = {
+		eventName: ctx.event.event_name,
+		eventTime,
+		eventId: ctx.event.event_id,
+		...(value !== undefined ? { value } : {}),
+		currency: ctx.event.currency || ctx.org.currency || 'MXN',
+		...(payload.sourceUrl ? { sourceUrl: payload.sourceUrl } : {}),
+		actionSource: effectiveActionSource,
+		...(useCtwaMessaging && ctwaClid
+			? {
+					messaging: {
+						channel: 'whatsapp',
+						ctwaClid
+					}
+				}
+			: {}),
+		user: userObj,
+		...(ctx.campaign
+			? {
+					campaign: {
+						...(ctx.campaign.external_campaign_id
+							? { id: ctx.campaign.external_campaign_id }
+							: {}),
+						name: ctx.campaign.name
+					}
+				}
+			: {})
+	};
 
 	try {
 		const res = await deps.sendConversionEvents({
@@ -352,33 +598,7 @@ export async function processCapiConversionJob(
 				accountId: dest.external_account_id,
 				destinationId: dest.destination_id
 			})),
-			events: [
-				{
-					eventName: ctx.event.event_name,
-					eventTime,
-					eventId: ctx.event.event_id,
-					...(value !== undefined ? { value } : {}),
-					currency: ctx.event.currency || ctx.org.currency || 'MXN',
-					actionSource: 'crm',
-					user: {
-						...(email ? { email } : {}),
-						...(phone ? { phone } : {}),
-						...(firstName ? { firstName } : {}),
-						...(lastName ? { lastName } : {}),
-						...(ctx.contact?.id ? { externalId: ctx.contact.id } : {})
-					},
-					...(ctx.campaign
-						? {
-								campaign: {
-									...(ctx.campaign.external_campaign_id
-										? { id: ctx.campaign.external_campaign_id }
-										: {}),
-									name: ctx.campaign.name
-								}
-							}
-						: {})
-				}
-			],
+			events: [eventItem],
 			mode: 'sync',
 			idempotencyKey: ctx.event.event_id
 		});
@@ -394,6 +614,7 @@ export async function processCapiConversionJob(
 			await deps.markStatus(job.organizationId, job.conversionEventId, {
 				status: 'failed',
 				destinationResults: res.destinations,
+				matchSignals,
 				errorDetail
 			});
 			return { status: 'failed', reason: errorDetail };
@@ -402,6 +623,7 @@ export async function processCapiConversionJob(
 		await deps.markStatus(job.organizationId, job.conversionEventId, {
 			status: 'sent',
 			destinationResults: res.destinations,
+			matchSignals,
 			errorDetail: destErrors[0] ?? null,
 			sentAt: new Date().toISOString()
 		});
@@ -411,6 +633,7 @@ export async function processCapiConversionJob(
 			err instanceof Error ? err.message.slice(0, 500) : 'Error desconocido enviando CAPI';
 		await deps.markStatus(job.organizationId, job.conversionEventId, {
 			status: 'failed',
+			matchSignals,
 			errorDetail
 		});
 		return { status: 'failed', reason: errorDetail };

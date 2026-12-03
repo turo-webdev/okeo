@@ -3,10 +3,15 @@
 	import { postFormAction } from '$lib/client/form-action';
 	import { markWorkspaceViewsStale, patchWorkspaceAiMode } from '$lib/client/workspace-cache';
 	import AiAddKnowledgePanel from '$lib/components/ai/AiAddKnowledgePanel.svelte';
+	import AiAdsStrategistPanel from '$lib/components/ai/AiAdsStrategistPanel.svelte';
+	import AiCommentAutomationsPanel from '$lib/components/ai/AiCommentAutomationsPanel.svelte';
+	import AiCommunityPanel from '$lib/components/ai/AiCommunityPanel.svelte';
+	import AiCopywriterPanel from '$lib/components/ai/AiCopywriterPanel.svelte';
 	import AiEditKnowledgePanel from '$lib/components/ai/AiEditKnowledgePanel.svelte';
 	import AiEventsPanel from '$lib/components/ai/AiEventsPanel.svelte';
 	import AiPipelineRulesPanel from '$lib/components/ai/AiPipelineRulesPanel.svelte';
 	import AiPreferencesPanel from '$lib/components/ai/AiPreferencesPanel.svelte';
+	import AiRoiDashboardPanel from '$lib/components/ai/AiRoiDashboardPanel.svelte';
 	import AiTestAssistantPanel from '$lib/components/ai/AiTestAssistantPanel.svelte';
 	import { formatEventWindow, getEventStatusBadge } from '$lib/components/ai/events-format';
 	import ModalDialog from '$lib/components/ui/ModalDialog.svelte';
@@ -36,6 +41,9 @@
 		| 'editar_conocimiento'
 		| 'eventos'
 		| 'preferencias'
+		| 'comunidad'
+		| 'copywriter'
+		| 'ads'
 		| 'reglas';
 	let activePanel = $state<PanelKind>('');
 	let showAllSources = $state(false);
@@ -60,7 +68,16 @@
 		const p = data.denied ? '' : data.initialPanel;
 		if (p === lastAppliedInitialPanel) return;
 		lastAppliedInitialPanel = p;
-		if (p === 'prueba' || p === 'conocimiento' || p === 'eventos' || p === 'preferencias' || p === 'reglas') {
+		if (
+			p === 'prueba' ||
+			p === 'conocimiento' ||
+			p === 'eventos' ||
+			p === 'preferencias' ||
+			p === 'comunidad' ||
+			p === 'copywriter' ||
+			p === 'ads' ||
+			p === 'reglas'
+		) {
 			activePanel = p;
 		}
 	});
@@ -155,6 +172,129 @@
 						Probar asistente
 					</button>
 				</header>
+
+				<!-- Tu Equipo IA: Kindred, Pebble, Nook, Reach (pool unificado) -->
+				<section class="mt-8">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<h2 class="text-sm font-semibold text-ink">Tu Equipo IA</h2>
+						<span class="rounded-full bg-surface px-2.5 py-0.5 text-[11px] text-ink-secondary">
+							Pool mensual unificado de respuestas IA
+						</span>
+					</div>
+					<div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+						<button
+							type="button"
+							onclick={() => (activePanel = 'preferencias')}
+							class="flex flex-col justify-between rounded-2xl border border-border bg-canvas p-4 text-left transition-colors hover:bg-surface/70"
+						>
+							<div class="flex items-center gap-3">
+								<img
+									src="/landing/characters/kindred.webp"
+									alt="Kindred"
+									width="40"
+									height="40"
+									class="size-10 shrink-0 rounded-xl object-contain"
+								/>
+								<div class="min-w-0">
+									<p class="text-sm font-semibold text-ink">Kindred</p>
+									<p class="truncate text-[11px] text-ink-secondary">Ventas y DMs</p>
+								</div>
+							</div>
+							<div class="mt-3 flex items-center justify-between text-[11px]">
+								<span class="rounded-full px-2 py-0.5 font-medium {activeAiMode === 'auto'
+									? 'bg-sage-soft text-sage-ink'
+									: 'bg-surface text-ink-secondary'}">
+									{activeAiMode === 'auto' ? 'Automático' : activeAiMode === 'copilot' ? 'Copiloto' : 'Pausado'}
+								</span>
+								<span class="text-accent-ink">Configurar →</span>
+							</div>
+						</button>
+
+						<button
+							type="button"
+							onclick={() => (activePanel = 'comunidad')}
+							class="flex flex-col justify-between rounded-2xl border border-border bg-canvas p-4 text-left transition-colors hover:bg-surface/70"
+						>
+							<div class="flex items-center gap-3">
+								<img
+									src="/landing/characters/pebble.webp"
+									alt="Pebble"
+									width="40"
+									height="40"
+									class="size-10 shrink-0 rounded-xl object-contain"
+								/>
+								<div class="min-w-0">
+									<p class="text-sm font-semibold text-ink">Pebble</p>
+									<p class="truncate text-[11px] text-ink-secondary">Community &amp; Reviews</p>
+								</div>
+							</div>
+							<div class="mt-3 flex items-center justify-between text-[11px]">
+								<span class="rounded-full px-2 py-0.5 font-medium {(data.aiSettings.comment_ai_mode ?? 'copilot') === 'auto'
+									? 'bg-sage-soft text-sage-ink'
+									: 'bg-surface text-ink-secondary'}">
+									{(data.aiSettings.comment_ai_mode ?? 'copilot') === 'auto'
+										? 'Automático'
+										: (data.aiSettings.comment_ai_mode ?? 'copilot') === 'copilot'
+											? 'Copiloto'
+											: 'Apagado'}
+								</span>
+								<span class="text-accent-ink">Configurar →</span>
+							</div>
+						</button>
+
+						<button
+							type="button"
+							onclick={() => (activePanel = 'copywriter')}
+							class="flex flex-col justify-between rounded-2xl border border-border bg-canvas p-4 text-left transition-colors hover:bg-surface/70"
+						>
+							<div class="flex items-center gap-3">
+								<img
+									src="/landing/characters/nook.webp"
+									alt="Nook"
+									width="40"
+									height="40"
+									class="size-10 shrink-0 rounded-xl object-contain"
+								/>
+								<div class="min-w-0">
+									<p class="text-sm font-semibold text-ink">Nook</p>
+									<p class="truncate text-[11px] text-ink-secondary">Copywriter en Content</p>
+								</div>
+							</div>
+							<div class="mt-3 flex items-center justify-between text-[11px]">
+								<span class="rounded-full bg-surface px-2 py-0.5 font-medium text-ink-secondary">
+									Listo en Content
+								</span>
+								<span class="text-accent-ink">Estilo →</span>
+							</div>
+						</button>
+
+						<button
+							type="button"
+							onclick={() => (activePanel = 'ads')}
+							class="flex flex-col justify-between rounded-2xl border border-border bg-canvas p-4 text-left transition-colors hover:bg-surface/70"
+						>
+							<div class="flex items-center gap-3">
+								<img
+									src="/landing/characters/reach.webp"
+									alt="Reach"
+									width="40"
+									height="40"
+									class="size-10 shrink-0 rounded-xl object-contain"
+								/>
+								<div class="min-w-0">
+									<p class="text-sm font-semibold text-ink">Reach</p>
+									<p class="truncate text-[11px] text-ink-secondary">Ads y ROAS</p>
+								</div>
+							</div>
+							<div class="mt-3 flex items-center justify-between text-[11px]">
+								<span class="rounded-full bg-surface px-2 py-0.5 font-medium text-ink-secondary">
+									Listo en Ads
+								</span>
+								<span class="text-accent-ink">Estrategia →</span>
+							</div>
+						</button>
+					</div>
+				</section>
 
 				<!-- 3 modos: Copiloto / Automático / Pausado (Frame 50) -->
 				<section class="mt-8">
@@ -345,6 +485,26 @@
 					{/if}
 				</section>
 
+				<!-- Rendimiento IA & ROI -->
+				<AiRoiDashboardPanel metrics={data.roiMetrics} />
+
+				<!-- Automatizaciones Comentario a DM -->
+				<div class="mt-8">
+					<AiCommentAutomationsPanel
+						orgId={data.org.id}
+						orgSlug={data.org.slug}
+						{canManage}
+						channels={data.channels ?? []}
+						automations={data.commentAutomations ?? []}
+						formError={form?.error &&
+						(form?.action === 'createCommentAutomation' ||
+							form?.action === 'toggleCommentAutomation' ||
+							form?.action === 'deleteCommentAutomation')
+							? form.error
+							: undefined}
+					/>
+				</div>
+
 				<!-- Opciones avanzadas colapsables -->
 				<details class="group mt-8 rounded-2xl border border-border bg-canvas">
 					<summary class="flex cursor-pointer list-none items-center justify-between px-4 py-3.5 text-sm font-medium text-ink">
@@ -385,6 +545,8 @@
 			geminiConfigured={data.geminiConfigured}
 			stages={data.stages}
 			initialDemoLead={data.initialDemoLead}
+			botGoal={data.aiSettings.bot_goal}
+			offerType={data.aiSettings.offer_type}
 			onClose={() => (activePanel = '')}
 		/>
 
@@ -415,6 +577,35 @@
 			{canManage}
 			aiSettings={data.aiSettings}
 			formError={form?.error && form?.action === 'updatePreferences' ? form.error : undefined}
+			onClose={() => (activePanel = '')}
+		/>
+
+		<AiCommunityPanel
+			open={activePanel === 'comunidad'}
+			orgId={data.org.id}
+			{canManage}
+			aiSettings={data.aiSettings}
+			formError={form?.error && form?.action === 'updateCommunitySettings' ? form.error : undefined}
+			onClose={() => (activePanel = '')}
+		/>
+
+		<AiCopywriterPanel
+			open={activePanel === 'copywriter'}
+			orgId={data.org.id}
+			orgSlug={data.org.slug}
+			{canManage}
+			aiSettings={data.aiSettings}
+			formError={form?.error && form?.action === 'updateCopywriterSettings' ? form.error : undefined}
+			onClose={() => (activePanel = '')}
+		/>
+
+		<AiAdsStrategistPanel
+			open={activePanel === 'ads'}
+			orgId={data.org.id}
+			orgSlug={data.org.slug}
+			{canManage}
+			aiSettings={data.aiSettings}
+			formError={form?.error && form?.action === 'updateAdsStrategistSettings' ? form.error : undefined}
 			onClose={() => (activePanel = '')}
 		/>
 

@@ -84,6 +84,7 @@ export const ZERNIO_REQUIRED_WEBHOOK_EVENTS = [
 	'post.cancelled',
 	'campaign.status_changed',
 	'referral.received',
+	'lead.received',
 	'comment.received',
 	'review.new',
 	'webhook.test'
@@ -235,9 +236,39 @@ export function normalizeZernioWebhookPayload(
 			profileId,
 			platform,
 			externalThreadId,
-			referralAdId: pickString(refObj?.ad_id, rawPayload.adId),
+			referralAdId: pickString(refObj?.ad_id, rawPayload.adId, refObj?.source_id),
 			referralPostId: pickString(adsCtxObj?.post_id),
-			referralTitle: pickString(adsCtxObj?.ad_title, refObj?.ref)
+			referralTitle: pickString(adsCtxObj?.ad_title, refObj?.headline, refObj?.ref),
+			referralCtwaClid: pickString(refObj?.ctwa_clid, rawPayload.ctwa_clid),
+			referralSourceUrl: pickString(refObj?.source_url, adsCtxObj?.source_url)
+		};
+	}
+
+	if (eventName === 'lead.received') {
+		const leadObj = isRecord(rawPayload.lead) ? rawPayload.lead : rawPayload;
+		const attrObj = isRecord(leadObj?.attribution) ? leadObj.attribution : null;
+		const toStringRecord = (val: unknown): Record<string, string> | undefined => {
+			if (!isRecord(val)) return undefined;
+			const out: Record<string, string> = {};
+			for (const [k, v] of Object.entries(val)) {
+				if (typeof v === 'string' && v.trim()) out[k] = v.trim();
+			}
+			return Object.keys(out).length > 0 ? out : undefined;
+		};
+		return {
+			eventId,
+			type: 'lead.received',
+			externalAccountId,
+			profileId: pickString(profileId, leadObj?.profileId as string | undefined),
+			platform,
+			leadId: pickString(leadObj?.id, leadObj?.leadId, rawPayload.leadId),
+			leadEmail: pickString(leadObj?.email),
+			leadPhone: pickString(leadObj?.phone),
+			leadName: pickString(leadObj?.name, leadObj?.fullName),
+			leadSourceUrl: pickString(attrObj?.sourceUrl, leadObj?.sourceUrl),
+			leadVisitorId: pickString(attrObj?.visitorId, leadObj?.visitorId),
+			leadClickIds: toStringRecord(attrObj?.clickIds),
+			leadUtm: toStringRecord(attrObj?.utm)
 		};
 	}
 

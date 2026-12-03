@@ -205,7 +205,133 @@ describe('Ads CAPI conversion feedback loop (Deep Dive 3C)', () => {
 		expect(result).toEqual({ status: 'failed', reason: 'Zernio CAPI timeout' });
 		expect(patches[0]).toEqual({
 			status: 'failed',
+			matchSignals: ['email', 'phone'],
 			errorDetail: 'Zernio CAPI timeout'
 		});
+	});
+
+	it('envía clickIds, visitorId y sourceUrl en eventos web y registra matchSignals', async () => {
+		const patches: CapiStatusPatch[] = [];
+		const sendSpy = vi.fn(async () => ({
+			eventsReceived: 1,
+			stored: true,
+			destinations: [
+				{
+					accountId: 'acc_meta_1',
+					destinationId: 'pixel_987654',
+					platform: 'metaads',
+					eventsSent: 1,
+					eventsFailed: 0,
+					eventsDropped: 0
+				}
+			]
+		}));
+
+		const result = await processCapiConversionJob(
+			{ organizationId: '00000000-0000-4000-8000-000000000001', conversionEventId: 77 },
+			{
+				loadContext: async () =>
+					makeBaseContext({
+						event: {
+							...makeBaseContext().event,
+							id: 77,
+							action_source: 'web',
+							attribution_payload: {
+								sourceUrl: 'https://okeo.ai/?fbclid=fb123',
+								visitorId: 'zid_999',
+								ipAddress: '203.0.113.10',
+								userAgent: 'Mozilla/5.0',
+								clickIds: {
+									fbc: 'fb.1.1764687600000.fb123',
+									gclid: 'gcl_abc'
+								}
+							}
+						},
+						contact: {
+							id: '00000000-0000-4000-8000-000000000020',
+							name: 'Sin Email',
+							email: null,
+							phone: null
+						}
+					}),
+				markStatus: async (_orgId, _evId, patch) => {
+					patches.push(patch);
+				},
+				sendConversionEvents: sendSpy
+			}
+		);
+
+		expect(result).toEqual({ status: 'sent' });
+		expect(sendSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				events: [
+					expect.objectContaining({
+						actionSource: 'web',
+						sourceUrl: 'https://okeo.ai/?fbclid=fb123',
+						user: expect.objectContaining({
+							visitorId: 'zid_999',
+							ipAddress: '203.0.113.10',
+							userAgent: 'Mozilla/5.0',
+							clickIds: {
+								fbc: 'fb.1.1764687600000.fb123',
+								gclid: 'gcl_abc'
+							}
+						})
+					})
+				]
+			})
+		);
+		expect(patches[0]?.matchSignals).toEqual(['visitor_id', 'fbc', 'gclid']);
+	});
+
+	it('usa business_messaging con ctwa_clid cuando existe referral de WhatsApp en ventana de 7 días', async () => {
+		const patches: CapiStatusPatch[] = [];
+		const sendSpy = vi.fn(async () => ({
+			eventsReceived: 1,
+			stored: true,
+			destinations: [
+				{
+					accountId: 'acc_meta_1',
+					destinationId: 'pixel_987654',
+					platform: 'metaads',
+					eventsSent: 1,
+					eventsFailed: 0,
+					eventsDropped: 0
+				}
+			]
+		}));
+
+		const result = await processCapiConversionJob(
+			{ organizationId: '00000000-0000-4000-8000-000000000001', conversionEventId: 88 },
+			{
+				loadContext: async () =>
+					makeBaseContext({
+						conversationAttribution: {
+							ctwa_clid: 'ctwa_abc_789',
+							captured_at: new Date().toISOString()
+						}
+					}),
+				markStatus: async (_orgId, _evId, patch) => {
+					patches.push(patch);
+				},
+				sendConversionEvents: sendSpy
+			}
+		);
+
+		expect(result).toEqual({ status: 'sent' });
+		expect(sendSpy).toHaveBeenCalledWith(
+			expect.objectContaining({
+				events: [
+					expect.objectContaining({
+						actionSource: 'business_messaging',
+						messaging: {
+							channel: 'whatsapp',
+							ctwaClid: 'ctwa_abc_789'
+						}
+					})
+				]
+			})
+		);
+		expect(patches[0]?.matchSignals).toContain('ctwa_clid');
 	});
 });

@@ -1,4 +1,8 @@
-import type { NormalizedInboundAttachment } from '$lib/server/channels/provider';
+import type {
+	NormalizedInboundAttachment,
+	OutboundCtaUrl,
+	OutboundMessageButton
+} from '$lib/server/channels/provider';
 import { getChannelProvider } from '$lib/server/channels/zernio';
 import { isOrganizationSubscriptionBlocked } from '$lib/server/billing/plans';
 import { UUID_REGEX } from '$lib/server/ids';
@@ -10,31 +14,43 @@ import { logEvent } from '$lib/server/observability';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { Database, Json } from '$lib/types/database.types';
 import type {
+	AiConversationPhase,
+	AiPauseSource,
 	AiSettings,
+	BotGoal,
 	ConnectedChannel,
 	Contact,
 	Conversation,
+	ConversationOriginType,
 	KnowledgeDocument,
 	MessageAttachment,
+	OfferType,
 	Organization,
 	OrgUsagePeriod,
 	PipelineStage,
 	Platform
 } from '$lib/types/domain';
 import {
+	buildOutboundInteractiveOptions,
 	generateInboundAutoReplyTurn,
 	generateMockAiTurn,
 	type AiActiveEvent,
 	type AiContactContext,
+	type AiHistoryTurn,
 	type AiUsageTokens,
 	type InboundAiTurnResult,
 	type InboundMediaPart
 } from './client';
 import {
+	DEFAULT_HANDOFF_MESSAGE,
 	deriveContactLifecycle,
+	evaluateFrictionEscalation,
+	extractSafeFirstName,
 	isStageWonOutcome,
 	isWithinMeta24hWindow,
+	mergeTrailingInboundBurst,
 	resolveQualificationPlan,
+	shouldAutoResumeConversation,
 	type QualificationPlan
 } from './qualification';
 import { searchWorkspaceKnowledge, selectRelevantKnowledge } from './rag';
@@ -45,10 +61,15 @@ import {
 } from './usage';
 
 export {
+	DEFAULT_HANDOFF_MESSAGE,
 	deriveContactLifecycle,
+	evaluateFrictionEscalation,
+	extractSafeFirstName,
 	isStageWonOutcome,
 	isWithinMeta24hWindow,
+	mergeTrailingInboundBurst,
 	resolveQualificationPlan,
+	shouldAutoResumeConversation,
 	type QualificationPlan
 };
 
@@ -94,7 +115,16 @@ export interface AiProcessorContext {
 		| 'ai_paused'
 		| 'ai_reply_count'
 		| 'last_inbound_at'
-	>;
+	> & {
+		ai_paused_at?: string | null;
+		ai_pause_source?: AiPauseSource | null;
+		last_human_reply_at?: string | null;
+		last_message_at?: string | null;
+		ai_conversation_phase?: AiConversationPhase;
+		ai_consecutive_repair_count?: number;
+		origin_type?: ConversationOriginType;
+		origin_label?: string | null;
+	};
 	aiSettings: Pick<
 		AiSettings,
 		| 'enabled'
@@ -105,7 +135,17 @@ export interface AiProcessorContext {
 		| 'tone'
 		| 'handoff_rules'
 		| 'max_ai_replies_per_thread'
-	>;
+	> & {
+		bot_goal?: BotGoal;
+		offer_type?: OfferType;
+		primary_cta_url?: string;
+		handoff_message?: string;
+		auto_resume_after_hours?: number | null;
+		auto_resume_after_human_hours?: number | null;
+		assistant_name?: string;
+		disclose_ai_identity?: boolean;
+		interactive_buttons_enabled?: boolean;
+	};
 	contact: (Pick<Contact, 'id' | 'name' | 'email' | 'phone'> & {
 		tags?: string[];
 		lead_score?: number;
@@ -114,8 +154,10 @@ export interface AiProcessorContext {
 	recentMessages: Array<{
 		id: number;
 		direction: 'inbound' | 'outbound';
+		sender_type?: string;
 		body: string;
 		attachments: MessageAttachment[];
+		created_at?: string;
 	}>;
 	defaultPipelineId: string | null;
 	stages: Array<
@@ -128,6 +170,7 @@ export interface AiProcessorContext {
 		id: string;
 		stage_id: string;
 		value_cents: number;
+		qualification_data?: Record<string, unknown> | null;
 	} | null;
 	hasWonDeal?: boolean;
 	hasReadyKnowledge?: boolean;
@@ -167,7 +210,13 @@ export interface AiProcessorDeps {
 		messageId: number,
 		attachments: MessageAttachment[]
 	) => Promise<void>;
-	pauseConversation: (orgId: string, conversationId: string, reason: string) => Promise<void>;
+	pauseConversation: (
+		orgId: string,
+		conversationId: string,
+		reason: string,
+		pauseSource?: AiPauseSource
+	) => Promise<void>;
+	resumeConversation?: (orgId: string, conversationId: string) => Promise<void>;
 	searchKnowledge: (params: {
 		organizationId: string;
 		query: string;
@@ -179,13 +228,30 @@ export interface AiProcessorDeps {
 		handoffRules: string;
 		tone: AiSettings['tone'];
 		userMessage: string;
-		history: Array<{ role: 'user' | 'assistant'; text: string }>;
+		history: AiHistoryTurn[];
 		knowledgeDocs: Array<{ title: string; content: string }>;
 		stages: Array<{ name: string; slug: string; hint: string }>;
 		mediaParts: InboundMediaPart[];
 		contactContext?: AiContactContext;
 		activeEvents?: AiActiveEvent[];
 		timezone?: string;
+		botGoal?: BotGoal;
+		offerType?: OfferType;
+		primaryCtaUrl?: string;
+		contactFirstName?: string | null;
+		hoursSinceLastTurn?: number | null;
+		hadHumanIntervention?: boolean;
+		conversationPhase?: AiConversationPhase;
+		assistantName?: string;
+		discloseAiIdentity?: boolean;
+		conversationOrigin?: { type: ConversationOriginType; label: string | null };
+		knownContactFacts?: {
+			email?: string | null;
+			phone?: string | null;
+			estimatedValueCents?: number | null;
+		};
+		consecutiveRepairCount?: number;
+		interactiveButtonsEnabled?: boolean;
 	}) => Promise<{ result: InboundAiTurnResult; model: string; usage: AiUsageTokens }>;
 	saveQualification: (orgId: string, plan: QualificationPlan) => Promise<void>;
 	consumeQuota: (params: {
@@ -197,6 +263,8 @@ export interface AiProcessorDeps {
 		externalThreadId: string;
 		platform: Platform;
 		body: string;
+		buttons?: OutboundMessageButton[];
+		interactiveCtaUrl?: OutboundCtaUrl;
 		idempotencyKey: string;
 	}) => Promise<{ externalMessageId: string; sentAt: string }>;
 	persistOutboundAiMessage: (params: {
@@ -208,6 +276,8 @@ export interface AiProcessorDeps {
 		sentAt: string;
 		nextAiReplyCount: number;
 		processedMessageId: number;
+		conversationPhase?: AiConversationPhase;
+		nextRepairCount?: number;
 	}) => Promise<void>;
 	recordLedger: typeof recordAiUsageLedger;
 }
@@ -350,7 +420,7 @@ function createDefaultProcessorDeps(platform?: App.Platform): AiProcessorDeps {
 					admin
 						.from('conversations')
 						.select(
-							'id, organization_id, channel_id, contact_id, external_thread_id, platform, ai_paused, ai_reply_count, last_inbound_at'
+							'id, organization_id, channel_id, contact_id, external_thread_id, platform, ai_paused, ai_paused_at, ai_pause_source, last_human_reply_at, last_message_at, ai_conversation_phase, ai_consecutive_repair_count, origin_type, origin_label, ai_reply_count, last_inbound_at'
 						)
 						.eq('id', conversationId)
 						.eq('organization_id', orgId)
@@ -358,13 +428,13 @@ function createDefaultProcessorDeps(platform?: App.Platform): AiProcessorDeps {
 					admin
 						.from('ai_settings')
 						.select(
-							'enabled, auto_reply_enabled, auto_qualify_enabled, handle_inbound_audio, business_context, tone, handoff_rules, max_ai_replies_per_thread'
+							'enabled, auto_reply_enabled, auto_qualify_enabled, handle_inbound_audio, business_context, tone, handoff_rules, max_ai_replies_per_thread, bot_goal, offer_type, primary_cta_url, handoff_message, auto_resume_after_hours, auto_resume_after_human_hours, assistant_name, disclose_ai_identity, interactive_buttons_enabled'
 						)
 						.eq('organization_id', orgId)
 						.maybeSingle(),
 					admin
 						.from('messages')
-						.select('id, direction, body, attachments')
+						.select('id, direction, sender_type, body, attachments, created_at')
 						.eq('organization_id', orgId)
 						.eq('conversation_id', conversationId)
 						.order('id', { ascending: false })
@@ -436,7 +506,7 @@ function createDefaultProcessorDeps(platform?: App.Platform): AiProcessorDeps {
 				defaultPipelineId
 					? admin
 							.from('deals')
-							.select('id, stage_id, value_cents')
+							.select('id, stage_id, value_cents, qualification_data')
 							.eq('organization_id', orgId)
 							.eq('pipeline_id', defaultPipelineId)
 							.eq('contact_id', convRes.data.contact_id)
@@ -462,8 +532,10 @@ function createDefaultProcessorDeps(platform?: App.Platform): AiProcessorDeps {
 				.map((m) => ({
 					id: m.id,
 					direction: m.direction as 'inbound' | 'outbound',
+					sender_type: m.sender_type,
 					body: m.body,
-					attachments: parseMessageAttachments(m.attachments)
+					attachments: parseMessageAttachments(m.attachments),
+					created_at: m.created_at
 				}));
 
 			const activeEvents: AiActiveEvent[] = (eventsRes.data ?? []).map((ev) => ({
@@ -490,12 +562,18 @@ function createDefaultProcessorDeps(platform?: App.Platform): AiProcessorDeps {
 					: null,
 				conv: {
 					...convRes.data,
-					platform: convRes.data.platform as Platform
+					platform: convRes.data.platform as Platform,
+					ai_pause_source: (convRes.data.ai_pause_source as AiPauseSource | null) ?? null,
+					ai_conversation_phase:
+						(convRes.data.ai_conversation_phase as AiConversationPhase) ?? 'greeting',
+					origin_type: (convRes.data.origin_type as ConversationOriginType) ?? 'direct'
 				},
 				aiSettings: {
 					...aiRes.data,
 					handle_inbound_audio: aiRes.data.handle_inbound_audio as AiSettings['handle_inbound_audio'],
-					tone: aiRes.data.tone as AiSettings['tone']
+					tone: aiRes.data.tone as AiSettings['tone'],
+					bot_goal: aiRes.data.bot_goal as BotGoal,
+					offer_type: aiRes.data.offer_type as OfferType
 				},
 				contact: contactRes.data ?? null,
 				recentMessages,
@@ -504,7 +582,19 @@ function createDefaultProcessorDeps(platform?: App.Platform): AiProcessorDeps {
 					...s,
 					terminal_outcome: s.terminal_outcome as PipelineStage['terminal_outcome']
 				})),
-				latestDeal: dealRes.data ?? null,
+				latestDeal: dealRes.data
+					? {
+							id: dealRes.data.id,
+							stage_id: dealRes.data.stage_id,
+							value_cents: dealRes.data.value_cents,
+							qualification_data:
+								typeof dealRes.data.qualification_data === 'object' &&
+								dealRes.data.qualification_data !== null &&
+								!Array.isArray(dealRes.data.qualification_data)
+									? (dealRes.data.qualification_data as Record<string, unknown>)
+									: null
+						}
+					: null,
 				hasWonDeal: Boolean(wonDealRes.data),
 				hasReadyKnowledge: (kbCountRes.count ?? 0) > 0,
 				activeEvents,
@@ -525,15 +615,34 @@ function createDefaultProcessorDeps(platform?: App.Platform): AiProcessorDeps {
 				.eq('organization_id', orgId);
 		},
 
-		async pauseConversation(orgId, conversationId, reason) {
+		async pauseConversation(orgId, conversationId, reason, pauseSource = 'ai_handoff') {
 			const admin = getSupabaseAdminClient();
 			if (!admin) return;
 			await admin
 				.from('conversations')
 				.update({
 					ai_paused: true,
+					ai_paused_at: new Date().toISOString(),
+					ai_pause_source: pauseSource,
 					ai_handoff_reason: reason.slice(0, 240),
 					needs_reply: true
+				})
+				.eq('id', conversationId)
+				.eq('organization_id', orgId);
+		},
+
+		async resumeConversation(orgId, conversationId) {
+			const admin = getSupabaseAdminClient();
+			if (!admin) return;
+			await admin
+				.from('conversations')
+				.update({
+					ai_paused: false,
+					ai_paused_at: null,
+					ai_pause_source: null,
+					ai_handoff_reason: null,
+					ai_reply_count: 0,
+					ai_consecutive_repair_count: 0
 				})
 				.eq('id', conversationId)
 				.eq('organization_id', orgId);
@@ -708,7 +817,13 @@ function createDefaultProcessorDeps(platform?: App.Platform): AiProcessorDeps {
 						last_message_preview: `IA: ${params.body}`,
 						last_message_at: params.sentAt,
 						needs_reply: false,
-						last_processed_inbound_message_id: params.processedMessageId
+						last_processed_inbound_message_id: params.processedMessageId,
+						...(params.conversationPhase
+							? { ai_conversation_phase: params.conversationPhase }
+							: {}),
+						...(params.nextRepairCount !== undefined
+							? { ai_consecutive_repair_count: params.nextRepairCount }
+							: {})
 					})
 					.eq('id', params.conversationId)
 					.eq('organization_id', params.orgId)
@@ -782,8 +897,19 @@ export async function processAiDebounceJob(
 		}
 
 		if (ctx.conv.ai_paused) {
-			processedMessageId = job.messageId;
-			return { status: 'skipped', reason: 'ai_paused' };
+			const autoResume = shouldAutoResumeConversation({
+				conv: ctx.conv,
+				aiSettings: ctx.aiSettings
+			});
+			if (!autoResume.shouldResume) {
+				processedMessageId = job.messageId;
+				return { status: 'skipped', reason: 'ai_paused' };
+			}
+			await deps.resumeConversation?.(ctx.org.id, ctx.conv.id);
+			ctx.conv.ai_paused = false;
+			ctx.conv.ai_reply_count = 0;
+			ctx.conv.ai_pause_source = null;
+			ctx.conv.ai_paused_at = null;
 		}
 
 		if (!isWithinMeta24hWindow(ctx.conv.last_inbound_at)) {
@@ -869,7 +995,8 @@ export async function processAiDebounceJob(
 			await deps.pauseConversation(
 				ctx.org.id,
 				ctx.conv.id,
-				'Nota de voz entrante (pase a humano configurado)'
+				'Nota de voz entrante (pase a humano configurado)',
+				'audio_handoff'
 			);
 			processedMessageId = job.messageId;
 			return { status: 'handoff', reason: 'inbound_audio_handoff' };
@@ -879,10 +1006,43 @@ export async function processAiDebounceJob(
 			ctx.aiSettings.auto_reply_enabled &&
 			ctx.conv.ai_reply_count >= ctx.aiSettings.max_ai_replies_per_thread
 		) {
+			const handoffBody =
+				ctx.aiSettings.handoff_message?.trim() || DEFAULT_HANDOFF_MESSAGE;
+			try {
+				const preSend = await deps.verifyReadyForSend(ctx.org.id, ctx.conv.id, job.messageId);
+				if (preSend.ready) {
+					const sent = await deps.sendMessage({
+						externalAccountId: ctx.channel.external_account_id,
+						externalThreadId: ctx.conv.external_thread_id,
+						platform: ctx.channel.platform,
+						body: handoffBody,
+						idempotencyKey: `ai-handoff-cap-${ctx.conv.id}-${job.messageId}`
+					});
+					await deps.persistOutboundAiMessage({
+						orgId: ctx.org.id,
+						conversationId: ctx.conv.id,
+						channelId: ctx.channel.id,
+						body: handoffBody,
+						externalMessageId: sent.externalMessageId,
+						sentAt: sent.sentAt,
+						nextAiReplyCount: ctx.conv.ai_reply_count,
+						processedMessageId: job.messageId,
+						conversationPhase: 'handoff'
+					});
+				}
+			} catch (err) {
+				logEvent('warn', 'ai.processor.limit_handoff_send_failed', {
+					organizationId: ctx.org.id,
+					conversationId: ctx.conv.id,
+					error: err instanceof Error ? err.message : String(err)
+				});
+			}
+
 			await deps.pauseConversation(
 				ctx.org.id,
 				ctx.conv.id,
-				'Límite de respuestas consecutivas de IA alcanzado'
+				'Límite de respuestas consecutivas de IA alcanzado',
+				'reply_limit'
 			);
 			processedMessageId = job.messageId;
 			return { status: 'handoff', reason: 'thread_limit_reached' };
@@ -899,14 +1059,11 @@ export async function processAiDebounceJob(
 			return { status: 'skipped', reason: 'quota_exhausted' };
 		}
 
-		const userMessage = inboundMsg?.body?.trim() || '[Mensaje entrante]';
-		const history = ctx.recentMessages
-			.filter((m) => m.id < job.messageId)
-			.slice(-14)
-			.map((m) => ({
-				role: m.direction === 'inbound' ? ('user' as const) : ('assistant' as const),
-				text: m.body
-			}));
+		const burstMerged = mergeTrailingInboundBurst(ctx.recentMessages, job.messageId);
+		const userMessage = burstMerged.userMessage;
+		const history = burstMerged.history;
+		const hadHumanIntervention =
+			burstMerged.hadHumanIntervention || Boolean(ctx.conv.last_human_reply_at);
 
 		const nonTerminalStages = ctx.stages
 			.filter((s) => !s.is_terminal)
@@ -936,7 +1093,9 @@ export async function processAiDebounceJob(
 						hasWonDeal,
 						hasOpenDeal,
 						contactTags: ctx.contact.tags ?? [],
-						leadScore: ctx.contact.lead_score ?? 0
+						leadScore: ctx.contact.lead_score ?? 0,
+						hasPriorHistory: history.length > 0,
+						hasLeadSummary: Boolean(ctx.contact.lead_summary?.trim())
 					}),
 					currentStageName: currentDealStage?.name ?? null,
 					tags: ctx.contact.tags ?? [],
@@ -944,6 +1103,43 @@ export async function processAiDebounceJob(
 					leadScore: ctx.contact.lead_score ?? 0
 				}
 			: undefined;
+
+		const qData =
+			ctx.latestDeal?.qualification_data &&
+			typeof ctx.latestDeal.qualification_data === 'object' &&
+			!Array.isArray(ctx.latestDeal.qualification_data)
+				? (ctx.latestDeal.qualification_data as Record<string, unknown>)
+				: null;
+		const qExtracted =
+			qData?.extracted_fields &&
+			typeof qData.extracted_fields === 'object' &&
+			!Array.isArray(qData.extracted_fields)
+				? (qData.extracted_fields as Record<string, unknown>)
+				: null;
+		const knownEstimatedVal =
+			typeof qExtracted?.estimated_value_cents === 'number' &&
+			Number.isFinite(qExtracted.estimated_value_cents)
+				? qExtracted.estimated_value_cents
+				: null;
+		const knownContactFacts =
+			ctx.contact || knownEstimatedVal
+				? {
+						email:
+							ctx.contact?.email ??
+							(typeof qExtracted?.email === 'string' ? qExtracted.email : null),
+						phone:
+							ctx.contact?.phone ??
+							(typeof qExtracted?.phone === 'string' ? qExtracted.phone : null),
+						estimatedValueCents: knownEstimatedVal
+					}
+				: undefined;
+		const conversationOrigin =
+			ctx.conv.origin_type && ctx.conv.origin_type !== 'direct'
+				? {
+						type: ctx.conv.origin_type,
+						label: ctx.conv.origin_label ?? null
+					}
+				: undefined;
 
 		const { result: turn, model, usage } = await deps.generateReply({
 			organizationName: ctx.org.name,
@@ -961,7 +1157,20 @@ export async function processAiDebounceJob(
 			mediaParts,
 			contactContext,
 			activeEvents: (ctx.activeEvents ?? []).slice(0, 5),
-			timezone: ctx.org.timezone || 'America/Mexico_City'
+			timezone: ctx.org.timezone || 'America/Mexico_City',
+			botGoal: ctx.aiSettings.bot_goal,
+			offerType: ctx.aiSettings.offer_type,
+			primaryCtaUrl: ctx.aiSettings.primary_cta_url,
+			contactFirstName: extractSafeFirstName(ctx.contact?.name),
+			hoursSinceLastTurn: burstMerged.hoursSinceLastTurn,
+			hadHumanIntervention,
+			conversationPhase: ctx.conv.ai_conversation_phase,
+			assistantName: ctx.aiSettings.assistant_name,
+			discloseAiIdentity: ctx.aiSettings.disclose_ai_identity,
+			conversationOrigin,
+			knownContactFacts,
+			consecutiveRepairCount: ctx.conv.ai_consecutive_repair_count ?? 0,
+			interactiveButtonsEnabled: ctx.aiSettings.interactive_buttons_enabled !== false
 		});
 
 		const hasAudioTokens = mediaParts.some((p) => p.mimeType.startsWith('audio/'));
@@ -993,13 +1202,82 @@ export async function processAiDebounceJob(
 			return { status: 'qualified_only', reason: 'copilot_mode' };
 		}
 
-		if (turn.needs_human_handoff) {
+		const friction = evaluateFrictionEscalation({
+			currentRepairCount: ctx.conv.ai_consecutive_repair_count ?? 0,
+			isRepairTurn: turn.is_repair_turn,
+			userSentiment: turn.user_sentiment,
+			modelRequestedHandoff: turn.needs_human_handoff,
+			modelHandoffReason: turn.handoff_reason
+		});
+
+		if (friction.shouldHandoff) {
 			const handoffReason =
-				turn.handoff_reason || 'Escalación automática solicitada por el asistente IA';
+				friction.reason || 'Escalación automática solicitada por el asistente IA';
+			const preSend = await deps.verifyReadyForSend(ctx.org.id, ctx.conv.id, job.messageId);
+			let sentHandoff: { externalMessageId: string; sentAt: string } | null = null;
+			let usedPeriodId: number | null = ctx.usagePeriod?.id ?? null;
+			let billableUnits = 0;
+
+			if (preSend.ready) {
+				const quota = turn.needs_human_handoff
+					? await deps.consumeQuota({
+							organizationId: ctx.org.id,
+							action: 'auto_reply'
+						})
+					: { allowed: false as const, usagePeriodId: usedPeriodId };
+				const handoffBody =
+					turn.needs_human_handoff && quota.allowed
+						? turn.reply_text.trim() ||
+							ctx.aiSettings.handoff_message?.trim() ||
+							DEFAULT_HANDOFF_MESSAGE
+						: ctx.aiSettings.handoff_message?.trim() || DEFAULT_HANDOFF_MESSAGE;
+				if (quota.allowed) {
+					usedPeriodId = quota.usagePeriodId;
+					billableUnits = 1;
+				}
+				try {
+					sentHandoff = await deps.sendMessage({
+						externalAccountId: ctx.channel.external_account_id,
+						externalThreadId: ctx.conv.external_thread_id,
+						platform: ctx.channel.platform,
+						body: handoffBody,
+						idempotencyKey: `ai-handoff-${ctx.conv.id}-${job.messageId}`
+					});
+					await deps.persistOutboundAiMessage({
+						orgId: ctx.org.id,
+						conversationId: ctx.conv.id,
+						channelId: ctx.channel.id,
+						body: handoffBody,
+						externalMessageId: sentHandoff.externalMessageId,
+						sentAt: sentHandoff.sentAt,
+						nextAiReplyCount: ctx.conv.ai_reply_count + (quota.allowed ? 1 : 0),
+						processedMessageId: job.messageId,
+						conversationPhase: 'handoff',
+						nextRepairCount: 0
+					});
+				} catch (err) {
+					logEvent('warn', 'ai.processor.handoff_send_failed', {
+						organizationId: ctx.org.id,
+						conversationId: ctx.conv.id,
+						error: err instanceof Error ? err.message : String(err)
+					});
+				}
+			}
+
 			await Promise.all([
-				deps.pauseConversation(ctx.org.id, ctx.conv.id, handoffReason),
+				deps.pauseConversation(ctx.org.id, ctx.conv.id, handoffReason, 'ai_handoff'),
 				runQualificationIfNeeded(),
-				recordQualifyOnlyLedger(ctx.usagePeriod?.id ?? null)
+				deps.recordLedger({
+					organizationId: ctx.org.id,
+					usagePeriodId: usedPeriodId,
+					conversationId: ctx.conv.id,
+					action: sentHandoff && billableUnits > 0 ? 'auto_reply' : 'qualify_only',
+					billableUnits,
+					model,
+					inputTokens: usage.inputTokens,
+					outputTokens: usage.outputTokens,
+					hasAudio: hasAudioTokens
+				})
 			]);
 			processedMessageId = job.messageId;
 			return { status: 'handoff', reason: handoffReason };
@@ -1029,13 +1307,49 @@ export async function processAiDebounceJob(
 			return { status: 'skipped', reason: quota.reason };
 		}
 
-		const sent = await deps.sendMessage({
+		const interactiveOpts = buildOutboundInteractiveOptions({
+			platform: ctx.channel.platform,
+			suggestedReplies: turn.suggested_replies,
+			primaryCtaUrl: ctx.aiSettings.primary_cta_url,
+			replyBody: turn.reply_text,
+			enabled: ctx.aiSettings.interactive_buttons_enabled !== false
+		});
+		const hasInteractive = Boolean(
+			interactiveOpts.buttons?.length || interactiveOpts.interactiveCtaUrl
+		);
+		const sendPayload = {
 			externalAccountId: ctx.channel.external_account_id,
 			externalThreadId: ctx.conv.external_thread_id,
 			platform: ctx.channel.platform,
 			body: turn.reply_text,
+			...(interactiveOpts.buttons ? { buttons: interactiveOpts.buttons } : {}),
+			...(interactiveOpts.interactiveCtaUrl
+				? { interactiveCtaUrl: interactiveOpts.interactiveCtaUrl }
+				: {}),
 			idempotencyKey: `ai-${ctx.conv.id}-${job.messageId}`
-		});
+		};
+
+		let sent: { externalMessageId: string; sentAt: string };
+		try {
+			sent = await deps.sendMessage(sendPayload);
+		} catch (err) {
+			if (!hasInteractive) {
+				throw err;
+			}
+			logEvent('warn', 'ai.processor.interactive_send_fallback', {
+				organizationId: ctx.org.id,
+				conversationId: ctx.conv.id,
+				platform: ctx.channel.platform,
+				error: err instanceof Error ? err.message : String(err)
+			});
+			sent = await deps.sendMessage({
+				externalAccountId: ctx.channel.external_account_id,
+				externalThreadId: ctx.conv.external_thread_id,
+				platform: ctx.channel.platform,
+				body: turn.reply_text,
+				idempotencyKey: `ai-${ctx.conv.id}-${job.messageId}-plain`
+			});
+		}
 
 		await Promise.all([
 			deps.persistOutboundAiMessage({
@@ -1046,7 +1360,9 @@ export async function processAiDebounceJob(
 				externalMessageId: sent.externalMessageId,
 				sentAt: sent.sentAt,
 				nextAiReplyCount: ctx.conv.ai_reply_count + 1,
-				processedMessageId: job.messageId
+				processedMessageId: job.messageId,
+				conversationPhase: turn.conversation_phase,
+				nextRepairCount: friction.nextRepairCount
 			}),
 			deps.recordLedger({
 				organizationId: ctx.org.id,

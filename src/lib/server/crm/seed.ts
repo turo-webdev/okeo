@@ -2,7 +2,10 @@ import type {
 	AdCampaign,
 	AdCapiDestination,
 	AdConversionEvent,
+	AdSalesSource,
+	AdTrackingSite,
 	AiSettings,
+	CommentAutomation,
 	ConnectedChannel,
 	Contact,
 	ContactIdentity,
@@ -52,8 +55,11 @@ export interface SeedState {
 	adCampaigns: AdCampaign[];
 	adCapiDestinations: AdCapiDestination[];
 	adConversionEvents: AdConversionEvent[];
+	adTrackingSites: AdTrackingSite[];
+	adSalesSources: AdSalesSource[];
 	publicComments: PublicComment[];
 	reviews: Review[];
+	commentAutomations: CommentAutomation[];
 	nextMessageId: number;
 	nextNoteId: number;
 	processedWebhookEvents: Set<string>;
@@ -1724,7 +1730,13 @@ export function createInitialSeedState(): SeedState {
 				'Estudio de branding, identidad visual y sitios web. Anticipo 50% al iniciar y 50% al entregar.',
 			tone: 'professional',
 			handoff_rules: 'Pida ayuda, solicite descuentos o falte información.',
-			max_ai_replies_per_thread: 5,
+			max_ai_replies_per_thread: 10,
+			bot_goal: 'quote_and_sell',
+			offer_type: 'services',
+			primary_cta_url: '',
+			handoff_message: '',
+			auto_resume_after_hours: 24,
+			auto_resume_after_human_hours: null,
 			updated_at: hoursAgo(2)
 		},
 		{
@@ -1736,7 +1748,13 @@ export function createInitialSeedState(): SeedState {
 			business_context: 'Tostaduría de café de especialidad. Envíos mayoreo desde 20 kg al mes.',
 			tone: 'friendly',
 			handoff_rules: 'Solicite crédito corporativo o cambios de facturación.',
-			max_ai_replies_per_thread: 5,
+			max_ai_replies_per_thread: 10,
+			bot_goal: 'quote_and_sell',
+			offer_type: 'products',
+			primary_cta_url: '',
+			handoff_message: '',
+			auto_resume_after_hours: 24,
+			auto_resume_after_human_hours: null,
 			updated_at: hoursAgo(10)
 		}
 	];
@@ -2212,8 +2230,11 @@ export function createInitialSeedState(): SeedState {
 		adCampaigns,
 		adCapiDestinations: [],
 		adConversionEvents: [],
+		adTrackingSites: [],
+		adSalesSources: [],
 		publicComments,
 		reviews,
+		commentAutomations: [],
 		nextMessageId: 21,
 		nextNoteId: 2,
 		processedWebhookEvents: new Set<string>()

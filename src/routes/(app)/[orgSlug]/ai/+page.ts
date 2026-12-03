@@ -25,6 +25,9 @@ export const load: PageLoad = async ({ url, params, parent, fetch, depends }) =>
 		aiSettings: aiData.aiSettings,
 		knowledgeDocuments: aiData.knowledgeDocuments,
 		stages: aiData.stages,
-		events: aiData.events ?? []
+		events: aiData.events ?? [],
+		channels: aiData.channels ?? [],
+		commentAutomations: aiData.commentAutomations ?? [],
+		roiMetrics: aiData.roiMetrics
 	};
 };

@@ -626,7 +626,11 @@ export async function pgCreateWorkspace(params: {
 			tone: params.tone ?? 'professional',
 			handoff_rules:
 				params.handoffRules || 'Pida ayuda, solicite descuentos o falte información.',
-			max_ai_replies_per_thread: 5
+			max_ai_replies_per_thread: 10,
+			bot_goal: params.onboardingProfile?.bot_goal ?? 'quote_and_sell',
+			offer_type: params.onboardingProfile?.offer_type ?? 'services',
+			auto_resume_after_hours: 24,
+			auto_resume_after_human_hours: null
 		}),
 		syncUsagePeriodQuota({
 			organizationId: orgRow.id,
@@ -819,7 +823,9 @@ export async function pgUpsertOnboardingWorkspace(params: {
 							auto_reply_enabled: params.payload.autoReplyEnabled,
 							business_context: seed.businessContext,
 							tone: params.payload.tone,
-							handoff_rules: seed.handoffRules
+							handoff_rules: seed.handoffRules,
+							bot_goal: params.payload.botGoal,
+							offer_type: params.payload.offerType
 						})
 						.eq('organization_id', existingOrg.id),
 					admin

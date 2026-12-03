@@ -105,6 +105,8 @@ export function isAppOnlyPath(pathname: string): boolean {
 		pathname === '/' ||
 		pathname === '/api' ||
 		pathname.startsWith('/api/') ||
+		pathname === '/t' ||
+		pathname.startsWith('/t/') ||
 		pathname.startsWith('/_app/') ||
 		pathname === '/robots.txt' ||
 		pathname === '/sitemap.xml'

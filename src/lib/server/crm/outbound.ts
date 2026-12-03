@@ -116,3 +116,80 @@ export async function deliverManualMessage(
 		locals
 	);
 }
+
+/**
+ * Envía una plantilla aprobada de WhatsApp Business (válida fuera de la ventana de 24h de Meta).
+ * Registra el mensaje saliente en el historial y pausa la IA para que el asesor continúe.
+ */
+export async function deliverWhatsAppTemplateMessage(
+	params: {
+		organizationId: string;
+		conversationId: string;
+		userId: string;
+		templateName: string;
+		language: string;
+		components?: Array<Record<string, unknown>>;
+		renderedPreview?: string;
+	},
+	locals: App.Locals
+): Promise<Message> {
+	const { conv, channel } = await getConversationAndChannel(
+		params.organizationId,
+		params.conversationId,
+		locals
+	);
+	if (!conv) {
+		throw new OutboundDeliveryError(404, 'CONVERSATION_NOT_FOUND', 'Conversación no encontrada');
+	}
+	if (conv.platform !== 'whatsapp') {
+		throw new OutboundDeliveryError(
+			400,
+			'PLATFORM_NOT_SUPPORTED',
+			'Las plantillas fuera de 24h solo aplican para conversaciones de WhatsApp.'
+		);
+	}
+	if (!channel || channel.status !== 'active') {
+		throw new OutboundDeliveryError(
+			422,
+			'CHANNEL_DISCONNECTED',
+			'El canal de WhatsApp está desconectado o pausado. Revísalo en Ajustes > Canales.'
+		);
+	}
+
+	let externalMessageId: string;
+	try {
+		const sent = await getChannelProvider().sendMessage({
+			externalAccountId: channel.external_account_id,
+			externalThreadId: conv.external_thread_id,
+			platform: 'whatsapp',
+			body: '',
+			whatsappTemplate: {
+				name: params.templateName,
+				language: params.language,
+				...(params.components?.length ? { components: params.components } : {})
+			},
+			idempotencyKey: crypto.randomUUID()
+		});
+		externalMessageId = sent.externalMessageId;
+	} catch (err) {
+		const detail =
+			err instanceof Error
+				? err.message
+				: 'No se pudo enviar la plantilla de WhatsApp por Zernio.';
+		throw new OutboundDeliveryError(502, 'CHANNEL_SEND_FAILED', detail);
+	}
+
+	const storedBody =
+		params.renderedPreview?.trim() || `[Plantilla WhatsApp: ${params.templateName}]`;
+	return sendManualMessage(
+		{
+			organizationId: params.organizationId,
+			conversationId: params.conversationId,
+			userId: params.userId,
+			body: storedBody,
+			attachments: [],
+			externalMessageId
+		},
+		locals
+	);
+}

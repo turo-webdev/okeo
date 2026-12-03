@@ -11,6 +11,7 @@
 	import InboxComposer from '$lib/components/crm/InboxComposer.svelte';
 	import InboxContactPanel from '$lib/components/crm/InboxContactPanel.svelte';
 	import InboxConversationList from '$lib/components/crm/InboxConversationList.svelte';
+	import InboxCorrectAiModal from '$lib/components/crm/InboxCorrectAiModal.svelte';
 	import InboxCreateDealModal from '$lib/components/crm/InboxCreateDealModal.svelte';
 	import InboxMessageList from '$lib/components/crm/InboxMessageList.svelte';
 	import InboxRequestAccessModal from '$lib/components/crm/InboxRequestAccessModal.svelte';
@@ -68,6 +69,20 @@
 
 	let requestAccessOpen = $state(false);
 	let createDealOpen = $state(false);
+	let correctAiModal = $state<{
+		open: boolean;
+		conversationId: string;
+		messageId: number;
+		customerQuestion: string;
+		originalReply: string;
+	}>({
+		open: false,
+		conversationId: '',
+		messageId: 0,
+		customerQuestion: '',
+		originalReply: ''
+	});
+	let aiFeedbackSavedBanner = $state(false);
 	let checklistDismissed = $state(false);
 	let refreshingInbox = $state(false);
 	let realtimeConnected = $state(false);
@@ -743,6 +758,25 @@
 			inboxActionError = 'No se pudo guardar la nota.';
 		}
 	}
+
+	function handleTemplateSent(msg: Message) {
+		if (data.denied || !activeConv) return;
+		optimisticMessages = [...optimisticMessages, msg];
+		const convPatch: InboxConvPatch = {
+			ai_paused: true,
+			needs_reply: false,
+			unread_count: 0,
+			last_message_preview: `Tú: ${msg.body}`
+		};
+		optimisticConvPatches = {
+			...optimisticConvPatches,
+			[activeConv.id]: { ...(optimisticConvPatches[activeConv.id] ?? {}), ...convPatch }
+		};
+		patchWorkspaceConversation(data.org.slug, activeConv.id, convPatch);
+		if (!realtimeConnected) {
+			void revalidateWorkspaceViewNow(data.user.id, data.org.slug, 'inbox', data.loadNonce);
+		}
+	}
 </script>
 
 <svelte:head>
@@ -867,6 +901,15 @@
 							onUpdateConversation={(convId, patch) => void updateConversationOptimistic(convId, patch)}
 						/>
 
+						{#if aiFeedbackSavedBanner}
+							<div
+								role="status"
+								class="mx-4 mt-2 rounded-xl border border-sage-ink/25 bg-sage-soft/45 px-3.5 py-2 text-xs text-sage-ink sm:mx-7"
+							>
+								✓ Corrección guardada en la Base de Conocimiento de la IA.
+							</div>
+						{/if}
+
 						<InboxMessageList
 							orgId={data.org.id}
 							orgSlug={data.org.slug}
@@ -878,14 +921,29 @@
 							notes={activeNotes}
 							{localAttachmentUrls}
 							{canAct}
+							canCorrectAi={canManage}
 							onLoadOlder={(convId, beforeId) => void loadConversationMessages(convId, beforeId)}
 							onEditFailedMessage={editFailedMessage}
+							onCorrectAiReply={(payload) => {
+								aiFeedbackSavedBanner = false;
+								correctAiModal = {
+									open: true,
+									conversationId: activeConv.id,
+									messageId: payload.messageId,
+									customerQuestion: payload.customerQuestion,
+									originalReply: payload.originalReply
+								};
+							}}
 						/>
 
 						<InboxComposer
 							orgId={data.org.id}
 							activeConvId={activeConv.id}
+							activeChannelId={activeConv.channel_id}
+							activePlatform={activeConv.platform}
+							within24h={activeConv.within24h}
 							{canAct}
+							{canManage}
 							{inboxActionError}
 							{noteSavedFeedback}
 							formSavedNote={form?.action === 'saveNote'}
@@ -906,6 +964,7 @@
 								}
 							}}
 							onActionError={(msg) => (inboxActionError = msg)}
+							onTemplateSent={handleTemplateSent}
 						/>
 					{:else if effectiveConversations.length === 0 && !onboardingChecklist.isComplete && !checklistDismissed}
 						<div class="flex flex-1 items-center justify-center overflow-y-auto p-4 sm:p-6">
@@ -971,5 +1030,21 @@
 		bind:open={requestAccessOpen}
 		orgId={data.org.id}
 		orgName={data.org.name}
+	/>
+
+	<InboxCorrectAiModal
+		bind:open={correctAiModal.open}
+		orgId={data.org.id}
+		conversationId={correctAiModal.conversationId}
+		messageId={correctAiModal.messageId}
+		initialQuestion={correctAiModal.customerQuestion}
+		originalReply={correctAiModal.originalReply}
+		onClose={() => (correctAiModal = { ...correctAiModal, open: false })}
+		onSaved={() => {
+			aiFeedbackSavedBanner = true;
+			if (!data.denied) {
+				markWorkspaceViewsStale(data.org.slug, ['ai', 'inbox']);
+			}
+		}}
 	/>
 {/if}

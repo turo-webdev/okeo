@@ -36,11 +36,74 @@ export type MessageSenderType = 'contact' | 'agent' | 'ai' | 'external_human';
 export type MessageStatus = 'queued' | 'sent' | 'delivered' | 'read' | 'failed';
 export type AiMode = 'copilot' | 'auto' | 'paused';
 export type AiTone = 'friendly' | 'professional' | 'direct';
+export type AiAgentRole = 'kindred' | 'pebble' | 'nook' | 'reach';
+export type CommentAiMode = 'off' | 'copilot' | 'auto';
+export type CommentPersonality = 'friendly' | 'playful' | 'professional';
+export type CommentNegativePolicy = 'empathy_to_dm' | 'draft_only' | 'ignore';
+export type CopywriterStyle = 'conversational' | 'educational' | 'bold' | 'minimal';
+export type CommentAiIntent =
+	| 'lead_info'
+	| 'praise'
+	| 'playful'
+	| 'complaint'
+	| 'question_public'
+	| 'spam_or_troll';
+export type AiSafetyRisk = 'low' | 'medium' | 'high';
+
+export const DEFAULT_DM_REPLY_VARIATIONS: readonly string[] = [
+	'¡Listo! Ya te enviamos la info por DM 🙌',
+	'¡Te acabo de escribir por mensaje privado con todos los detalles!',
+	'¡Revisado! Checa tus mensajes directos, ahí te compartimos todo ✨'
+];
 export type InboundAudioPolicy = 'transcribe_and_reply' | 'handoff_human';
 export type ContactLifecycle = 'new_lead' | 'returning_lead' | 'existing_customer';
+export type AiPauseSource =
+	| 'manual_human'
+	| 'external_human'
+	| 'ai_handoff'
+	| 'reply_limit'
+	| 'audio_handoff';
+export type AiConversationPhase =
+	| 'greeting'
+	| 'discovery'
+	| 'recommendation'
+	| 'closing'
+	| 'support'
+	| 'handoff';
+export type AiUserSentiment = 'positive' | 'neutral' | 'frustrated';
 export type StageTerminalOutcome = 'won' | 'lost';
 export type CapiEventName = 'Lead' | 'QualifiedLead' | 'Purchase' | 'Disqualified';
 export type CapiConversionStatus = 'queued' | 'sent' | 'failed' | 'skipped';
+export type CapiActionSource =
+	| 'web'
+	| 'app'
+	| 'offline'
+	| 'crm'
+	| 'phone_call'
+	| 'system_generated'
+	| 'business_messaging';
+export type TrackingSiteMode = 'custom_domain' | 'okeo_pixel';
+export type SalesSourceType = 'stripe' | 'webhook' | 'shopify';
+
+export interface AttributionData {
+	ctwa_clid?: string;
+	fbc?: string;
+	fbp?: string;
+	fbclid?: string;
+	gclid?: string;
+	gbraid?: string;
+	wbraid?: string;
+	ttclid?: string;
+	visitor_id?: string;
+	zrn?: string;
+	utm_source?: string;
+	utm_medium?: string;
+	utm_campaign?: string;
+	utm_content?: string;
+	utm_term?: string;
+	landing_url?: string;
+	captured_at?: string;
+}
 export type KnowledgeSourceType = 'faq' | 'text' | 'file' | 'url';
 export type KnowledgeStatus = 'processing' | 'ready' | 'error';
 export type InvitationStatus = 'pending' | 'accepted' | 'expired' | 'revoked';
@@ -61,7 +124,8 @@ export type BotGoal =
 	| 'book_appointments'
 	| 'quote_and_sell'
 	| 'support_and_handoff'
-	| 'qualify_leads';
+	| 'qualify_leads'
+	| 'grow_community';
 
 export type OfferType = 'services' | 'products' | 'both' | 'other';
 
@@ -176,6 +240,7 @@ export interface Contact {
 	next_step_title: string | null;
 	next_step_at_label: string | null;
 	next_step_overdue: boolean;
+	attribution?: AttributionData;
 	created_at: string;
 	updated_at: string;
 }
@@ -310,6 +375,12 @@ export interface PublicComment {
 	public_replied_at: string | null;
 	status: PublicCommentStatus;
 	assigned_to: string | null;
+	ai_intent?: CommentAiIntent | null;
+	ai_sentiment?: AiUserSentiment | null;
+	ai_safety_risk?: AiSafetyRisk | null;
+	ai_suggested_reply?: string | null;
+	ai_suggested_dm?: string | null;
+	ai_replied?: boolean;
 	is_demo: boolean;
 	created_at: string;
 	updated_at: string;
@@ -328,6 +399,8 @@ export interface Review {
 	reply_status: ReviewReplyStatus;
 	replied_at: string | null;
 	replied_by: string | null;
+	ai_suggested_reply?: string | null;
+	ai_replied?: boolean;
 	is_demo: boolean;
 	created_at: string;
 	updated_at: string;
@@ -344,11 +417,18 @@ export interface Conversation {
 	assigned_to: string | null;
 	needs_reply: boolean;
 	ai_paused: boolean;
+	ai_paused_at?: string | null;
+	ai_pause_source?: AiPauseSource | null;
+	last_human_reply_at?: string | null;
+	ai_conversation_phase?: AiConversationPhase;
+	ai_consecutive_repair_count?: number;
 	ai_handoff_reason: string | null;
 	ai_reply_count: number;
 	ai_processing_locked_until: string | null;
 	last_processed_inbound_message_id: number | null;
 	last_inbound_at: string | null;
+	followup_sent_at?: string | null;
+	followup_count?: number;
 	last_message_preview: string;
 	last_message_at: string;
 	display_time: string;
@@ -358,6 +438,7 @@ export interface Conversation {
 	source_comment_id?: string | null;
 	origin_type?: ConversationOriginType;
 	origin_label?: string | null;
+	attribution?: AttributionData;
 	created_at: string;
 	updated_at: string;
 }
@@ -429,6 +510,30 @@ export interface AiSettings {
 	tone: AiTone;
 	handoff_rules: string;
 	max_ai_replies_per_thread: number;
+	bot_goal?: BotGoal;
+	offer_type?: OfferType;
+	primary_cta_url?: string;
+	handoff_message?: string;
+	auto_resume_after_hours?: number | null;
+	auto_resume_after_human_hours?: number | null;
+	assistant_name?: string;
+	disclose_ai_identity?: boolean;
+	interactive_buttons_enabled?: boolean;
+	followup_enabled?: boolean;
+	followup_delay_hours?: number;
+	followup_message?: string;
+	comment_ai_mode?: CommentAiMode;
+	comment_personality?: CommentPersonality;
+	comment_dm_handoff_enabled?: boolean;
+	comment_dm_reply_variations?: string[];
+	comment_auto_reply_positive?: boolean;
+	comment_auto_reply_playful?: boolean;
+	comment_negative_policy?: CommentNegativePolicy;
+	review_ai_mode?: CommentAiMode;
+	copywriter_style?: CopywriterStyle;
+	copywriter_instructions?: string;
+	ads_focus_goal?: AdCampaignObjective;
+	ads_instructions?: string;
 	updated_at: string;
 }
 
@@ -499,6 +604,11 @@ export interface TimelineEvent {
 	created_at: string;
 }
 
+export interface AiSuggestedReply {
+	title: string;
+	kind: 'reply' | 'cta_url';
+}
+
 export interface AiSimulationResult {
 	reply_text: string;
 	source_title: string | null;
@@ -506,6 +616,71 @@ export interface AiSimulationResult {
 	follow_up_action: string;
 	intent_summary: string;
 	needs_human_handoff: boolean;
+	conversation_phase?: AiConversationPhase;
+	user_sentiment?: AiUserSentiment;
+	is_repair_turn?: boolean;
+	suggestedReplies?: AiSuggestedReply[];
+}
+
+export type CommentAutomationTriggerType =
+	| 'comment'
+	| 'story_reply'
+	| 'story_mention'
+	| 'live_comment';
+export type CommentAutomationMatchMode = 'contains' | 'exact' | 'word';
+
+export interface CommentAutomationButton {
+	title: string;
+	url: string;
+}
+
+export interface CommentAutomation {
+	id: string;
+	organization_id: string;
+	channel_id: string;
+	name: string;
+	platform: 'instagram' | 'facebook';
+	external_automation_id: string | null;
+	trigger_type: CommentAutomationTriggerType;
+	platform_post_id: string | null;
+	keywords: string[];
+	match_mode: CommentAutomationMatchMode;
+	public_reply: string;
+	dm_message: string;
+	dm_buttons: CommentAutomationButton[];
+	is_active: boolean;
+	trigger_count: number;
+	last_triggered_at: string | null;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface AiRoiOriginBreakdown {
+	originType: ConversationOriginType;
+	conversationsCount: number;
+	wonDealsCount: number;
+	wonRevenueCents: number;
+}
+
+export interface AiRoiMetrics {
+	currency: string;
+	totalAiConversations: number;
+	aiResolvedCount: number;
+	aiResolutionRatePct: number;
+	handoffCount: number;
+	handoffBySource: Record<string, number>;
+	followupsSentCount: number;
+	followupsRecoveredCount: number;
+	aiTouchedOpenPipelineCents: number;
+	aiTouchedWonDealsCount: number;
+	aiTouchedWonRevenueCents: number;
+	originBreakdown: AiRoiOriginBreakdown[];
+	usageByAgent?: {
+		kindred: number;
+		pebble: number;
+		nook: number;
+		reach: number;
+	};
 }
 
 export const DEMO_SIM_CONTACT_EMAIL = 'demo-ia@okeo.test';
@@ -556,6 +731,8 @@ export interface AdConversionEvent {
 	ad_campaign_id: string | null;
 	event_id: string;
 	event_name: CapiEventName;
+	action_source: CapiActionSource;
+	match_signals: string[];
 	value_cents: number;
 	currency: string;
 	status: CapiConversionStatus;
@@ -571,4 +748,44 @@ export interface AdConversionEvent {
 	error_detail: string | null;
 	sent_at: string | null;
 	created_at: string;
+}
+
+export interface AdTrackingSite {
+	id: string;
+	organization_id: string;
+	mode: TrackingSiteMode;
+	domain: string;
+	allowed_domains: string[];
+	public_key: string;
+	zernio_site_id: string | null;
+	zernio_site_key: string | null;
+	custom_hostname: string | null;
+	custom_hostname_status: 'pending' | 'active' | 'failed' | null;
+	dns_cname_name: string | null;
+	dns_cname_target: string | null;
+	install_snippet: string | null;
+	setup_status: 'pending' | 'ready' | 'failed';
+	checks: Array<{
+		key?: string;
+		status?: 'pending' | 'passed' | 'failed';
+		detail?: string | null;
+		checkedAt?: string;
+	}>;
+	capture_forms: boolean;
+	is_active: boolean;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface AdSalesSource {
+	id: string;
+	organization_id: string;
+	source_type: SalesSourceType;
+	label: string;
+	external_account_id: string | null;
+	webhook_token_prefix: string | null;
+	is_active: boolean;
+	metadata: Record<string, unknown>;
+	created_at: string;
+	updated_at: string;
 }

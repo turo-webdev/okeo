@@ -3,11 +3,13 @@ import type { RequestHandler } from './$types';
 import { NO_STORE_HEADERS } from '$lib/server/auth';
 import { getConfiguredGeminiModel, isGeminiConfigured } from '$lib/server/ai/client';
 import { isWithinMeta24hWindow } from '$lib/server/ai/processor';
+import { computeAiRoiMetrics } from '$lib/server/ai/roi';
 import { isStripeConfigured } from '$lib/server/billing/stripe';
 import { isZernioConfigured } from '$lib/server/channels/zernio';
 import { isEmailDeliveryConfigured } from '$lib/server/email/invitations';
 import {
 	getWorkspaceSnapshot,
+	listCommentAutomations,
 	listUserOrganizations,
 	listWorkspaceEvents,
 	resolveWorkspaceAccess
@@ -21,10 +23,11 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 		return json({ error: 'Acceso denegado' }, { status: 403, headers: NO_STORE_HEADERS });
 	}
 
-	const [snapshot, organizations, workspaceEvents] = await Promise.all([
+	const [snapshot, organizations, workspaceEvents, commentAutomations] = await Promise.all([
 		getWorkspaceSnapshot(access.org.id, locals, access.org),
 		listUserOrganizations(access.userId, locals),
-		listWorkspaceEvents(access.org.id, false, locals)
+		listWorkspaceEvents(access.org.id, false, locals),
+		listCommentAutomations(access.org.id, locals)
 	]);
 	if (!snapshot) {
 		return json({ error: 'Workspace no encontrado' }, { status: 404, headers: NO_STORE_HEADERS });
@@ -92,7 +95,15 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 					aiSettings: snapshot.aiSettings,
 					knowledgeDocuments: snapshot.knowledgeDocuments,
 					stages: openStages,
-					events: workspaceEvents
+					events: workspaceEvents,
+					channels: snapshot.channels,
+					commentAutomations,
+					roiMetrics: computeAiRoiMetrics({
+						conversations: snapshot.conversations,
+						deals: snapshot.deals,
+						stages: snapshot.stages,
+						currency: access.org.currency
+					})
 				}
 			: null,
 		settings: {

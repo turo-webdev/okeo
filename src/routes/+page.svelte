@@ -78,6 +78,16 @@
 				return;
 			}
 			wlSuccess = payload.alreadyRegistered ? 'updated' : 'created';
+			if (typeof window !== 'undefined') {
+				const w = window as Window & {
+					okeoTrack?: (eventName: string, data?: Record<string, unknown>) => void;
+				};
+				w.okeoTrack?.('Lead', {
+					email: wlEmail.trim() || undefined,
+					phone: wlWhatsapp.trim() || undefined,
+					firstName: wlFullName.trim().split(/\s+/)[0] || undefined
+				});
+			}
 		} catch {
 			wlError = 'Error de conexión. Verifica tu internet e intenta de nuevo.';
 		} finally {
@@ -213,6 +223,16 @@
 	/>
 	<meta property="og:image" content="https://okeo.ai/android-chrome-512x512.png" />
 	<meta name="twitter:card" content="summary" />
+	{#if data.firstPartyScriptUrl}
+		<script src={data.firstPartyScriptUrl} async></script>
+	{/if}
+	{#if data.trackingPublicKey}
+		<script
+			src="/t/p.js?k={encodeURIComponent(data.trackingPublicKey)}"
+			data-cookie-domain=".okeo.ai"
+			async
+		></script>
+	{/if}
 </svelte:head>
 
 <div class="okeo-landing">

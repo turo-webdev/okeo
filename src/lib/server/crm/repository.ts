@@ -2,6 +2,7 @@ import { isMockExternalAccountId } from '$lib/server/channels/config';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { OnboardingPayload } from '$lib/constants/onboarding';
 import type { KnowledgeUploadedFile } from '$lib/server/ai/knowledge-ingest';
+import { computeAiRoiMetrics } from '$lib/server/ai/roi';
 import { getUsageSummary } from '$lib/server/billing/plans';
 import { deletePrivateStorageFile } from '$lib/server/storage';
 import { getSupabaseAdminClient, isSupabaseAdminConfigured } from '$lib/server/supabase-admin';
@@ -9,13 +10,24 @@ import type { Database } from '$lib/types/database.types';
 import {
 	DEMO_SIM_CONTACT_EMAIL,
 	type AdCampaign,
+	type AdCampaignObjective,
 	type AdCampaignPlatform,
 	type AdCapiDestination,
 	type AdConversionEvent,
+	type AdSalesSource,
+	type AdTrackingSite,
 	type AdsPlatform,
 	type AiMode,
 	type AiSettings,
+	type BotGoal,
 	type CapiEventName,
+	type CommentAiMode,
+	type CommentAutomation,
+	type CommentAutomationButton,
+	type CommentAutomationMatchMode,
+	type CommentAutomationTriggerType,
+	type CommentNegativePolicy,
+	type CommentPersonality,
 	type CommentPlatform,
 	type ConnectedChannel,
 	type Contact,
@@ -23,6 +35,7 @@ import {
 	type ContentPlatform,
 	type ContentPost,
 	type Conversation,
+	type CopywriterStyle,
 	type Deal,
 	type DemoLeadState,
 	type KnowledgeDocument,
@@ -30,6 +43,7 @@ import {
 	type MediaAssetKind,
 	type Message,
 	type MessageAttachment,
+	type OfferType,
 	type Organization,
 	type OrganizationInvitation,
 	type OrganizationMember,
@@ -41,7 +55,9 @@ import {
 	type PublicComment,
 	type Review,
 	type RoleChangeRequest,
-	type TimelineEvent
+	type SalesSourceType,
+	type TimelineEvent,
+	type TrackingSiteMode
 } from '$lib/types/domain';
 import type * as MemModule from './memory';
 import { extractOrgPublicId } from './org-slug';
@@ -389,8 +405,123 @@ export async function getAiPageData(organizationId: string, ctx?: RepoContext) {
 		knowledgeDocuments: snapshot.knowledgeDocuments,
 		stages: openStages,
 		initialDemoLead,
-		events: snapshot.workspaceEvents
+		events: snapshot.workspaceEvents,
+		channels: snapshot.channels,
+		commentAutomations: snapshot.commentAutomations,
+		roiMetrics: computeAiRoiMetrics({
+			conversations: snapshot.conversations,
+			deals: snapshot.deals,
+			stages: snapshot.stages,
+			currency: snapshot.org.currency
+		})
 	};
+}
+
+export async function listCommentAutomations(
+	organizationId: string,
+	ctx?: RepoContext
+): Promise<CommentAutomation[]> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgListCommentAutomations(db, organizationId);
+	}
+	return requireMem().listCommentAutomations(organizationId);
+}
+
+export async function createCommentAutomation(
+	params: {
+		organizationId: string;
+		channelId: string;
+		platform: 'instagram' | 'facebook';
+		name: string;
+		externalAutomationId?: string | null;
+		triggerType: CommentAutomationTriggerType;
+		platformPostId?: string | null;
+		keywords: string[];
+		matchMode: CommentAutomationMatchMode;
+		publicReply: string;
+		dmMessage: string;
+		dmButtons?: CommentAutomationButton[];
+		isActive?: boolean;
+	},
+	ctx?: RepoContext
+): Promise<CommentAutomation> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgCreateCommentAutomation(db, params);
+	}
+	return requireMem().createCommentAutomation(params);
+}
+
+export async function toggleCommentAutomation(
+	params: {
+		organizationId: string;
+		automationId: string;
+		isActive: boolean;
+	},
+	ctx?: RepoContext
+): Promise<CommentAutomation> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgUpdateCommentAutomation(db, params);
+	}
+	return requireMem().updateCommentAutomation(params);
+}
+
+export async function deleteCommentAutomation(
+	organizationId: string,
+	automationId: string,
+	ctx?: RepoContext
+): Promise<CommentAutomation | null> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgDeleteCommentAutomation(db, organizationId, automationId);
+	}
+	return requireMem().deleteCommentAutomation(organizationId, automationId);
+}
+
+export async function findMatchingCommentAutomation(params: {
+	organizationId: string;
+	externalAccountId: string;
+	externalPostId?: string;
+	commentBody: string;
+}): Promise<CommentAutomation | null> {
+	if (pg.isUuid(params.organizationId) && isSupabaseAdminConfigured()) {
+		return pg.pgFindMatchingCommentAutomation(params);
+	}
+	const rules = requireMem()
+		.listCommentAutomations(params.organizationId)
+		.filter((r) => r.is_active && !r.external_automation_id);
+	const snap = requireMem().getWorkspaceSnapshot(params.organizationId);
+	const channel = snap?.channels.find(
+		(c) => c.external_account_id === params.externalAccountId && c.status === 'active'
+	);
+	if (!channel) return null;
+	for (const rule of rules) {
+		if (rule.channel_id !== channel.id) continue;
+		if (rule.platform_post_id && rule.platform_post_id !== params.externalPostId) continue;
+		if (pg.matchCommentAutomationKeyword(params.commentBody, rule.keywords, rule.match_mode)) {
+			return rule;
+		}
+	}
+	return null;
+}
+
+export async function incrementCommentAutomationTrigger(
+	organizationId: string,
+	automationId: string
+): Promise<void> {
+	if (pg.isUuid(organizationId) && isSupabaseAdminConfigured()) {
+		await pg.pgIncrementCommentAutomationTrigger(organizationId, automationId);
+		return;
+	}
+	const item = requireMem()
+		.listCommentAutomations(organizationId)
+		.find((r) => r.id === automationId);
+	if (item) {
+		item.trigger_count = (item.trigger_count ?? 0) + 1;
+		item.last_triggered_at = new Date().toISOString();
+	}
 }
 
 export async function getContentPageData(organizationId: string, ctx?: RepoContext) {
@@ -422,7 +553,9 @@ export async function getAdsPageData(organizationId: string, ctx?: RepoContext) 
 		deals: snapshot?.deals ?? [],
 		stages: snapshot?.stages ?? [],
 		capiDestinations: requireMem().listAdCapiDestinations(organizationId),
-		conversionEvents: requireMem().listAdConversionEvents(organizationId, 20)
+		conversionEvents: requireMem().listAdConversionEvents(organizationId, 20),
+		trackingSites: requireMem().listAdTrackingSites(organizationId),
+		salesSources: requireMem().listAdSalesSources(organizationId)
 	};
 }
 
@@ -763,6 +896,18 @@ export async function updateAiPreferences(
 		maxAiRepliesPerThread: number;
 		handoffRules: string;
 		businessContext?: string;
+		botGoal?: BotGoal;
+		offerType?: OfferType;
+		primaryCtaUrl?: string;
+		handoffMessage?: string;
+		autoResumeAfterHours?: number | null;
+		autoResumeAfterHumanHours?: number | null;
+		assistantName?: string;
+		discloseAiIdentity?: boolean;
+		interactiveButtonsEnabled?: boolean;
+		followupEnabled?: boolean;
+		followupDelayHours?: number;
+		followupMessage?: string;
 	},
 	ctx?: RepoContext
 ): Promise<AiSettings> {
@@ -771,6 +916,57 @@ export async function updateAiPreferences(
 		return pg.pgUpdateAiPreferences(db, params);
 	}
 	return requireMem().updateAiPreferences(params);
+}
+
+export async function updateCommunityAiSettings(
+	params: {
+		organizationId: string;
+		commentAiMode: CommentAiMode;
+		commentPersonality: CommentPersonality;
+		commentDmHandoffEnabled: boolean;
+		commentDmReplyVariations: string[];
+		commentAutoReplyPositive: boolean;
+		commentAutoReplyPlayful: boolean;
+		commentNegativePolicy: CommentNegativePolicy;
+		reviewAiMode: CommentAiMode;
+	},
+	ctx?: RepoContext
+): Promise<AiSettings> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgUpdateCommunityAiSettings(db, params);
+	}
+	return requireMem().updateCommunityAiSettings(params);
+}
+
+export async function updateCopywriterAiSettings(
+	params: {
+		organizationId: string;
+		copywriterStyle: CopywriterStyle;
+		copywriterInstructions: string;
+	},
+	ctx?: RepoContext
+): Promise<AiSettings> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgUpdateCopywriterAiSettings(db, params);
+	}
+	return requireMem().updateCopywriterAiSettings(params);
+}
+
+export async function updateAdsStrategistSettings(
+	params: {
+		organizationId: string;
+		adsFocusGoal: AdCampaignObjective;
+		adsInstructions: string;
+	},
+	ctx?: RepoContext
+): Promise<AiSettings> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgUpdateAdsStrategistSettings(db, params);
+	}
+	return requireMem().updateAdsStrategistSettings(params);
 }
 
 export async function updatePipelineQualificationRules(
@@ -1582,11 +1778,29 @@ export async function attributeConversationFromReferral(params: {
 	referralAdId?: string;
 	referralPostId?: string;
 	referralTitle?: string;
+	referralCtwaClid?: string;
+	referralSourceUrl?: string;
 }): Promise<boolean> {
 	if (!isMockExternalAccountId(params.externalAccountId) && isSupabaseAdminConfigured()) {
 		return pg.pgAttributeConversationFromReferral(params);
 	}
 	return requireMem().attributeConversationFromReferral(params);
+}
+
+export async function ingestWebLeadFromWebhook(params: {
+	profileId?: string;
+	email?: string;
+	phone?: string;
+	name?: string;
+	sourceUrl?: string;
+	visitorId?: string;
+	clickIds?: Record<string, string>;
+	utm?: Record<string, string>;
+}): Promise<{ organizationId: string; contactId: string } | null> {
+	if (isSupabaseAdminConfigured()) {
+		return pg.pgIngestWebLeadFromWebhook(params);
+	}
+	return null;
 }
 
 export async function getPublicCommentById(
@@ -1759,4 +1973,96 @@ export async function updateStageCapiMappings(
 		return pg.pgUpdateStageCapiMappings(db, organizationId, mappings);
 	}
 	return requireMem().updateStageCapiMappings(organizationId, mappings);
+}
+
+export async function listAdTrackingSites(
+	organizationId: string,
+	ctx?: RepoContext
+): Promise<AdTrackingSite[]> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgListAdTrackingSites(db, organizationId);
+	}
+	return requireMem().listAdTrackingSites(organizationId);
+}
+
+export async function upsertAdTrackingSite(
+	params: {
+		organizationId: string;
+		mode?: TrackingSiteMode;
+		domain: string;
+		allowedDomains?: string[];
+		publicKey: string;
+		zernioSiteId?: string | null;
+		zernioSiteKey?: string | null;
+		customHostname?: string | null;
+		customHostnameStatus?: 'pending' | 'active' | 'failed' | null;
+		dnsCnameName?: string | null;
+		dnsCnameTarget?: string | null;
+		installSnippet?: string | null;
+		setupStatus?: 'pending' | 'ready' | 'failed';
+		checks?: AdTrackingSite['checks'];
+		captureForms?: boolean;
+		isActive?: boolean;
+	},
+	ctx?: RepoContext
+): Promise<AdTrackingSite> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgUpsertAdTrackingSite(db, params);
+	}
+	return requireMem().upsertAdTrackingSite(params);
+}
+
+export async function deleteAdTrackingSite(
+	params: { organizationId: string; siteRowId: string },
+	ctx?: RepoContext
+): Promise<void> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgDeleteAdTrackingSite(db, params);
+	}
+	return requireMem().deleteAdTrackingSite(params);
+}
+
+export async function listAdSalesSources(
+	organizationId: string,
+	ctx?: RepoContext
+): Promise<AdSalesSource[]> {
+	const db = resolveDbForOrg(organizationId, ctx);
+	if (db) {
+		return pg.pgListAdSalesSources(db, organizationId);
+	}
+	return requireMem().listAdSalesSources(organizationId);
+}
+
+export async function upsertAdSalesSource(
+	params: {
+		organizationId: string;
+		sourceType: SalesSourceType;
+		label: string;
+		externalAccountId?: string | null;
+		webhookTokenHash?: string | null;
+		webhookTokenPrefix?: string | null;
+		isActive?: boolean;
+		metadata?: Record<string, unknown>;
+	},
+	ctx?: RepoContext
+): Promise<AdSalesSource> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgUpsertAdSalesSource(db, params);
+	}
+	return requireMem().upsertAdSalesSource(params);
+}
+
+export async function deleteAdSalesSource(
+	params: { organizationId: string; sourceRowId: string },
+	ctx?: RepoContext
+): Promise<void> {
+	const db = resolveDbForOrg(params.organizationId, ctx);
+	if (db) {
+		return pg.pgDeleteAdSalesSource(db, params);
+	}
+	return requireMem().deleteAdSalesSource(params);
 }

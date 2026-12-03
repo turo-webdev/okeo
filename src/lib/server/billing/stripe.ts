@@ -195,6 +195,7 @@ export async function createChannelCheckoutSession(params: {
 	channelSlots: number;
 	currency?: 'MXN' | 'USD';
 	language?: 'es' | 'en';
+	attributionMetadata?: Record<string, string>;
 	successUrl: string;
 	cancelUrl: string;
 }): Promise<{ checkoutUrl: string; customerId: string; sessionId: string }> {
@@ -233,10 +234,12 @@ export async function createChannelCheckoutSession(params: {
 		...(automaticTaxEnabled ? { automatic_tax: { enabled: true } } : {}),
 		allow_promotion_codes: true,
 		metadata: {
+			...(params.attributionMetadata ?? {}),
 			organizationId: params.organizationId
 		},
 		subscription_data: {
 			metadata: {
+				...(params.attributionMetadata ?? {}),
 				organizationId: params.organizationId
 			}
 		},

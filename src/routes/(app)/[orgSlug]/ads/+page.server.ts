@@ -1,5 +1,11 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
+import {
+	buildDefaultAllowedDomains,
+	generatePrefixedToken,
+	normalizeDomainHost,
+	sha256Hex
+} from '$lib/server/ads/attribution';
 import { isLiveAdsChannel, syncOrgAdCampaigns } from '$lib/server/ads/sync';
 import type { ExternalAdAccount } from '$lib/server/channels/provider';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
@@ -10,22 +16,34 @@ import {
 	createAdCampaign,
 	deleteAdCampaign,
 	deleteAdCapiDestination,
+	deleteAdSalesSource,
+	deleteAdTrackingSite,
 	getAdCampaignById,
 	getAdsPageData,
 	getContentPostById,
 	isUuid,
+	listAdTrackingSites,
 	listWorkspaceChannels,
 	updateAdCampaignStatus,
+	updateOrganizationZernioProfileId,
 	updateStageCapiMappings,
 	upsertAdCapiDestination,
+	upsertAdSalesSource,
+	upsertAdTrackingSite,
 	upsertSyncedAdCampaigns
 } from '$lib/server/crm/repository';
 import {
 	createAdCampaignSchema,
+	createTrackingSiteSchema,
 	deleteAdCampaignSchema,
 	deleteCapiDestinationSchema,
+	deleteSalesSourceSchema,
+	deleteTrackingSiteSchema,
+	generateConversionWebhookSchema,
+	refreshTrackingSiteSchema,
 	updateAdCampaignStatusSchema,
 	updateStageCapiMappingSchema,
+	updateTrackingSiteCustomDomainSchema,
 	upsertCapiDestinationSchema
 } from '$lib/validation/schemas';
 
@@ -104,7 +122,15 @@ export const load: PageServerLoad = async ({ parent, url, locals, depends }) => 
 		deals: adsData.deals,
 		stages: adsData.stages,
 		capiDestinations: adsData.capiDestinations,
-		conversionEvents: adsData.conversionEvents
+		conversionEvents: adsData.conversionEvents,
+		trackingSites: adsData.trackingSites,
+		salesSources: adsData.salesSources,
+		salesBanner:
+			url.searchParams.get('salesConnected') === 'stripe'
+				? { ok: true, text: 'Stripe conectado como fuente de ventas (solo lectura).' }
+				: url.searchParams.get('salesError')
+					? { ok: false, text: `Error al conectar Stripe: ${url.searchParams.get('salesError')}` }
+					: null
 	};
 };
 
@@ -123,6 +149,8 @@ export const actions: Actions = {
 			dailyBudgetAmount: fd.get('dailyBudgetAmount'),
 			durationDays: fd.get('durationDays'),
 			audienceLabel: fd.get('audienceLabel') ?? 'Ciudad de México · +10 km',
+			adHeadline: fd.get('adHeadline') ? String(fd.get('adHeadline')) : '',
+			adBody: fd.get('adBody') ? String(fd.get('adBody')) : '',
 			adAccountId: fd.get('adAccountId') ? String(fd.get('adAccountId')) : '',
 			countryCode: fd.get('countryCode') ? String(fd.get('countryCode')) : 'MX',
 			linkUrl: fd.get('linkUrl') ? String(fd.get('linkUrl')) : '',
@@ -229,8 +257,8 @@ export const actions: Actions = {
 						externalAccountId: preferredChannel.external_account_id,
 						adAccountId: parsed.data.adAccountId,
 						name: parsed.data.name,
-						headline: sourcePost?.title || parsed.data.name,
-						body: sourcePost?.caption || parsed.data.name,
+						headline: parsed.data.adHeadline || sourcePost?.title || parsed.data.name,
+						body: parsed.data.adBody || sourcePost?.caption || parsed.data.name,
 						imageUrl: resolvedMediaUrl,
 						platform: parsed.data.platform,
 						objective: parsed.data.objective,
@@ -473,5 +501,282 @@ export const actions: Actions = {
 		}
 		await updateStageCapiMappings(org.id, parsed.data.mappings, locals);
 		return { ok: true, action: 'updateStageCapiMappings' };
+	},
+
+	createTrackingSite: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
+		const fd = await request.formData();
+		const parsed = createTrackingSiteSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			domain: fd.get('domain'),
+			captureForms: fd.get('captureForms') === null ? true : fd.get('captureForms') === 'true' || fd.get('captureForms') === 'on'
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, {
+				action: 'createTrackingSite',
+				error: parsed.success ? 'Organización inválida' : (parsed.error.issues[0]?.message ?? 'Dominio inválido')
+			});
+		}
+
+		const domain = normalizeDomainHost(parsed.data.domain);
+		if (!domain) {
+			return fail(400, {
+				action: 'createTrackingSite',
+				error: 'Ingresa un dominio válido (ej. tudominio.com)'
+			});
+		}
+
+		const allowedDomains = buildDefaultAllowedDomains(domain);
+		const publicKey = generatePrefixedToken('ok_site', 12);
+		const liveMode = isZernioConfigured() && isUuid(org.id);
+
+		let zernioSiteId: string | null = null;
+		let zernioSiteKey: string | null = null;
+		let installSnippet: string | null = null;
+		let setupStatus: 'pending' | 'ready' | 'failed' = 'pending';
+		let checks: Array<{ key?: string; status?: 'pending' | 'passed' | 'failed'; detail?: string | null; checkedAt?: string }> = [];
+		let zernioWarning: string | null = null;
+
+		if (liveMode) {
+			const provider = getChannelProvider();
+			let profileId = org.zernio_profile_id;
+			try {
+				if (!profileId || profileId.startsWith('zernio_prof_')) {
+					const created = await provider.createProfile(org.name);
+					profileId = created.profileId;
+					await updateOrganizationZernioProfileId(org.id, profileId, locals);
+				}
+				const ext = await provider.createTrackingSite({
+					profileId,
+					url: `https://${domain}`,
+					idempotencyKey: `okeo_ts_${org.id}_${domain}`
+				});
+				zernioSiteId = ext.id;
+				zernioSiteKey = ext.siteKey || null;
+				installSnippet = ext.snippet;
+				setupStatus = ext.setupStatus;
+				checks = ext.checks;
+			} catch (err) {
+				zernioWarning = err instanceof Error ? err.message : null;
+			}
+		}
+
+		const site = await upsertAdTrackingSite(
+			{
+				organizationId: org.id,
+				mode: 'okeo_pixel',
+				domain,
+				allowedDomains,
+				publicKey,
+				zernioSiteId,
+				zernioSiteKey,
+				installSnippet,
+				setupStatus,
+				checks,
+				captureForms: parsed.data.captureForms,
+				isActive: true
+			},
+			locals
+		);
+
+		return {
+			ok: true,
+			action: 'createTrackingSite',
+			site,
+			...(zernioWarning ? { warning: zernioWarning } : {})
+		};
+	},
+
+	setTrackingCustomHostname: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
+		const fd = await request.formData();
+		const parsed = updateTrackingSiteCustomDomainSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			siteRowId: fd.get('siteRowId'),
+			customHostname: fd.get('customHostname')
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, {
+				action: 'setTrackingCustomHostname',
+				error: parsed.success ? 'Organización inválida' : (parsed.error.issues[0]?.message ?? 'Subdominio inválido')
+			});
+		}
+
+		const customHostname = normalizeDomainHost(parsed.data.customHostname);
+		if (!customHostname) {
+			return fail(400, {
+				action: 'setTrackingCustomHostname',
+				error: 'Ingresa un subdominio válido (ej. t.tudominio.com)'
+			});
+		}
+
+		const sites = await listAdTrackingSites(org.id, locals);
+		const existing = sites.find((s) => s.id === parsed.data.siteRowId);
+		if (!existing) {
+			return fail(404, { action: 'setTrackingCustomHostname', error: 'Sitio no encontrado' });
+		}
+
+		if (!existing.zernio_site_id) {
+			return fail(400, {
+				action: 'setTrackingCustomHostname',
+				error: 'Este sitio solo está configurado en modo píxel sin DNS. Activa Zernio Ads o recrea el sitio para usar subdominio 1st-party.'
+			});
+		}
+
+		try {
+			const ext = await getChannelProvider().updateTrackingSite({
+				siteId: existing.zernio_site_id,
+				customHostname
+			});
+			const updated = await upsertAdTrackingSite(
+				{
+					organizationId: org.id,
+					mode: 'custom_domain',
+					domain: existing.domain,
+					allowedDomains: existing.allowed_domains,
+					publicKey: existing.public_key,
+					zernioSiteId: ext.id,
+					zernioSiteKey: ext.siteKey || existing.zernio_site_key,
+					customHostname: ext.customHostname ?? customHostname,
+					customHostnameStatus: ext.customHostnameStatus ?? 'pending',
+					dnsCnameName: ext.dnsCnameName ?? customHostname.split('.')[0] ?? 't',
+					dnsCnameTarget: ext.dnsCnameTarget,
+					installSnippet: ext.snippet ?? existing.install_snippet,
+					setupStatus: ext.setupStatus,
+					checks: ext.checks,
+					captureForms: existing.capture_forms,
+					isActive: true
+				},
+				locals
+			);
+			return { ok: true, action: 'setTrackingCustomHostname', site: updated };
+		} catch (err) {
+			return fail(400, {
+				action: 'setTrackingCustomHostname',
+				error: err instanceof Error ? err.message : 'No se pudo configurar el subdominio 1st-party'
+			});
+		}
+	},
+
+	refreshTrackingSite: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
+		const fd = await request.formData();
+		const parsed = refreshTrackingSiteSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			siteRowId: fd.get('siteRowId')
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, { action: 'refreshTrackingSite', error: 'Sitio inválido' });
+		}
+
+		const sites = await listAdTrackingSites(org.id, locals);
+		const existing = sites.find((s) => s.id === parsed.data.siteRowId);
+		if (!existing) {
+			return fail(404, { action: 'refreshTrackingSite', error: 'Sitio no encontrado' });
+		}
+		if (!existing.zernio_site_id) {
+			return { ok: true, action: 'refreshTrackingSite', site: existing };
+		}
+
+		try {
+			const ext = await getChannelProvider().getTrackingSite(existing.zernio_site_id);
+			const updated = await upsertAdTrackingSite(
+				{
+					organizationId: org.id,
+					mode: ext.customHostname ? 'custom_domain' : existing.mode,
+					domain: existing.domain,
+					allowedDomains: existing.allowed_domains,
+					publicKey: existing.public_key,
+					zernioSiteId: ext.id,
+					zernioSiteKey: ext.siteKey || existing.zernio_site_key,
+					customHostname: ext.customHostname ?? existing.custom_hostname,
+					customHostnameStatus: ext.customHostnameStatus ?? existing.custom_hostname_status,
+					dnsCnameName: ext.dnsCnameName ?? existing.dns_cname_name,
+					dnsCnameTarget: ext.dnsCnameTarget ?? existing.dns_cname_target,
+					installSnippet: ext.snippet ?? existing.install_snippet,
+					setupStatus: ext.setupStatus,
+					checks: ext.checks,
+					captureForms: existing.capture_forms,
+					isActive: existing.is_active
+				},
+				locals
+			);
+			return { ok: true, action: 'refreshTrackingSite', site: updated };
+		} catch (err) {
+			return fail(400, {
+				action: 'refreshTrackingSite',
+				error: err instanceof Error ? err.message : 'No se pudo verificar el estado del sitio'
+			});
+		}
+	},
+
+	deleteTrackingSite: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
+		const fd = await request.formData();
+		const parsed = deleteTrackingSiteSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			siteRowId: fd.get('siteRowId')
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, { action: 'deleteTrackingSite', error: 'Sitio inválido' });
+		}
+
+		const sites = await listAdTrackingSites(org.id, locals);
+		const existing = sites.find((s) => s.id === parsed.data.siteRowId);
+		if (existing?.zernio_site_id && isZernioConfigured()) {
+			await getChannelProvider().deleteTrackingSite(existing.zernio_site_id).catch(() => {});
+		}
+		await deleteAdTrackingSite({ organizationId: org.id, siteRowId: parsed.data.siteRowId }, locals);
+		return { ok: true, action: 'deleteTrackingSite' };
+	},
+
+	generateConversionWebhook: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
+		const fd = await request.formData();
+		const parsed = generateConversionWebhookSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			label: fd.get('label') ? String(fd.get('label')) : 'Webhook de Ventas'
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, { action: 'generateConversionWebhook', error: 'Datos inválidos' });
+		}
+
+		const rawToken = generatePrefixedToken('ok_wh', 24);
+		const tokenHash = await sha256Hex(rawToken);
+		const tokenPrefix = rawToken.slice(0, 12);
+
+		const source = await upsertAdSalesSource(
+			{
+				organizationId: org.id,
+				sourceType: 'webhook',
+				label: parsed.data.label,
+				webhookTokenHash: tokenHash,
+				webhookTokenPrefix: tokenPrefix,
+				isActive: true,
+				metadata: { rotatedAt: new Date().toISOString() }
+			},
+			locals
+		);
+
+		return {
+			ok: true,
+			action: 'generateConversionWebhook',
+			source,
+			webhookToken: rawToken
+		};
+	},
+
+	deleteSalesSource: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'admin');
+		const fd = await request.formData();
+		const parsed = deleteSalesSourceSchema.safeParse({
+			organizationId: fd.get('organizationId'),
+			sourceRowId: fd.get('sourceRowId')
+		});
+		if (!parsed.success || parsed.data.organizationId !== org.id) {
+			return fail(400, { action: 'deleteSalesSource', error: 'Fuente inválida' });
+		}
+		await deleteAdSalesSource({ organizationId: org.id, sourceRowId: parsed.data.sourceRowId }, locals);
+		return { ok: true, action: 'deleteSalesSource' };
 	}
 };

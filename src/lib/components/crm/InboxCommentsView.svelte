@@ -45,6 +45,17 @@
 	let syncNotice = $state('');
 	let syncError = $state('');
 	let localDmConvByComment = $state<Record<string, string>>({});
+	let suggestingWithPebble = $state(false);
+	let pebbleSuggestedDm = $state('');
+
+	const commentIntentLabels: Record<string, string> = {
+		lead_info: 'Pide info / precio / link',
+		praise: 'Comentario positivo',
+		playful: 'Divertido / comunidad',
+		complaint: 'Queja / requiere atención',
+		question_public: 'Duda general',
+		spam_or_troll: 'Spam / ignorar'
+	};
 
 	let filteredComments = $derived.by(() => {
 		const q = searchQuery.trim().toLowerCase();
@@ -83,16 +94,62 @@
 		const id = activeComment?.id ?? null;
 		if (id === lastCommentId) return;
 		lastCommentId = id;
-		if (!id) return;
-		publicReplyInput = '';
+		if (!id || !activeComment) return;
+		publicReplyInput = !activeComment.public_reply ? (activeComment.ai_suggested_reply ?? '') : '';
+		pebbleSuggestedDm = activeComment.ai_suggested_dm ?? '';
 		actionNotice = '';
 		actionError = '';
 	});
 
-	function openPrepareDmModal() {
+	function openPrepareDmModal(overrideText?: string) {
 		if (!activeComment) return;
-		dmMessageBody = `Hola ${activeComment.author_name.split(' ')[0]}, vimos tu comentario sobre "${activePost?.title ?? 'nuestra publicación'}" y con gusto te compartimos los detalles por aquí.`;
+		dmMessageBody =
+			overrideText?.trim() ||
+			pebbleSuggestedDm.trim() ||
+			`Hola ${activeComment.author_name.split(' ')[0]}, vimos tu comentario sobre "${activePost?.title ?? 'nuestra publicación'}" y con gusto te compartimos los detalles por aquí.`;
 		dmModalOpen = true;
+	}
+
+	async function suggestCommentWithPebble() {
+		if (!canAct || !activeComment || suggestingWithPebble) return;
+		suggestingWithPebble = true;
+		actionError = '';
+		try {
+			const res = await fetch('/api/ai/suggest-comment', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					organizationId: orgId,
+					commentId: activeComment.id
+				})
+			});
+			const payload = (await res.json().catch(() => ({}))) as {
+				ok?: boolean;
+				error?: string;
+				suggestion?: {
+					intent: string;
+					sentiment: string;
+					safetyRisk: string;
+					publicReply: string;
+					privateDm: string;
+				};
+			};
+			if (!res.ok || !payload.ok || !payload.suggestion) {
+				throw new Error(payload.error ?? 'No se pudo sugerir con Pebble');
+			}
+			if (payload.suggestion.publicReply) {
+				publicReplyInput = payload.suggestion.publicReply;
+			}
+			pebbleSuggestedDm = payload.suggestion.privateDm || '';
+			actionNotice =
+				payload.suggestion.intent === 'spam_or_troll'
+					? 'Pebble detectó posible spam o troll: recomienda ignorarlo.'
+					: 'Pebble redactó una propuesta lista para revisar.';
+		} catch (err) {
+			actionError = err instanceof Error ? err.message : 'Error al consultar a Pebble.';
+		} finally {
+			suggestingWithPebble = false;
+		}
 	}
 </script>
 
@@ -295,7 +352,7 @@
 					{:else if canAct}
 						<button
 							type="button"
-							onclick={openPrepareDmModal}
+							onclick={() => openPrepareDmModal()}
 							class="inline-flex h-9 items-center gap-1.5 rounded-full bg-cta px-4 text-xs font-medium text-white transition-colors hover:bg-cta-hover"
 						>
 							<Send class="size-3.5" aria-hidden="true" />
@@ -357,9 +414,16 @@
 					{/if}
 
 					<div class="rounded-2xl bg-surface p-4">
-						<p class="text-xs font-medium text-ink-secondary">
-							{activeComment.author_name} comentó:
-						</p>
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<p class="text-xs font-medium text-ink-secondary">
+								{activeComment.author_name} comentó:
+							</p>
+							{#if activeComment.ai_intent}
+								<span class="rounded-full bg-card px-2.5 py-0.5 text-[10px] font-medium text-ink-secondary ring-1 ring-border">
+									Pebble · {commentIntentLabels[activeComment.ai_intent] ?? activeComment.ai_intent}
+								</span>
+							{/if}
+						</div>
 						<p class="mt-1.5 text-sm leading-relaxed text-ink">{activeComment.body}</p>
 					</div>
 
@@ -409,9 +473,38 @@
 						>
 							<input type="hidden" name="organizationId" value={orgId} />
 							<input type="hidden" name="commentId" value={activeComment.id} />
-							<label for="comment-public-reply" class="block text-xs font-medium text-ink-secondary">
-								Responder públicamente en el hilo
-							</label>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<label for="comment-public-reply" class="block text-xs font-medium text-ink-secondary">
+									Responder públicamente en el hilo
+								</label>
+								<div class="flex items-center gap-2">
+									{#if pebbleSuggestedDm && (activeComment.platform === 'instagram' || activeComment.platform === 'facebook') && !linkedDmConvId}
+										<button
+											type="button"
+											onclick={() => openPrepareDmModal(pebbleSuggestedDm)}
+											class="rounded-full border border-accent/35 bg-accent-soft/60 px-2.5 py-1 text-[11px] font-medium text-accent-ink hover:bg-accent-soft"
+										>
+											Usar DM de Pebble
+										</button>
+									{/if}
+									<button
+										type="button"
+										disabled={suggestingWithPebble}
+										onclick={suggestCommentWithPebble}
+										class="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-surface disabled:opacity-55"
+									>
+										<img
+											src="/landing/characters/pebble.webp"
+											alt=""
+											width="16"
+											height="16"
+											class="size-4 rounded-full object-contain"
+											aria-hidden="true"
+										/>
+										<span>{suggestingWithPebble ? 'Pensando...' : 'Sugerir con Pebble'}</span>
+									</button>
+								</div>
+							</div>
 							<textarea
 								id="comment-public-reply"
 								name="replyText"
@@ -505,7 +598,7 @@
 					{#if canAct}
 						<button
 							type="button"
-							onclick={openPrepareDmModal}
+							onclick={() => openPrepareDmModal()}
 							class="mt-3 inline-flex h-9 w-full items-center justify-center rounded-full bg-cta px-3 font-medium text-white hover:bg-cta-hover"
 						>
 							Preparar DM

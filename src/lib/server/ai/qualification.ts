@@ -1,6 +1,212 @@
 import type { Json } from '$lib/types/database.types';
-import type { ContactLifecycle, PipelineStage } from '$lib/types/domain';
+import type { AiPauseSource, AiUserSentiment, ContactLifecycle, PipelineStage } from '$lib/types/domain';
 import type { InboundAiTurnResult } from './client';
+
+export const DEFAULT_HANDOFF_MESSAGE =
+	'Te paso con alguien de nuestro equipo para continuar atendiéndote enseguida.';
+
+const GENERIC_CONTACT_FIRST_NAMES = new Set([
+	'contacto',
+	'cliente',
+	'usuario',
+	'demo',
+	'prospecto',
+	'visitante'
+]);
+
+export function extractSafeFirstName(rawName: string | null | undefined): string | null {
+	const firstToken = (rawName ?? '').trim().split(/\s+/)[0] ?? '';
+	if (!/^\p{L}{2,24}$/u.test(firstToken)) return null;
+	if (GENERIC_CONTACT_FIRST_NAMES.has(firstToken.toLowerCase())) return null;
+	return firstToken;
+}
+
+export function shouldAutoResumeConversation(params: {
+	conv: {
+		ai_paused: boolean;
+		ai_paused_at?: string | null;
+		ai_pause_source?: AiPauseSource | null;
+		last_human_reply_at?: string | null;
+		last_message_at?: string | null;
+	};
+	aiSettings: {
+		auto_resume_after_hours?: number | null;
+		auto_resume_after_human_hours?: number | null;
+	};
+	nowMs?: number;
+}): { shouldResume: boolean; reason: string } {
+	if (!params.conv.ai_paused) {
+		return { shouldResume: false, reason: 'not_paused' };
+	}
+
+	const isHumanPause =
+		params.conv.ai_pause_source === 'manual_human' ||
+		params.conv.ai_pause_source === 'external_human';
+	const thresholdHours = isHumanPause
+		? params.aiSettings.auto_resume_after_human_hours
+		: params.aiSettings.auto_resume_after_hours;
+
+	if (!thresholdHours || thresholdHours <= 0) {
+		return {
+			shouldResume: false,
+			reason: isHumanPause ? 'human_auto_resume_disabled' : 'auto_resume_disabled'
+		};
+	}
+
+	const parseMs = (iso?: string | null): number => {
+		if (!iso) return NaN;
+		const ms = Date.parse(iso);
+		return Number.isFinite(ms) ? ms : NaN;
+	};
+
+	let baseMs = NaN;
+	if (isHumanPause) {
+		const candidates = [
+			parseMs(params.conv.last_human_reply_at),
+			parseMs(params.conv.ai_paused_at)
+		].filter((ms) => Number.isFinite(ms));
+		if (candidates.length > 0) {
+			baseMs = Math.max(...candidates);
+		}
+	} else {
+		const pausedMs = parseMs(params.conv.ai_paused_at);
+		const lastMsgMs = parseMs(params.conv.last_message_at);
+		baseMs = Number.isFinite(pausedMs) ? pausedMs : lastMsgMs;
+	}
+
+	if (!Number.isFinite(baseMs)) {
+		return { shouldResume: false, reason: 'missing_pause_timestamp' };
+	}
+
+	const nowMs = params.nowMs ?? Date.now();
+	if (nowMs - baseMs >= thresholdHours * 3_600_000) {
+		return {
+			shouldResume: true,
+			reason: isHumanPause ? 'auto_resumed_after_human_timeout' : 'auto_resumed_after_pause_timeout'
+		};
+	}
+
+	return { shouldResume: false, reason: 'pause_window_active' };
+}
+
+export function mergeTrailingInboundBurst(
+	messages: Array<{
+		id: number;
+		direction: 'inbound' | 'outbound';
+		sender_type?: string;
+		body: string;
+		created_at?: string;
+	}>,
+	targetMessageId: number
+): {
+	userMessage: string;
+	history: Array<{
+		role: 'user' | 'assistant';
+		text: string;
+		senderType?: 'contact' | 'ai' | 'agent' | 'external_human';
+		createdAt?: string;
+	}>;
+	hoursSinceLastTurn: number | null;
+	hadHumanIntervention: boolean;
+} {
+	const upToTarget = messages.filter((m) => m.id <= targetMessageId);
+	let burstStartIdx = upToTarget.length;
+	for (let i = upToTarget.length - 1; i >= 0; i--) {
+		if (upToTarget[i].direction === 'inbound') {
+			burstStartIdx = i;
+		} else {
+			break;
+		}
+	}
+
+	const burst = upToTarget.slice(burstStartIdx);
+	const prior = upToTarget.slice(0, burstStartIdx).slice(-14);
+
+	const joinedBurst = burst
+		.map((m) => m.body.trim())
+		.filter((b) => b.length > 0)
+		.join('\n');
+	const userMessage = joinedBurst || '[Mensaje entrante]';
+
+	const history = prior.map((m) => ({
+		role: m.direction === 'inbound' ? ('user' as const) : ('assistant' as const),
+		text: m.body,
+		...(m.sender_type
+			? { senderType: m.sender_type as 'contact' | 'ai' | 'agent' | 'external_human' }
+			: {}),
+		...(m.created_at ? { createdAt: m.created_at } : {})
+	}));
+
+	const hadHumanIntervention = prior.some(
+		(m) => m.sender_type === 'agent' || m.sender_type === 'external_human'
+	);
+
+	let hoursSinceLastTurn: number | null = null;
+	const lastPrior = prior.at(-1);
+	const firstBurst = burst[0];
+	if (lastPrior?.created_at && firstBurst?.created_at) {
+		const priorMs = Date.parse(lastPrior.created_at);
+		const burstMs = Date.parse(firstBurst.created_at);
+		if (Number.isFinite(priorMs) && Number.isFinite(burstMs) && burstMs >= priorMs) {
+			hoursSinceLastTurn = (burstMs - priorMs) / 3_600_000;
+		}
+	}
+
+	return {
+		userMessage,
+		history,
+		hoursSinceLastTurn,
+		hadHumanIntervention
+	};
+}
+
+export function evaluateFrictionEscalation(params: {
+	currentRepairCount: number;
+	isRepairTurn?: boolean;
+	userSentiment?: AiUserSentiment;
+	modelRequestedHandoff: boolean;
+	modelHandoffReason: string | null;
+}): {
+	shouldHandoff: boolean;
+	reason: string | null;
+	nextRepairCount: number;
+} {
+	const nextRepairCount = params.isRepairTurn
+		? Math.max(0, Math.round(params.currentRepairCount)) + 1
+		: 0;
+
+	if (params.modelRequestedHandoff) {
+		return {
+			shouldHandoff: true,
+			reason:
+				params.modelHandoffReason?.trim() ||
+				'Escalación automática solicitada por el asistente IA',
+			nextRepairCount
+		};
+	}
+
+	if (nextRepairCount >= 3) {
+		return {
+			shouldHandoff: true,
+			reason: 'Fricción o confusión repetida detectada (escalación automática)',
+			nextRepairCount
+		};
+	}
+
+	if (params.userSentiment === 'frustrated' && nextRepairCount >= 2) {
+		return {
+			shouldHandoff: true,
+			reason: 'Cliente frustrado tras intentos sin resolver (escalación automática)',
+			nextRepairCount
+		};
+	}
+
+	return {
+		shouldHandoff: false,
+		reason: null,
+		nextRepairCount
+	};
+}
 
 export function isWithinMeta24hWindow(lastInboundAt: string | null): boolean {
 	if (!lastInboundAt) return false;
@@ -35,6 +241,8 @@ export function deriveContactLifecycle(params: {
 	contactTags: string[];
 	leadScore: number;
 	priorConversationsCount?: number;
+	hasPriorHistory?: boolean;
+	hasLeadSummary?: boolean;
 }): ContactLifecycle {
 	const normalizedTags = params.contactTags.map((t) => t.trim().toLowerCase());
 	if (
@@ -46,7 +254,8 @@ export function deriveContactLifecycle(params: {
 	}
 	if (
 		params.hasOpenDeal ||
-		params.leadScore > 0 ||
+		Boolean(params.hasPriorHistory) ||
+		Boolean(params.hasLeadSummary) ||
 		(params.priorConversationsCount ?? 0) > 1
 	) {
 		return 'returning_lead';

@@ -1,5 +1,10 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
+import {
+	buildStripeAttributionMetadata,
+	OKEO_ATTRIBUTION_COOKIE,
+	ZERNIO_VISITOR_COOKIE
+} from '$lib/server/ads/attribution';
 import { requireOrgApiRequest } from '$lib/server/auth';
 import {
 	createChannelCheckoutSession,
@@ -39,6 +44,10 @@ export const POST: RequestHandler = async (event) => {
 	}
 
 	try {
+		const attributionMetadata = buildStripeAttributionMetadata(
+			event.cookies.get(OKEO_ATTRIBUTION_COOKIE),
+			event.cookies.get(ZERNIO_VISITOR_COOKIE)
+		);
 		const session = await createChannelCheckoutSession({
 			organizationId: org.id,
 			organizationName: org.name,
@@ -47,6 +56,7 @@ export const POST: RequestHandler = async (event) => {
 			channelSlots: body.channelSlots,
 			currency: org.currency === 'USD' ? 'USD' : 'MXN',
 			language: org.language === 'en' ? 'en' : 'es',
+			attributionMetadata,
 			successUrl: `${event.url.origin}/${org.slug}/settings?panel=plan&billing=success&session_id={CHECKOUT_SESSION_ID}`,
 			cancelUrl: `${event.url.origin}/${org.slug}/settings?panel=plan&billing=canceled`
 		});

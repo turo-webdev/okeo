@@ -1,7 +1,7 @@
 import { isUuid } from '$lib/server/ids';
 import { logEvent } from '$lib/server/observability';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
-import type { AiUsageLedger } from '$lib/types/domain';
+import type { AiAgentRole, AiUsageLedger } from '$lib/types/domain';
 
 export type AiQuotaAction = 'auto_reply' | 'draft' | 'test_chat';
 
@@ -159,6 +159,7 @@ export async function recordAiUsageLedger(params: {
 	inputTokens: number;
 	outputTokens: number;
 	hasAudio?: boolean;
+	agentRole?: AiAgentRole;
 }): Promise<void> {
 	if (!isUuid(params.organizationId)) return;
 	const admin = getSupabaseAdminClient();
@@ -180,6 +181,7 @@ export async function recordAiUsageLedger(params: {
 			usage_period_id: params.usagePeriodId ?? null,
 			conversation_id: safeConvId,
 			action: params.action,
+			agent_role: params.agentRole ?? 'kindred',
 			billable_units: Math.max(0, Math.round(params.billableUnits)),
 			model: params.model,
 			input_tokens: inputTokens,

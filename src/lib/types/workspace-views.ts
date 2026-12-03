@@ -1,6 +1,8 @@
 import type {
 	AdCampaign,
+	AiRoiMetrics,
 	AiSettings,
+	CommentAutomation,
 	ConnectedChannel,
 	Contact,
 	ContactIdentity,
@@ -99,6 +101,9 @@ export interface AiViewPayload {
 	knowledgeDocuments: KnowledgeDocument[];
 	stages: PipelineStage[];
 	events?: WorkspaceEvent[];
+	channels?: ConnectedChannel[];
+	commentAutomations?: CommentAutomation[];
+	roiMetrics?: AiRoiMetrics;
 }
 
 export interface SettingsViewPayload {

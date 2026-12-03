@@ -1,10 +1,18 @@
 <script lang="ts">
 	import PopupMenu from '$lib/components/ui/PopupMenu.svelte';
-	import type { Contact, OrganizationMember } from '$lib/types/domain';
+	import type { AiPauseSource, Contact, OrganizationMember } from '$lib/types/domain';
 	import type { InboxConversationItem } from '$lib/types/workspace-views';
 	import { formatPlatformLabel, formatRoleLabel } from '$lib/utils/format';
-	import { ArrowLeft, Check, Users } from 'lucide-svelte';
+	import { ArrowLeft, Check, RotateCcw, Users } from 'lucide-svelte';
 	import type { InboxConvPatch } from './inbox-types';
+
+	const PAUSE_SOURCE_LABELS: Record<AiPauseSource, string> = {
+		ai_handoff: 'Escalado por IA',
+		reply_limit: 'Límite de respuestas',
+		audio_handoff: 'Nota de voz',
+		external_human: 'App externa',
+		manual_human: 'Intervención humana'
+	};
 
 	interface Props {
 		activeConv: InboxConversationItem;
@@ -132,3 +140,42 @@
 		</button>
 	</div>
 </header>
+
+{#if activeConv.ai_paused}
+	{@const pauseBadge = activeConv.ai_pause_source
+		? PAUSE_SOURCE_LABELS[activeConv.ai_pause_source]
+		: 'IA pausada'}
+	<div
+		class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-amber-soft/35 px-4 py-2 text-xs sm:px-6"
+	>
+		<div class="min-w-0 flex-1 space-y-0.5">
+			<div class="flex flex-wrap items-center gap-1.5">
+				<span class="rounded-full bg-amber-soft px-2 py-0.5 text-[10px] font-semibold text-amber-ink">
+					{pauseBadge}
+				</span>
+				{#if activeConv.ai_handoff_reason}
+					<span class="truncate text-ink">{activeConv.ai_handoff_reason}</span>
+				{/if}
+			</div>
+			{#if activeContact.lead_summary}
+				<p class="truncate text-[11px] text-ink-secondary">
+					Resumen: {activeContact.lead_summary}
+				</p>
+			{/if}
+		</div>
+
+		{#if canAct}
+			<button
+				type="button"
+				onclick={() =>
+					onUpdateConversation(activeConv.id, {
+						ai_paused: false
+					})}
+				class="inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-ink transition-colors hover:bg-surface"
+			>
+				<RotateCcw class="size-3" aria-hidden="true" />
+				<span>Reactivar IA</span>
+			</button>
+		{/if}
+	</div>
+{/if}

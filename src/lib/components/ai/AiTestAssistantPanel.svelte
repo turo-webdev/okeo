@@ -3,7 +3,9 @@
 	import SidePanel from '$lib/components/ui/SidePanel.svelte';
 	import type {
 		AiSimulationResult,
+		BotGoal,
 		DemoLeadState,
+		OfferType,
 		PipelineStage
 	} from '$lib/types/domain';
 	import { Maximize2, Minimize2, RotateCcw, Sparkles } from 'lucide-svelte';
@@ -16,6 +18,8 @@
 		geminiConfigured: boolean;
 		stages: PipelineStage[];
 		initialDemoLead: DemoLeadState | null;
+		botGoal?: BotGoal;
+		offerType?: OfferType;
 		onClose: () => void;
 	}
 
@@ -27,6 +31,8 @@
 		geminiConfigured,
 		stages,
 		initialDemoLead,
+		botGoal = 'quote_and_sell',
+		offerType = 'services',
 		onClose
 	}: Props = $props();
 
@@ -36,12 +42,52 @@
 		sim?: AiSimulationResult;
 	}
 
-	const QUICK_SIM_PROMPTS = [
-		'Hola, ¿qué horarios y membresías tienen?',
-		'¿Tienen clases individuales?',
-		'Me interesa conocer, ¿agendamos una cita el martes a las 5 pm?',
-		'La verdad se me hace muy caro, no me alcanza'
-	];
+	interface SimScenarioChip {
+		label: string;
+		prompt: string;
+	}
+
+	const PHASE_LABELS: Record<string, string> = {
+		greeting: 'Saludo',
+		discovery: 'Descubrimiento',
+		recommendation: 'Recomendación',
+		closing: 'Cierre',
+		support: 'Soporte',
+		handoff: 'Traspaso'
+	};
+
+	const SENTIMENT_LABELS: Record<string, string> = {
+		positive: 'Positivo',
+		neutral: 'Neutral',
+		frustrated: 'Frustrado'
+	};
+
+	let scenarioChips = $derived.by((): SimScenarioChip[] => {
+		const offerPrompt =
+			offerType === 'products'
+				? '¿Qué productos o paquetes manejan y en cuánto están?'
+				: offerType === 'other'
+					? '¿Cómo funciona su solución y cuáles son los planes?'
+					: '¿Qué servicios ofrecen y cuáles son sus precios?';
+
+		const goalPrompt =
+			botGoal === 'book_appointments'
+				? 'Me interesa agendar una cita esta semana, ¿qué horarios tienen?'
+				: botGoal === 'support_and_handoff'
+					? 'Tengo un problema con mi cuenta, ¿me ayudan a resolverlo?'
+					: botGoal === 'grow_community'
+						? '¿Dónde puedo seguir sus novedades o próximos eventos?'
+						: 'Me interesa contratarlo, ¿cómo empezamos?';
+
+		return [
+			{ label: 'Saludo inicial', prompt: 'Hola' },
+			{ label: 'Oferta / precios', prompt: offerPrompt },
+			{ label: 'Avance objetivo', prompt: goalPrompt },
+			{ label: 'Objeción', prompt: 'La verdad se me hace algo caro por ahora' },
+			{ label: 'Duda ambigua', prompt: 'Mmm no sé si me sirve, dime tú qué hago' },
+			{ label: 'Frustrado', prompt: 'Llevo rato esperando y nadie me resuelve' }
+		];
+	});
 
 	let activeSimOrgId = '';
 	let wasOpen = false;
@@ -267,14 +313,16 @@
 						Usa el historial multi-turno, las preferencias y la base de conocimiento cargada en este workspace sin modificar el Inbox ni el Pipeline reales.
 					</p>
 					<div class="mt-3 flex flex-wrap gap-1.5">
-						{#each QUICK_SIM_PROMPTS as prompt (prompt)}
+						{#each scenarioChips as chip (chip.label)}
 							<button
 								type="button"
-								onclick={() => void submitSimulation(prompt)}
+								onclick={() => void submitSimulation(chip.prompt)}
 								disabled={simLoading}
+								title={chip.prompt}
 								class="rounded-full border border-border bg-canvas px-3 py-1.5 text-left text-xs text-ink transition-colors hover:bg-surface disabled:opacity-50"
 							>
-								{prompt}
+								<span class="font-medium">{chip.label}:</span>
+								<span class="text-ink-secondary">{chip.prompt}</span>
 							</button>
 						{/each}
 					</div>
@@ -294,18 +342,49 @@
 								<Sparkles class="size-3" aria-hidden="true" />
 								<span>Asistente IA</span>
 							</div>
+							{#if m.sim?.suggestedReplies && m.sim.suggestedReplies.length > 0}
+								<div class="flex flex-wrap justify-end gap-1.5">
+									{#each m.sim.suggestedReplies as btn (btn.title)}
+										<button
+											type="button"
+											disabled={simLoading}
+											onclick={() => void submitSimulation(btn.title)}
+											class="rounded-full border border-accent/35 bg-accent-soft/60 px-2.5 py-1 text-[11px] font-medium text-accent-ink transition-colors hover:bg-accent-soft disabled:opacity-50"
+										>
+											{btn.kind === 'cta_url' ? `↗ ${btn.title}` : btn.title}
+										</button>
+									{/each}
+								</div>
+							{/if}
 							{#if m.sim}
 								{#if m.sim.source_title}
 									<p class="text-[11px] text-ink-muted">Fuente: {m.sim.source_title}</p>
 								{/if}
 								<div class="rounded-xl p-4 text-xs {m.sim.needs_human_handoff ? 'border border-amber-ink/20 bg-amber-soft/60' : 'bg-accent-soft'}">
-									<div class="flex items-center justify-between gap-2">
+									<div class="flex flex-wrap items-center justify-between gap-2">
 										<p class="font-semibold text-ink">Lo que haría</p>
-										{#if m.sim.needs_human_handoff}
-											<span class="rounded px-1.5 py-0.5 text-[10px] font-medium text-amber-ink">
-												Escala a humano
-											</span>
-										{/if}
+										<div class="flex flex-wrap items-center gap-1">
+											{#if m.sim.conversation_phase}
+												<span class="rounded bg-card/80 px-1.5 py-0.5 text-[10px] font-medium text-ink-secondary">
+													{PHASE_LABELS[m.sim.conversation_phase] ?? m.sim.conversation_phase}
+												</span>
+											{/if}
+											{#if m.sim.user_sentiment}
+												<span class="rounded bg-card/80 px-1.5 py-0.5 text-[10px] font-medium {m.sim.user_sentiment === 'frustrated' ? 'text-amber-ink' : 'text-ink-secondary'}">
+													{SENTIMENT_LABELS[m.sim.user_sentiment] ?? m.sim.user_sentiment}
+												</span>
+											{/if}
+											{#if m.sim.is_repair_turn}
+												<span class="rounded bg-amber-soft px-1.5 py-0.5 text-[10px] font-medium text-amber-ink">
+													Reparación
+												</span>
+											{/if}
+											{#if m.sim.needs_human_handoff}
+												<span class="rounded px-1.5 py-0.5 text-[10px] font-medium text-amber-ink">
+													Escala a humano
+												</span>
+											{/if}
+										</div>
 									</div>
 									<p class="mt-2 text-ink">› Movería a {m.sim.recommended_stage_name}</p>
 									<p class="mt-1 text-ink">› {m.sim.follow_up_action}</p>

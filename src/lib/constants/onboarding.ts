@@ -62,6 +62,13 @@ export const ONBOARDING_BOT_GOALS: Array<{
 		desc: 'Filtra presupuesto, urgencia y necesidad antes de pasar a ventas.',
 		defaultHandoff:
 			'El prospecto esté calificado y listo para propuesta formal o pida hablar con un vendedor.'
+	},
+	{
+		id: 'grow_community',
+		label: 'Crecer comunidad y seguidores',
+		desc: 'Comparte contenido, eventos o links y motiva a seguirte o sumarse.',
+		defaultHandoff:
+			'Solicite colaboración comercial, soporte técnico o pida hablar con una persona.'
 	}
 ];
 

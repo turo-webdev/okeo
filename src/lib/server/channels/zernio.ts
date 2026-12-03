@@ -14,27 +14,37 @@ import {
 	WebhookSignatureError,
 	type BoostPostInput,
 	type ChannelProvider,
+	type CreateCommentAutomationInput,
 	type CreateExternalPostInput,
 	type CreateStandaloneAdInput,
+	type CreateTrackingSiteInput,
+	type CreateWhatsAppTemplateInput,
 	type ExternalAdAccount,
 	type ExternalAdCampaignResult,
 	type ExternalAdCampaignSummary,
 	type ExternalChannelAccount,
+	type ExternalCommentAutomation,
 	type ExternalCommentSummary,
 	type ExternalFacebookPage,
 	type ExternalPostResult,
 	type ExternalPostSummary,
 	type ExternalReviewSummary,
+	type ExternalTrackingSite,
 	type ExternalWhatsAppPhone,
 	type GetConnectUrlInput,
+	type GetStripeSalesConnectUrlInput,
 	type MediaPresignInput,
 	type MediaPresignResult,
 	type NormalizedWebhookEvent,
+	type OutboundMessageButton,
 	type SelectedChannelAccount,
 	type SendConversionEventsInput,
 	type SendConversionEventsResult,
 	type SendMessageInput,
-	type UpdateExternalPostInput
+	type UpdateCommentAutomationInput,
+	type UpdateExternalPostInput,
+	type UpdateTrackingSiteInput,
+	type WhatsAppTemplateSummary
 } from './provider';
 import {
 	extractZernioSignatureHeader,
@@ -198,6 +208,135 @@ function buildAdDateWindow(durationDays: number): { startDate: string; endDate: 
 		startDate: start.toISOString(),
 		endDate: end.toISOString()
 	};
+}
+
+type ZernioSendBody = NonNullable<
+	Parameters<Zernio['messages']['sendInboxMessage']>[0]
+>['body'];
+
+function sanitizeButtonsForZernio(
+	buttons: OutboundMessageButton[] | undefined,
+	platform: Platform
+): ZernioSendBody['buttons'] | undefined {
+	if (!buttons || buttons.length === 0) return undefined;
+	const out: NonNullable<ZernioSendBody['buttons']> = [];
+	for (const btn of buttons) {
+		const title = btn.title.trim().slice(0, 20);
+		if (!title) continue;
+		if (btn.type === 'url') {
+			// WhatsApp `buttons` ignores url/type; caller must use interactive cta_url on WhatsApp.
+			if (platform === 'whatsapp') continue;
+			const url = btn.url?.trim();
+			if (!url || !url.startsWith('https://')) continue;
+			out.push({ type: 'url', title, url });
+		} else {
+			const payload =
+				btn.payload?.trim() ||
+				`okeo_${title
+					.toLowerCase()
+					.replace(/[^a-z0-9]+/g, '_')
+					.replace(/^_+|_+$/g, '')
+					.slice(0, 40) || 'reply'}`;
+			out.push({ type: 'postback', title, payload });
+		}
+		if (out.length >= 3) break;
+	}
+	return out.length > 0 ? out : undefined;
+}
+
+function summarizeWhatsAppComponents(components: Array<Record<string, unknown>>): {
+	bodyPreview: string;
+	parameterCount: number;
+} {
+	const bodyComp = components.find(
+		(c) => typeof c.type === 'string' && c.type.toUpperCase() === 'BODY'
+	);
+	const bodyText = typeof bodyComp?.text === 'string' ? bodyComp.text : '';
+	const matches = bodyText.match(/\{\{\s*\d+\s*\}\}/g) ?? [];
+	return {
+		bodyPreview: bodyText || 'Plantilla aprobada de WhatsApp',
+		parameterCount: matches.length
+	};
+}
+
+/**
+ * Construye el payload exacto para `sendInboxMessage` respetando exclusiones mutuas de Zernio/Meta:
+ * - WhatsApp template fuera de 24h (`template.elements`)
+ * - WhatsApp interactive `cta_url`
+ * - Botones inline (<=3, <=20 chars, mensaje <=640 chars)
+ * - Quick replies (<=13, <=20 chars, solo fuera de WhatsApp)
+ */
+export function buildZernioSendMessageBody(params: SendMessageInput): ZernioSendBody {
+	const trimmedBody = params.body.trim();
+	const base: ZernioSendBody = {
+		accountId: params.externalAccountId
+	};
+
+	if (params.whatsappTemplate) {
+		base.template = {
+			elements: [
+				{
+					name: params.whatsappTemplate.name,
+					language: params.whatsappTemplate.language,
+					...(params.whatsappTemplate.components?.length
+						? { components: params.whatsappTemplate.components }
+						: {})
+				}
+			]
+		};
+		return base;
+	}
+
+	if (
+		params.platform === 'whatsapp' &&
+		params.interactiveCtaUrl &&
+		params.interactiveCtaUrl.url.startsWith('https://') &&
+		trimmedBody
+	) {
+		const displayText = params.interactiveCtaUrl.displayText.trim().slice(0, 20) || 'Abrir enlace';
+		base.interactive = {
+			type: 'cta_url',
+			body: { text: trimmedBody.slice(0, 1024) },
+			action: {
+				name: 'cta_url',
+				parameters: {
+					display_text: displayText,
+					url: params.interactiveCtaUrl.url.trim()
+				}
+			}
+		};
+		return base;
+	}
+
+	if (trimmedBody) base.message = trimmedBody;
+	if (params.attachmentUrl) base.attachmentUrl = params.attachmentUrl;
+	if (params.attachmentType) base.attachmentType = params.attachmentType;
+	if (params.attachmentName) base.attachmentName = params.attachmentName;
+
+	const safeButtons =
+		trimmedBody.length > 0 && trimmedBody.length <= 640
+			? sanitizeButtonsForZernio(params.buttons, params.platform)
+			: undefined;
+	if (safeButtons) {
+		base.buttons = safeButtons;
+	} else if (
+		params.quickReplies?.length &&
+		params.platform !== 'whatsapp' &&
+		!params.attachmentUrl
+	) {
+		const qrs = params.quickReplies
+			.slice(0, 13)
+			.map((q) => ({
+				title: q.title.trim().slice(0, 20),
+				payload: q.payload.trim().slice(0, 128) || 'reply'
+			}))
+			.filter((q) => q.title.length > 0);
+		if (qrs.length > 0) {
+			base.quickReplies = qrs;
+		}
+	}
+
+	return base;
 }
 
 export class ZernioChannelProvider implements ChannelProvider {
@@ -487,7 +626,6 @@ export class ZernioChannelProvider implements ChannelProvider {
 	}
 
 	async sendMessage(params: SendMessageInput): Promise<{ externalMessageId: string; sentAt: string }> {
-		const trimmedBody = params.body.trim();
 		const res = await this.client.messages.sendInboxMessage({
 			path: {
 				conversationId: params.externalThreadId
@@ -495,13 +633,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			headers: params.idempotencyKey
 				? { 'Idempotency-Key': params.idempotencyKey }
 				: undefined,
-			body: {
-				accountId: params.externalAccountId,
-				...(trimmedBody ? { message: trimmedBody } : {}),
-				...(params.attachmentUrl ? { attachmentUrl: params.attachmentUrl } : {}),
-				...(params.attachmentType ? { attachmentType: params.attachmentType } : {}),
-				...(params.attachmentName ? { attachmentName: params.attachmentName } : {})
-			}
+			body: buildZernioSendMessageBody(params)
 		});
 
 		const externalMessageId =
@@ -1054,8 +1186,14 @@ export class ZernioChannelProvider implements ChannelProvider {
 		externalPostId: string;
 		externalCommentId: string;
 		message: string;
+		buttons?: OutboundMessageButton[];
 	}): Promise<{ externalMessageId: string }> {
 		try {
+			const cleanMessage = params.message.trim();
+			const safeButtons =
+				cleanMessage.length <= 640
+					? sanitizeButtonsForZernio(params.buttons, 'instagram')
+					: undefined;
 			const res = await this.client.comments.sendPrivateReplyToComment({
 				path: {
 					postId: params.externalPostId,
@@ -1063,7 +1201,8 @@ export class ZernioChannelProvider implements ChannelProvider {
 				},
 				body: {
 					accountId: params.externalAccountId,
-					message: params.message.trim()
+					message: cleanMessage,
+					...(safeButtons ? { buttons: safeButtons } : {})
 				}
 			});
 			const externalMessageId =
@@ -1071,6 +1210,232 @@ export class ZernioChannelProvider implements ChannelProvider {
 			return { externalMessageId };
 		} catch (err) {
 			throw new Error(formatZernioError(err, 'No se pudo enviar el mensaje privado desde el comentario'));
+		}
+	}
+
+	async listCommentAutomations(params: {
+		profileId?: string;
+		accountId?: string;
+	}): Promise<ExternalCommentAutomation[]> {
+		try {
+			const res = await this.client.commentautomations.listCommentAutomations({
+				query: {
+					...(params.profileId ? { profileId: params.profileId } : {}),
+					...(params.accountId ? { accountId: params.accountId } : {})
+				}
+			});
+			const list = res.data?.automations ?? [];
+			const out: ExternalCommentAutomation[] = [];
+			for (const a of list) {
+				if (!a.id) continue;
+				const platform = a.platform === 'facebook' ? 'facebook' : 'instagram';
+				out.push({
+					externalAutomationId: a.id,
+					name: a.name ?? 'Automatización',
+					platform,
+					triggerType: a.trigger ?? 'comment',
+					platformPostId: a.platformPostId ?? null,
+					keywords: a.keywords ?? [],
+					matchMode: a.matchMode ?? 'contains',
+					publicReply: a.commentReply ?? '',
+					dmMessage: a.dmMessage ?? '',
+					dmButtons: (Array.isArray(a.buttons)
+						? (a.buttons as Array<{ type?: string; title?: string; url?: string }>)
+						: []
+					)
+						.filter(
+							(b): b is { type: string; title: string; url: string } =>
+								b.type === 'url' && typeof b.url === 'string' && typeof b.title === 'string'
+						)
+						.map((b) => ({ title: b.title, url: b.url })),
+					isActive: Boolean(a.isActive ?? true),
+					triggeredCount: a.stats?.triggered ?? 0
+				});
+			}
+			return out;
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudieron consultar automatizaciones en Zernio'));
+		}
+	}
+
+	async createCommentAutomation(
+		input: CreateCommentAutomationInput
+	): Promise<ExternalCommentAutomation> {
+		try {
+			const buttons = (input.dmButtons ?? [])
+				.filter((b) => b.title.trim() && b.url.trim().startsWith('https://'))
+				.slice(0, 3)
+				.map((b) => ({
+					type: 'url' as const,
+					title: b.title.trim().slice(0, 20),
+					url: b.url.trim()
+				}));
+			const res = await this.client.commentautomations.createCommentAutomation({
+				body: {
+					profileId: input.profileId,
+					accountId: input.externalAccountId,
+					name: input.name.trim(),
+					trigger: input.triggerType,
+					...(input.platformPostId?.trim() ? { platformPostId: input.platformPostId.trim() } : {}),
+					keywords: input.keywords,
+					matchMode: input.matchMode,
+					...(input.publicReply?.trim() ? { commentReply: input.publicReply.trim() } : {}),
+					dmMessage: input.dmMessage.trim(),
+					...(buttons.length > 0 ? { buttons } : {}),
+					isActive: input.isActive ?? true
+				}
+			});
+			const a = res.data?.automation;
+			if (!a?.id) {
+				throw new Error(formatZernioError(res.error, 'Zernio no devolvió el ID de la automatización'));
+			}
+			return {
+				externalAutomationId: a.id,
+				name: a.name ?? input.name,
+				platform: input.platform,
+				triggerType: a.trigger ?? input.triggerType,
+				platformPostId: a.platformPostId ?? input.platformPostId ?? null,
+				keywords: a.keywords ?? input.keywords,
+				matchMode: a.matchMode ?? input.matchMode,
+				publicReply: a.commentReply ?? input.publicReply ?? '',
+				dmMessage: a.dmMessage ?? input.dmMessage,
+				dmButtons: input.dmButtons ?? [],
+				isActive: Boolean(a.isActive ?? true),
+				triggeredCount: 0
+			};
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo crear la automatización de comentarios en Zernio'));
+		}
+	}
+
+	async updateCommentAutomation(
+		input: UpdateCommentAutomationInput
+	): Promise<{ externalAutomationId: string; isActive: boolean }> {
+		try {
+			const res = await this.client.commentautomations.updateCommentAutomation({
+				path: { automationId: input.externalAutomationId },
+				body: {
+					...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+					...(input.name !== undefined ? { name: input.name } : {}),
+					...(input.keywords !== undefined ? { keywords: input.keywords } : {}),
+					...(input.dmMessage !== undefined ? { dmMessage: input.dmMessage } : {}),
+					...(input.publicReply !== undefined ? { commentReply: input.publicReply } : {})
+				}
+			});
+			return {
+				externalAutomationId: input.externalAutomationId,
+				isActive: Boolean(res.data?.automation?.isActive ?? input.isActive ?? true)
+			};
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo actualizar la automatización en Zernio'));
+		}
+	}
+
+	async deleteCommentAutomation(externalAutomationId: string): Promise<void> {
+		try {
+			await this.client.commentautomations.deleteCommentAutomation({
+				path: { automationId: externalAutomationId }
+			});
+		} catch (err) {
+			if (err instanceof ZernioApiError && err.isNotFound()) return;
+			throw new Error(formatZernioError(err, 'No se pudo eliminar la automatización en Zernio'));
+		}
+	}
+
+	async listWhatsAppTemplates(params: {
+		externalAccountId: string;
+		status?: 'APPROVED' | 'PENDING' | 'REJECTED';
+	}): Promise<WhatsAppTemplateSummary[]> {
+		try {
+			const res = await this.client.whatsapp.getWhatsAppTemplates({
+				query: {
+					accountId: params.externalAccountId,
+					...(params.status ? { status: params.status } : {})
+				}
+			});
+			const rows = res.data?.templates ?? [];
+			const out: WhatsAppTemplateSummary[] = [];
+			for (const tpl of rows) {
+				if (!tpl.name) continue;
+				const components = Array.isArray(tpl.components) ? tpl.components : [];
+				const { bodyPreview, parameterCount } = summarizeWhatsAppComponents(components);
+				out.push({
+					id: tpl.id ?? `${tpl.name}_${tpl.language ?? 'es'}`,
+					name: tpl.name,
+					status: tpl.status ?? 'PENDING',
+					category: tpl.category ?? 'UTILITY',
+					language: tpl.language ?? 'es_MX',
+					bodyPreview,
+					parameterCount,
+					components
+				});
+			}
+			return out;
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudieron consultar las plantillas de WhatsApp'));
+		}
+	}
+
+	async createWhatsAppTemplate(
+		input: CreateWhatsAppTemplateInput
+	): Promise<WhatsAppTemplateSummary> {
+		try {
+			const isLibrary = Boolean(input.libraryTemplateName?.trim());
+			const cleanBody = input.bodyText?.trim() || '';
+			const res = await this.client.whatsapp.createWhatsAppTemplate({
+				body: {
+					accountId: input.externalAccountId,
+					name: input.name.trim(),
+					category: input.category,
+					language: input.language.trim(),
+					...(isLibrary
+						? { library_template_name: input.libraryTemplateName!.trim() }
+						: {
+								components: [
+									{
+										type: 'body',
+										text: cleanBody
+									}
+								]
+							})
+				}
+			});
+			const tpl = res.data?.template;
+			if (!tpl?.name) {
+				throw new Error(formatZernioError(res.error, 'Zernio no devolvió la plantilla creada'));
+			}
+			const matches = cleanBody.match(/\{\{\s*\d+\s*\}\}/g) ?? [];
+			return {
+				id: tpl.id ?? `${tpl.name}_${tpl.language ?? input.language}`,
+				name: tpl.name,
+				status: tpl.status ?? (isLibrary ? 'APPROVED' : 'PENDING'),
+				category: tpl.category ?? input.category,
+				language: tpl.language ?? input.language,
+				bodyPreview: cleanBody || `Plantilla oficial (${input.libraryTemplateName})`,
+				parameterCount: matches.length,
+				components: cleanBody ? [{ type: 'BODY', text: cleanBody }] : []
+			};
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo crear la plantilla de WhatsApp'));
+		}
+	}
+
+	async deleteWhatsAppTemplate(params: {
+		externalAccountId: string;
+		templateName: string;
+		language?: string;
+	}): Promise<void> {
+		try {
+			await this.client.whatsapp.deleteWhatsAppTemplate({
+				path: { templateName: params.templateName },
+				query: {
+					accountId: params.externalAccountId,
+					...(params.language ? { language: params.language } : {})
+				}
+			});
+		} catch (err) {
+			if (err instanceof ZernioApiError && err.isNotFound()) return;
+			throw new Error(formatZernioError(err, 'No se pudo eliminar la plantilla de WhatsApp'));
 		}
 	}
 
@@ -1228,9 +1593,12 @@ export class ZernioChannelProvider implements ChannelProvider {
 						eventId: ev.eventId,
 						...(typeof ev.value === 'number' && ev.value > 0 ? { value: ev.value } : {}),
 						...(ev.currency ? { currency: ev.currency } : {}),
+						...(ev.sourceUrl ? { sourceUrl: ev.sourceUrl } : {}),
 						user: ev.user,
 						...(ev.campaign ? { campaign: ev.campaign } : {}),
-						...(ev.actionSource ? { actionSource: ev.actionSource } : {})
+						...(ev.actionSource ? { actionSource: ev.actionSource } : {}),
+						...(ev.messaging ? { messaging: ev.messaging } : {}),
+						...(ev.platformData ? { platformData: ev.platformData } : {})
 					})),
 					mode: input.mode ?? 'sync'
 				},
@@ -1274,6 +1642,140 @@ export class ZernioChannelProvider implements ChannelProvider {
 			throw new Error(formatZernioError(err, 'No se pudo enviar evento de conversión a Zernio'));
 		}
 	}
+
+	async createTrackingSite(input: CreateTrackingSiteInput): Promise<ExternalTrackingSite> {
+		try {
+			const res = await this.client.conversions.createTrackingSite({
+				body: {
+					profileId: input.profileId,
+					url: input.url
+				},
+				headers: {
+					'Idempotency-Key': input.idempotencyKey
+				}
+			});
+			if (res.error) throw res.error;
+			return mapZernioTrackingSite(res.data?.site);
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo crear el sitio de tracking en Zernio'));
+		}
+	}
+
+	async getTrackingSite(siteId: string): Promise<ExternalTrackingSite> {
+		try {
+			const res = await this.client.conversions.getTrackingSite({
+				path: { siteId }
+			});
+			if (res.error) throw res.error;
+			return mapZernioTrackingSite(res.data?.site);
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo consultar el sitio de tracking en Zernio'));
+		}
+	}
+
+	async updateTrackingSite(input: UpdateTrackingSiteInput): Promise<ExternalTrackingSite> {
+		try {
+			const res = await this.client.conversions.updateTrackingSite({
+				path: { siteId: input.siteId },
+				body: {
+					...(input.customHostname !== undefined ? { customHostname: input.customHostname } : {}),
+					...(input.domains !== undefined ? { domains: input.domains } : {}),
+					...(input.consentMode !== undefined ? { consentMode: input.consentMode } : {})
+				}
+			});
+			if (res.error) throw res.error;
+			return mapZernioTrackingSite(res.data?.site);
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo actualizar el dominio de tracking en Zernio'));
+		}
+	}
+
+	async deleteTrackingSite(siteId: string): Promise<void> {
+		try {
+			const res = await this.client.conversions.deleteTrackingSite({
+				path: { siteId }
+			});
+			if (res.error) throw res.error;
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo eliminar el sitio de tracking en Zernio'));
+		}
+	}
+
+	async getStripeSalesConnectUrl(
+		input: GetStripeSalesConnectUrlInput
+	): Promise<{ authUrl: string }> {
+		try {
+			const res = await this.client.connect.getStripeConnectUrl({
+				query: {
+					profileId: input.profileId,
+					redirect_url: input.redirectUri,
+					...(input.reconnectAccountId ? { reconnectAccountId: input.reconnectAccountId } : {})
+				}
+			});
+			if (res.error) throw res.error;
+			const authUrl = res.data?.authUrl;
+			if (!authUrl) {
+				throw new Error('Zernio no devolvió URL de autorización de Stripe.');
+			}
+			return { authUrl };
+		} catch (err) {
+			throw new Error(formatZernioError(err, 'No se pudo iniciar la conexión de Stripe'));
+		}
+	}
+}
+
+function mapZernioTrackingSite(
+	site:
+		| {
+				id?: string;
+				profileId?: string;
+				name?: string;
+				status?: 'active' | 'paused' | 'removing';
+				install?: {
+					method?: 'shopify' | 'wordpress' | 'wix' | 'webflow' | 'snippet';
+					snippet?: string;
+				};
+				siteKey?: string;
+				domains?: string[];
+				customHostname?: {
+					hostname?: string;
+					status?: 'pending' | 'active' | 'failed';
+					dnsRecord?: {
+						name?: string;
+						target?: string;
+					};
+				} | null;
+				checks?: Array<{
+					key?: string;
+					status?: 'pending' | 'passed' | 'failed';
+					detail?: string | null;
+					checkedAt?: string;
+				}>;
+				setup?: {
+					status?: 'pending' | 'ready' | 'failed';
+				};
+		  }
+		| undefined
+): ExternalTrackingSite {
+	if (!site?.id) {
+		throw new Error('Respuesta inválida de Zernio al consultar el sitio de tracking');
+	}
+	return {
+		id: site.id,
+		profileId: site.profileId ?? '',
+		name: site.name ?? '',
+		status: site.status ?? 'active',
+		method: site.install?.method ?? 'snippet',
+		siteKey: site.siteKey ?? '',
+		domains: Array.isArray(site.domains) ? site.domains : [],
+		snippet: site.install?.snippet ?? null,
+		customHostname: site.customHostname?.hostname ?? null,
+		customHostnameStatus: site.customHostname?.status ?? null,
+		dnsCnameName: site.customHostname?.dnsRecord?.name ?? null,
+		dnsCnameTarget: site.customHostname?.dnsRecord?.target ?? null,
+		setupStatus: site.setup?.status ?? 'pending',
+		checks: Array.isArray(site.checks) ? site.checks : []
+	};
 }
 
 /**

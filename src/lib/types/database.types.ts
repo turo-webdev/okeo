@@ -166,7 +166,9 @@ export type Database = {
       }
       ad_conversion_events: {
         Row: {
+          action_source: string
           ad_campaign_id: string | null
+          attribution_payload: NonNullable<Json>
           contact_id: string | null
           created_at: string
           currency: string
@@ -176,6 +178,7 @@ export type Database = {
           event_id: string
           event_name: string
           id: number
+          match_signals: NonNullable<Json>
           organization_id: string
           sent_at: string | null
           status: string
@@ -183,7 +186,9 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          action_source?: string
           ad_campaign_id?: string | null
+          attribution_payload?: NonNullable<Json>
           contact_id?: string | null
           created_at?: string
           currency?: string
@@ -193,13 +198,16 @@ export type Database = {
           event_id: string
           event_name: string
           id?: never
+          match_signals?: NonNullable<Json>
           organization_id: string
           sent_at?: string | null
           status?: string
           value_cents?: number
         }
         Update: {
+          action_source?: string
           ad_campaign_id?: string | null
+          attribution_payload?: NonNullable<Json>
           contact_id?: string | null
           created_at?: string
           currency?: string
@@ -209,6 +217,7 @@ export type Database = {
           event_id?: string
           event_name?: string
           id?: never
+          match_signals?: NonNullable<Json>
           organization_id?: string
           sent_at?: string | null
           status?: string
@@ -238,6 +247,132 @@ export type Database = {
           },
           {
             foreignKeyName: "ad_conversion_events_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ad_sales_sources: {
+        Row: {
+          created_at: string
+          external_account_id: string | null
+          id: string
+          is_active: boolean
+          label: string
+          metadata: NonNullable<Json>
+          organization_id: string
+          source_type: string
+          updated_at: string
+          webhook_token_hash: string | null
+          webhook_token_prefix: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          external_account_id?: string | null
+          id?: string
+          is_active?: boolean
+          label?: string
+          metadata?: NonNullable<Json>
+          organization_id: string
+          source_type: string
+          updated_at?: string
+          webhook_token_hash?: string | null
+          webhook_token_prefix?: string | null
+        }
+        Update: {
+          created_at?: string
+          external_account_id?: string | null
+          id?: string
+          is_active?: boolean
+          label?: string
+          metadata?: NonNullable<Json>
+          organization_id?: string
+          source_type?: string
+          updated_at?: string
+          webhook_token_hash?: string | null
+          webhook_token_prefix?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ad_sales_sources_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      ad_tracking_sites: {
+        Row: {
+          allowed_domains: string[]
+          capture_forms: boolean
+          checks: NonNullable<Json>
+          created_at: string
+          custom_hostname: string | null
+          custom_hostname_status: string | null
+          dns_cname_name: string | null
+          dns_cname_target: string | null
+          domain: string
+          id: string
+          install_snippet: string | null
+          is_active: boolean
+          mode: string
+          organization_id: string
+          public_key: string
+          setup_status: string
+          updated_at: string
+          zernio_site_id: string | null
+          zernio_site_key: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          allowed_domains?: string[]
+          capture_forms?: boolean
+          checks?: NonNullable<Json>
+          created_at?: string
+          custom_hostname?: string | null
+          custom_hostname_status?: string | null
+          dns_cname_name?: string | null
+          dns_cname_target?: string | null
+          domain: string
+          id?: string
+          install_snippet?: string | null
+          is_active?: boolean
+          mode?: string
+          organization_id: string
+          public_key: string
+          setup_status?: string
+          updated_at?: string
+          zernio_site_id?: string | null
+          zernio_site_key?: string | null
+        }
+        Update: {
+          allowed_domains?: string[]
+          capture_forms?: boolean
+          checks?: NonNullable<Json>
+          created_at?: string
+          custom_hostname?: string | null
+          custom_hostname_status?: string | null
+          dns_cname_name?: string | null
+          dns_cname_target?: string | null
+          domain?: string
+          id?: string
+          install_snippet?: string | null
+          is_active?: boolean
+          mode?: string
+          organization_id?: string
+          public_key?: string
+          setup_status?: string
+          updated_at?: string
+          zernio_site_id?: string | null
+          zernio_site_key?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ad_tracking_sites_organization_id_fkey"
             columns: ["organization_id"]
             isOneToOne: false
             referencedRelation: "organizations"
@@ -292,39 +427,111 @@ export type Database = {
       }
       ai_settings: {
         Row: {
+          ads_focus_goal: string
+          ads_instructions: string
+          assistant_name: string
           auto_qualify_enabled: boolean
           auto_reply_enabled: boolean
+          auto_resume_after_hours: number | null
+          auto_resume_after_human_hours: number | null
+          bot_goal: string
           business_context: string
+          comment_ai_mode: string
+          comment_auto_reply_playful: boolean
+          comment_auto_reply_positive: boolean
+          comment_dm_handoff_enabled: boolean
+          comment_dm_reply_variations: string[]
+          comment_negative_policy: string
+          comment_personality: string
+          copywriter_instructions: string
+          copywriter_style: string
+          disclose_ai_identity: boolean
           enabled: boolean
+          followup_delay_hours: number
+          followup_enabled: boolean
+          followup_message: string
           handle_inbound_audio: string
+          handoff_message: string
           handoff_rules: string
+          interactive_buttons_enabled: boolean
           max_ai_replies_per_thread: number
+          offer_type: string
           organization_id: string
+          primary_cta_url: string
+          review_ai_mode: string
           tone: string
           updated_at: string
         }
         ComputedFields: never
         Insert: {
+          ads_focus_goal?: string
+          ads_instructions?: string
+          assistant_name?: string
           auto_qualify_enabled?: boolean
           auto_reply_enabled?: boolean
+          auto_resume_after_hours?: number | null
+          auto_resume_after_human_hours?: number | null
+          bot_goal?: string
           business_context?: string
+          comment_ai_mode?: string
+          comment_auto_reply_playful?: boolean
+          comment_auto_reply_positive?: boolean
+          comment_dm_handoff_enabled?: boolean
+          comment_dm_reply_variations?: string[]
+          comment_negative_policy?: string
+          comment_personality?: string
+          copywriter_instructions?: string
+          copywriter_style?: string
+          disclose_ai_identity?: boolean
           enabled?: boolean
+          followup_delay_hours?: number
+          followup_enabled?: boolean
+          followup_message?: string
           handle_inbound_audio?: string
+          handoff_message?: string
           handoff_rules?: string
+          interactive_buttons_enabled?: boolean
           max_ai_replies_per_thread?: number
+          offer_type?: string
           organization_id: string
+          primary_cta_url?: string
+          review_ai_mode?: string
           tone?: string
           updated_at?: string
         }
         Update: {
+          ads_focus_goal?: string
+          ads_instructions?: string
+          assistant_name?: string
           auto_qualify_enabled?: boolean
           auto_reply_enabled?: boolean
+          auto_resume_after_hours?: number | null
+          auto_resume_after_human_hours?: number | null
+          bot_goal?: string
           business_context?: string
+          comment_ai_mode?: string
+          comment_auto_reply_playful?: boolean
+          comment_auto_reply_positive?: boolean
+          comment_dm_handoff_enabled?: boolean
+          comment_dm_reply_variations?: string[]
+          comment_negative_policy?: string
+          comment_personality?: string
+          copywriter_instructions?: string
+          copywriter_style?: string
+          disclose_ai_identity?: boolean
           enabled?: boolean
+          followup_delay_hours?: number
+          followup_enabled?: boolean
+          followup_message?: string
           handle_inbound_audio?: string
+          handoff_message?: string
           handoff_rules?: string
+          interactive_buttons_enabled?: boolean
           max_ai_replies_per_thread?: number
+          offer_type?: string
           organization_id?: string
+          primary_cta_url?: string
+          review_ai_mode?: string
           tone?: string
           updated_at?: string
         }
@@ -341,6 +548,7 @@ export type Database = {
       ai_usage_ledger: {
         Row: {
           action: string
+          agent_role: string
           billable_units: number
           conversation_id: string | null
           created_at: string
@@ -356,6 +564,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           action: string
+          agent_role?: string
           billable_units?: number
           conversation_id?: string | null
           created_at?: string
@@ -370,6 +579,7 @@ export type Database = {
         }
         Update: {
           action?: string
+          agent_role?: string
           billable_units?: number
           conversation_id?: string | null
           created_at?: string
@@ -480,6 +690,85 @@ export type Database = {
             columns: ["user_id"]
             isOneToOne: false
             referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      comment_automations: {
+        Row: {
+          channel_id: string
+          created_at: string
+          dm_buttons: NonNullable<Json>
+          dm_message: string
+          external_automation_id: string | null
+          id: string
+          is_active: boolean
+          keywords: string[]
+          last_triggered_at: string | null
+          match_mode: string
+          name: string
+          organization_id: string
+          platform: string
+          platform_post_id: string | null
+          public_reply: string
+          trigger_count: number
+          trigger_type: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          channel_id: string
+          created_at?: string
+          dm_buttons?: NonNullable<Json>
+          dm_message: string
+          external_automation_id?: string | null
+          id?: string
+          is_active?: boolean
+          keywords?: string[]
+          last_triggered_at?: string | null
+          match_mode?: string
+          name: string
+          organization_id: string
+          platform: string
+          platform_post_id?: string | null
+          public_reply?: string
+          trigger_count?: number
+          trigger_type?: string
+          updated_at?: string
+        }
+        Update: {
+          channel_id?: string
+          created_at?: string
+          dm_buttons?: NonNullable<Json>
+          dm_message?: string
+          external_automation_id?: string | null
+          id?: string
+          is_active?: boolean
+          keywords?: string[]
+          last_triggered_at?: string | null
+          match_mode?: string
+          name?: string
+          organization_id?: string
+          platform?: string
+          platform_post_id?: string | null
+          public_reply?: string
+          trigger_count?: number
+          trigger_type?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "comment_automations_organization_id_channel_id_fkey"
+            columns: ["organization_id", "channel_id"]
+            isOneToOne: false
+            referencedRelation: "connected_channels"
+            referencedColumns: ["organization_id", "id"]
+          },
+          {
+            foreignKeyName: "comment_automations_organization_id_fkey"
+            columns: ["organization_id"]
+            isOneToOne: false
+            referencedRelation: "organizations"
             referencedColumns: ["id"]
           },
         ]
@@ -647,6 +936,7 @@ export type Database = {
       contacts: {
         Row: {
           ai_intent_label: string | null
+          attribution: NonNullable<Json>
           avatar_url: string | null
           company: string | null
           created_at: string
@@ -667,6 +957,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           ai_intent_label?: string | null
+          attribution?: NonNullable<Json>
           avatar_url?: string | null
           company?: string | null
           created_at?: string
@@ -686,6 +977,7 @@ export type Database = {
         }
         Update: {
           ai_intent_label?: string | null
+          attribution?: NonNullable<Json>
           avatar_url?: string | null
           company?: string | null
           created_at?: string
@@ -798,16 +1090,24 @@ export type Database = {
       }
       conversations: {
         Row: {
+          ai_consecutive_repair_count: number
+          ai_conversation_phase: string
           ai_handoff_reason: string | null
+          ai_pause_source: string | null
           ai_paused: boolean
+          ai_paused_at: string | null
           ai_processing_locked_until: string | null
           ai_reply_count: number
           assigned_to: string | null
+          attribution: NonNullable<Json>
           channel_id: string
           contact_id: string
           created_at: string
           external_thread_id: string
+          followup_count: number
+          followup_sent_at: string | null
           id: string
+          last_human_reply_at: string | null
           last_inbound_at: string | null
           last_message_at: string
           last_message_preview: string
@@ -826,16 +1126,24 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          ai_consecutive_repair_count?: number
+          ai_conversation_phase?: string
           ai_handoff_reason?: string | null
+          ai_pause_source?: string | null
           ai_paused?: boolean
+          ai_paused_at?: string | null
           ai_processing_locked_until?: string | null
           ai_reply_count?: number
           assigned_to?: string | null
+          attribution?: NonNullable<Json>
           channel_id: string
           contact_id: string
           created_at?: string
           external_thread_id: string
+          followup_count?: number
+          followup_sent_at?: string | null
           id?: string
+          last_human_reply_at?: string | null
           last_inbound_at?: string | null
           last_message_at?: string
           last_message_preview?: string
@@ -853,16 +1161,24 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          ai_consecutive_repair_count?: number
+          ai_conversation_phase?: string
           ai_handoff_reason?: string | null
+          ai_pause_source?: string | null
           ai_paused?: boolean
+          ai_paused_at?: string | null
           ai_processing_locked_until?: string | null
           ai_reply_count?: number
           assigned_to?: string | null
+          attribution?: NonNullable<Json>
           channel_id?: string
           contact_id?: string
           created_at?: string
           external_thread_id?: string
+          followup_count?: number
+          followup_sent_at?: string | null
           id?: string
+          last_human_reply_at?: string | null
           last_inbound_at?: string | null
           last_message_at?: string
           last_message_preview?: string
@@ -1673,6 +1989,12 @@ export type Database = {
       }
       public_comments: {
         Row: {
+          ai_intent: string | null
+          ai_replied: boolean
+          ai_safety_risk: string | null
+          ai_sentiment: string | null
+          ai_suggested_dm: string | null
+          ai_suggested_reply: string | null
           assigned_to: string | null
           author_handle: string
           author_name: string
@@ -1696,6 +2018,12 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          ai_intent?: string | null
+          ai_replied?: boolean
+          ai_safety_risk?: string | null
+          ai_sentiment?: string | null
+          ai_suggested_dm?: string | null
+          ai_suggested_reply?: string | null
           assigned_to?: string | null
           author_handle?: string
           author_name: string
@@ -1718,6 +2046,12 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          ai_intent?: string | null
+          ai_replied?: boolean
+          ai_safety_risk?: string | null
+          ai_sentiment?: string | null
+          ai_suggested_dm?: string | null
+          ai_suggested_reply?: string | null
           assigned_to?: string | null
           author_handle?: string
           author_name?: string
@@ -1786,6 +2120,8 @@ export type Database = {
       }
       reviews: {
         Row: {
+          ai_replied: boolean
+          ai_suggested_reply: string | null
           author_name: string
           body: string
           channel_id: string | null
@@ -1804,6 +2140,8 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          ai_replied?: boolean
+          ai_suggested_reply?: string | null
           author_name: string
           body?: string
           channel_id?: string | null
@@ -1821,6 +2159,8 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          ai_replied?: boolean
+          ai_suggested_reply?: string | null
           author_name?: string
           body?: string
           channel_id?: string | null

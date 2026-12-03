@@ -66,6 +66,47 @@
 	let uploadNotice = $state('');
 	let fileInputEl = $state<HTMLInputElement | null>(null);
 	let initializedKey = '';
+	let nookTopic = $state('');
+	let nookGoal = $state<'sell' | 'educate' | 'community' | 'launch'>('educate');
+	let nookGenerating = $state(false);
+	let nookError = $state('');
+	let nookNotice = $state('');
+
+	async function generateCopyWithNook() {
+		if (nookGenerating || !nookTopic.trim() || platform === 'whatsapp') return;
+		nookGenerating = true;
+		nookError = '';
+		nookNotice = '';
+		try {
+			const res = await fetch('/api/ai/copywriter', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					organizationId: orgId,
+					platform,
+					topic: nookTopic.trim(),
+					goal: nookGoal
+				})
+			});
+			const payload = (await res.json().catch(() => ({}))) as {
+				ok?: boolean;
+				error?: string;
+				draft?: { title: string; caption: string; hook: string; cta: string; hashtags: string[] };
+			};
+			if (!res.ok || !payload.ok || !payload.draft) {
+				throw new Error(payload.error ?? 'No se pudo generar el texto con Nook');
+			}
+			title = payload.draft.title || title;
+			const tags =
+				payload.draft.hashtags.length > 0 ? `\n\n${payload.draft.hashtags.join(' ')}` : '';
+			caption = `${payload.draft.caption}${tags}`.trim();
+			nookNotice = 'Nook redactó el borrador con el conocimiento de tu negocio.';
+		} catch (err) {
+			nookError = err instanceof Error ? err.message : 'Error consultando a Nook.';
+		} finally {
+			nookGenerating = false;
+		}
+	}
 
 	$effect(() => {
 		const nextKey = `${editingPost?.id ?? 'new'}:${editingPost?.updated_at ?? ''}:${initialDay ?? ''}:${initialMediaUrl ?? ''}`;
@@ -301,6 +342,57 @@
 					</div>
 				{/if}
 			</div>
+
+			<!-- Redactar con Nook (Copywriter IA) -->
+			{#if platform !== 'whatsapp'}
+				<div class="rounded-2xl border border-border bg-surface/50 p-3.5 text-xs">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<div class="flex items-center gap-2">
+							<img
+								src="/landing/characters/nook.webp"
+								alt="Nook"
+								width="24"
+								height="24"
+								class="size-6 rounded-lg object-contain"
+							/>
+							<span class="font-medium text-ink">Redactar con Nook (Copywriter IA)</span>
+						</div>
+						<select
+							aria-label="Objetivo del copy"
+							bind:value={nookGoal}
+							class="h-7 rounded-lg border border-border bg-card px-2 text-[11px] font-medium text-ink"
+						>
+							<option value="educate">Educar / tips</option>
+							<option value="sell">Vender / promocionar</option>
+							<option value="community">Comunidad / interacción</option>
+							<option value="launch">Lanzamiento / anuncio</option>
+						</select>
+					</div>
+					<div class="mt-2.5 flex flex-wrap gap-2">
+						<input
+							type="text"
+							bind:value={nookTopic}
+							maxlength={300}
+							placeholder="¿De qué trata este post? Ej. Promo del mes o duda frecuente..."
+							class="h-9 min-w-[200px] flex-1 rounded-xl border border-border bg-card px-3 text-xs text-ink placeholder:text-ink-muted focus:outline-none"
+						/>
+						<button
+							type="button"
+							disabled={nookGenerating || !nookTopic.trim()}
+							onclick={generateCopyWithNook}
+							class="h-9 rounded-full bg-ink px-4 text-xs font-medium text-white transition-colors hover:bg-ink/90 disabled:opacity-45"
+						>
+							{nookGenerating ? 'Redactando...' : 'Generar copy'}
+						</button>
+					</div>
+					{#if nookNotice}
+						<p class="mt-1.5 text-[11px] text-sage-ink">{nookNotice}</p>
+					{/if}
+					{#if nookError}
+						<p role="alert" class="mt-1.5 text-[11px] text-amber-ink">{nookError}</p>
+					{/if}
+				</div>
+			{/if}
 
 			<div>
 				<label for="post-title" class="block text-xs font-medium text-ink-secondary">

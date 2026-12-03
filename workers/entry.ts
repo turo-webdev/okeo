@@ -100,7 +100,11 @@ export default {
 				const targetUrl =
 					body?.type === 'send_capi_event'
 						? 'https://okeo.internal/api/internal/ads/process-capi'
-						: 'https://okeo.internal/api/internal/ai/process-job';
+						: body?.type === 'comment_ai_reply'
+							? 'https://okeo.internal/api/internal/ai/process-comment'
+							: body?.type === 'review_ai_reply'
+								? 'https://okeo.internal/api/internal/ai/process-review'
+								: 'https://okeo.internal/api/internal/ai/process-job';
 
 				const internalRequest = new Request(targetUrl, {
 					method: 'POST',
@@ -158,6 +162,16 @@ export default {
 				if (controller.cron === '0 */6 * * *') {
 					await invokeInternalPost(
 						'/api/internal/ads/sync-metrics',
+						controller.cron,
+						env,
+						ctx,
+						secret
+					);
+					return;
+				}
+				if (controller.cron === '0 * * * *') {
+					await invokeInternalPost(
+						'/api/internal/ai/followups',
 						controller.cron,
 						env,
 						ctx,

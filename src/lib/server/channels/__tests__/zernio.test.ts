@@ -1238,4 +1238,169 @@ describe('Multi-tenant Zernio repository behaviors', () => {
 			]
 		});
 	});
+
+	it('delegates TrackingSite CRUD and Stripe Connect URL with redirect_url', async () => {
+		const createSpy = vi.fn(async () => ({
+			data: {
+				site: {
+					id: 'site_1',
+					profileId: 'prof_1',
+					name: 'okeo.ai',
+					status: 'active',
+					siteKey: 'zs_abc',
+					domains: ['okeo.ai'],
+					install: {
+						method: 'snippet',
+						snippet: '<script src="https://t.okeo.ai/z.js?s=zs_abc"></script>'
+					},
+					customHostname: null,
+					setup: { status: 'pending' },
+					checks: []
+				}
+			}
+		}));
+		const updateSpy = vi.fn(async () => ({
+			data: {
+				site: {
+					id: 'site_1',
+					profileId: 'prof_1',
+					name: 'okeo.ai',
+					status: 'active',
+					siteKey: 'zs_abc',
+					domains: ['okeo.ai'],
+					install: {
+						method: 'snippet',
+						snippet: '<script src="https://t.okeo.ai/z.js?s=zs_abc"></script>'
+					},
+					customHostname: {
+						hostname: 't.okeo.ai',
+						status: 'pending',
+						dnsRecord: { type: 'CNAME', name: 't', target: 'edge.zernio.com' }
+					},
+					setup: { status: 'pending' },
+					checks: []
+				}
+			}
+		}));
+		const getSpy = vi.fn(async () => ({
+			data: {
+				site: {
+					id: 'site_1',
+					profileId: 'prof_1',
+					name: 'okeo.ai',
+					status: 'active',
+					siteKey: 'zs_abc',
+					domains: ['okeo.ai'],
+					install: { method: 'snippet', snippet: '<script></script>' },
+					customHostname: {
+						hostname: 't.okeo.ai',
+						status: 'active',
+						dnsRecord: { type: 'CNAME', name: 't', target: 'edge.zernio.com' }
+					},
+					setup: { status: 'ready' },
+					checks: [{ key: 'script', status: 'passed' }]
+				}
+			}
+		}));
+		const deleteSpy = vi.fn(async () => ({ data: undefined }));
+		const stripeUrlSpy = vi.fn(async () => ({
+			data: { authUrl: 'https://connect.stripe.com/oauth/authorize?client_id=ca_1' }
+		}));
+
+		const provider = new ZernioChannelProvider('zrn_test_key', {
+			conversions: {
+				createTrackingSite: createSpy,
+				updateTrackingSite: updateSpy,
+				getTrackingSite: getSpy,
+				deleteTrackingSite: deleteSpy
+			},
+			connect: {
+				getStripeConnectUrl: stripeUrlSpy
+			}
+		} as unknown as Zernio);
+
+		const created = await provider.createTrackingSite({
+			profileId: 'prof_1',
+			url: 'https://okeo.ai',
+			idempotencyKey: 'idem_1'
+		});
+		expect(created.id).toBe('site_1');
+		expect(created.siteKey).toBe('zs_abc');
+		expect(createSpy).toHaveBeenCalledWith({
+			body: { profileId: 'prof_1', url: 'https://okeo.ai' },
+			headers: { 'Idempotency-Key': 'idem_1' }
+		});
+
+		const updated = await provider.updateTrackingSite({
+			siteId: 'site_1',
+			customHostname: 't.okeo.ai'
+		});
+		expect(updated.customHostname).toBe('t.okeo.ai');
+		expect(updated.dnsCnameTarget).toBe('edge.zernio.com');
+
+		const refreshed = await provider.getTrackingSite('site_1');
+		expect(refreshed.customHostnameStatus).toBe('active');
+		expect(refreshed.setupStatus).toBe('ready');
+
+		await provider.deleteTrackingSite('site_1');
+		expect(deleteSpy).toHaveBeenCalledWith({ path: { siteId: 'site_1' } });
+
+		const stripe = await provider.getStripeSalesConnectUrl({
+			profileId: 'prof_1',
+			redirectUri: 'https://app.okeo.ai/api/ads/sales-sources/stripe/callback'
+		});
+		expect(stripe.authUrl).toContain('connect.stripe.com');
+		expect(stripeUrlSpy).toHaveBeenCalledWith({
+			query: {
+				profileId: 'prof_1',
+				redirect_url: 'https://app.okeo.ai/api/ads/sales-sources/stripe/callback'
+			}
+		});
+	});
+
+	it('normalizes ctwa_clid on referral.received and lead.received webhooks', () => {
+		const waReferral = normalizeZernioWebhookPayload('referral.received', null, {
+			id: 'evt_wa_ref',
+			event: 'referral.received',
+			account: { accountId: 'acc_wa_1', platform: 'whatsapp' },
+			conversation: { id: 'thr_wa_1' },
+			referral: {
+				source_id: 'ad_wa_55',
+				ctwa_clid: 'ctwa_xyz_99',
+				source_url: 'https://fb.me/ad/55',
+				headline: 'Agenda tu cita'
+			}
+		});
+		expect(waReferral).toMatchObject({
+			type: 'referral.received',
+			referralAdId: 'ad_wa_55',
+			referralCtwaClid: 'ctwa_xyz_99',
+			referralSourceUrl: 'https://fb.me/ad/55'
+		});
+
+		const webLead = normalizeZernioWebhookPayload('lead.received', null, {
+			id: 'evt_lead_1',
+			event: 'lead.received',
+			profileId: 'prof_1',
+			lead: {
+				id: 'lead_99',
+				email: 'buyer@okeo.ai',
+				phone: '+525512345678',
+				name: 'Carlos Ruiz',
+				attribution: {
+					visitorId: 'zid_77',
+					sourceUrl: 'https://okeo.ai/?gclid=g_1',
+					clickIds: { gclid: 'g_1' },
+					utm: { utm_source: 'google' }
+				}
+			}
+		});
+		expect(webLead).toMatchObject({
+			type: 'lead.received',
+			profileId: 'prof_1',
+			leadEmail: 'buyer@okeo.ai',
+			leadVisitorId: 'zid_77',
+			leadClickIds: { gclid: 'g_1' }
+		});
+	});
 });

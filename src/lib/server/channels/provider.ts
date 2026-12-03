@@ -49,6 +49,29 @@ export interface SelectedChannelAccount {
 	handleOrPhone: string;
 }
 
+export interface OutboundMessageButton {
+	type: 'postback' | 'url';
+	title: string;
+	payload?: string;
+	url?: string;
+}
+
+export interface OutboundQuickReply {
+	title: string;
+	payload: string;
+}
+
+export interface OutboundCtaUrl {
+	displayText: string;
+	url: string;
+}
+
+export interface OutboundWhatsAppTemplate {
+	name: string;
+	language: string;
+	components?: Array<Record<string, unknown>>;
+}
+
 export interface SendMessageInput {
 	externalAccountId: string;
 	externalThreadId: string;
@@ -57,6 +80,10 @@ export interface SendMessageInput {
 	attachmentUrl?: string;
 	attachmentType?: 'image' | 'audio' | 'file';
 	attachmentName?: string;
+	buttons?: OutboundMessageButton[];
+	quickReplies?: OutboundQuickReply[];
+	interactiveCtaUrl?: OutboundCtaUrl;
+	whatsappTemplate?: OutboundWhatsAppTemplate;
 	idempotencyKey?: string;
 }
 
@@ -78,6 +105,7 @@ export interface NormalizedWebhookEvent {
 		| 'post.status'
 		| 'campaign.status'
 		| 'referral.received'
+		| 'lead.received'
 		| 'comment.received'
 		| 'review.new'
 		| 'webhook.test'
@@ -106,6 +134,16 @@ export interface NormalizedWebhookEvent {
 	referralAdId?: string;
 	referralPostId?: string;
 	referralTitle?: string;
+	referralCtwaClid?: string;
+	referralSourceUrl?: string;
+	leadId?: string;
+	leadEmail?: string;
+	leadPhone?: string;
+	leadName?: string;
+	leadSourceUrl?: string;
+	leadVisitorId?: string;
+	leadClickIds?: Record<string, string>;
+	leadUtm?: Record<string, string>;
 	externalCommentId?: string;
 	authorName?: string;
 	authorHandle?: string;
@@ -281,12 +319,25 @@ export interface SendConversionEventItem {
 	eventId: string;
 	value?: number;
 	currency?: string;
+	sourceUrl?: string;
 	user: {
 		email?: string;
 		phone?: string;
 		firstName?: string;
 		lastName?: string;
 		externalId?: string;
+		ipAddress?: string;
+		userAgent?: string;
+		visitorId?: string;
+		leadId?: string;
+		clickIds?: {
+			fbc?: string;
+			fbp?: string;
+			gclid?: string;
+			gbraid?: string;
+			wbraid?: string;
+			ttclid?: string;
+		};
 	};
 	campaign?: {
 		id?: string;
@@ -300,6 +351,57 @@ export interface SendConversionEventItem {
 		| 'phone_call'
 		| 'system_generated'
 		| 'business_messaging';
+	messaging?: {
+		channel: 'whatsapp' | 'messenger' | 'instagram_direct';
+		ctwaClid?: string;
+		pageId?: string;
+		pageScopedUserId?: string;
+		instagramScopedUserId?: string;
+	};
+	platformData?: Record<string, unknown>;
+}
+
+export interface ExternalTrackingSiteCheck {
+	key?: string;
+	status?: 'pending' | 'passed' | 'failed';
+	detail?: string | null;
+	checkedAt?: string;
+}
+
+export interface ExternalTrackingSite {
+	id: string;
+	profileId: string;
+	name: string;
+	status: 'active' | 'paused' | 'removing';
+	method: 'shopify' | 'wordpress' | 'wix' | 'webflow' | 'snippet';
+	siteKey: string;
+	domains: string[];
+	snippet: string | null;
+	customHostname: string | null;
+	customHostnameStatus: 'pending' | 'active' | 'failed' | null;
+	dnsCnameName: string | null;
+	dnsCnameTarget: string | null;
+	setupStatus: 'pending' | 'ready' | 'failed';
+	checks: ExternalTrackingSiteCheck[];
+}
+
+export interface CreateTrackingSiteInput {
+	profileId: string;
+	url: string;
+	idempotencyKey: string;
+}
+
+export interface UpdateTrackingSiteInput {
+	siteId: string;
+	customHostname?: string | null;
+	domains?: string[];
+	consentMode?: 'eu_opt_in' | 'opt_in' | 'opt_out';
+}
+
+export interface GetStripeSalesConnectUrlInput {
+	profileId: string;
+	redirectUri: string;
+	reconnectAccountId?: string;
 }
 
 export interface SendConversionEventsInput {
@@ -322,6 +424,65 @@ export interface SendConversionEventsResult {
 		eventsDropped: number;
 		error?: string;
 	}>;
+}
+
+export interface ExternalCommentAutomation {
+	externalAutomationId: string;
+	name: string;
+	platform: 'instagram' | 'facebook';
+	triggerType: 'comment' | 'live_comment' | 'story_reply' | 'story_mention';
+	platformPostId: string | null;
+	keywords: string[];
+	matchMode: 'contains' | 'exact' | 'word';
+	publicReply: string;
+	dmMessage: string;
+	dmButtons: Array<{ title: string; url: string }>;
+	isActive: boolean;
+	triggeredCount: number;
+}
+
+export interface CreateCommentAutomationInput {
+	profileId: string;
+	externalAccountId: string;
+	platform: 'instagram' | 'facebook';
+	name: string;
+	triggerType: 'comment' | 'live_comment' | 'story_reply' | 'story_mention';
+	platformPostId?: string | null;
+	keywords: string[];
+	matchMode: 'contains' | 'exact' | 'word';
+	publicReply?: string;
+	dmMessage: string;
+	dmButtons?: Array<{ title: string; url: string }>;
+	isActive?: boolean;
+}
+
+export interface UpdateCommentAutomationInput {
+	externalAutomationId: string;
+	isActive?: boolean;
+	name?: string;
+	keywords?: string[];
+	dmMessage?: string;
+	publicReply?: string;
+}
+
+export interface WhatsAppTemplateSummary {
+	id: string;
+	name: string;
+	status: 'APPROVED' | 'PENDING' | 'REJECTED' | string;
+	category: 'AUTHENTICATION' | 'MARKETING' | 'UTILITY' | string;
+	language: string;
+	bodyPreview: string;
+	parameterCount: number;
+	components: Array<Record<string, unknown>>;
+}
+
+export interface CreateWhatsAppTemplateInput {
+	externalAccountId: string;
+	name: string;
+	category: 'AUTHENTICATION' | 'MARKETING' | 'UTILITY';
+	language: string;
+	bodyText?: string;
+	libraryTemplateName?: string;
 }
 
 export class WebhookSignatureError extends Error {
@@ -408,7 +569,31 @@ export interface ChannelProvider {
 		externalPostId: string;
 		externalCommentId: string;
 		message: string;
+		buttons?: OutboundMessageButton[];
 	}): Promise<{ externalMessageId: string }>;
+	listCommentAutomations(params: {
+		profileId?: string;
+		accountId?: string;
+	}): Promise<ExternalCommentAutomation[]>;
+	createCommentAutomation(
+		input: CreateCommentAutomationInput
+	): Promise<ExternalCommentAutomation>;
+	updateCommentAutomation(
+		input: UpdateCommentAutomationInput
+	): Promise<{ externalAutomationId: string; isActive: boolean }>;
+	deleteCommentAutomation(externalAutomationId: string): Promise<void>;
+	listWhatsAppTemplates(params: {
+		externalAccountId: string;
+		status?: 'APPROVED' | 'PENDING' | 'REJECTED';
+	}): Promise<WhatsAppTemplateSummary[]>;
+	createWhatsAppTemplate(
+		input: CreateWhatsAppTemplateInput
+	): Promise<WhatsAppTemplateSummary>;
+	deleteWhatsAppTemplate(params: {
+		externalAccountId: string;
+		templateName: string;
+		language?: string;
+	}): Promise<void>;
 	listComments(params: {
 		profileId?: string;
 		accountId?: string;
@@ -426,4 +611,9 @@ export interface ChannelProvider {
 		idempotencyKey?: string;
 	}): Promise<{ replyId: string }>;
 	sendConversionEvents(input: SendConversionEventsInput): Promise<SendConversionEventsResult>;
+	createTrackingSite(input: CreateTrackingSiteInput): Promise<ExternalTrackingSite>;
+	getTrackingSite(siteId: string): Promise<ExternalTrackingSite>;
+	updateTrackingSite(input: UpdateTrackingSiteInput): Promise<ExternalTrackingSite>;
+	deleteTrackingSite(siteId: string): Promise<void>;
+	getStripeSalesConnectUrl(input: GetStripeSalesConnectUrlInput): Promise<{ authUrl: string }>;
 }

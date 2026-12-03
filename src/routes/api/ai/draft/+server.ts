@@ -2,6 +2,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { requireOrgApiRequest } from '$lib/server/auth';
 import { generateAiSimulationTurn } from '$lib/server/ai/client';
+import { extractSafeFirstName } from '$lib/server/ai/qualification';
 import { searchWorkspaceKnowledge } from '$lib/server/ai/rag';
 import { consumeAiQuota, recordAiUsageLedger } from '$lib/server/ai/usage';
 import { isOrganizationSubscriptionBlocked } from '$lib/server/billing/plans';
@@ -71,6 +72,7 @@ export const POST: RequestHandler = async (event) => {
 			userMessage,
 			history: priorMessages.map((m) => ({
 				role: m.direction === 'inbound' ? ('user' as const) : ('assistant' as const),
+				senderType: m.sender_type,
 				text: m.body
 			})),
 			knowledgeDocs: kbHits.map((d) => ({
@@ -81,7 +83,24 @@ export const POST: RequestHandler = async (event) => {
 				name: s.name,
 				slug: s.slug,
 				hint: s.ai_qualification_hint
-			}))
+			})),
+			botGoal: ctx.aiSettings?.bot_goal,
+			offerType: ctx.aiSettings?.offer_type,
+			primaryCtaUrl: ctx.aiSettings?.primary_cta_url,
+			assistantName: ctx.aiSettings?.assistant_name,
+			discloseAiIdentity: ctx.aiSettings?.disclose_ai_identity,
+			conversationOrigin:
+				ctx.conv.origin_type && ctx.conv.origin_type !== 'direct'
+					? { type: ctx.conv.origin_type, label: ctx.conv.origin_label ?? null }
+					: undefined,
+			knownContactFacts: ctx.contact
+				? {
+						email: ctx.contact.email,
+						phone: ctx.contact.phone
+					}
+				: undefined,
+			contactFirstName: extractSafeFirstName(ctx.contact?.name),
+			timezone: org.timezone || 'America/Mexico_City'
 		});
 
 		const quota = await consumeAiQuota({

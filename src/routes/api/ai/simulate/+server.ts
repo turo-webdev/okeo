@@ -73,7 +73,13 @@ export const POST: RequestHandler = async (event) => {
 			})),
 			stages: openStages,
 			activeEvents,
-			timezone: org.timezone || 'America/Mexico_City'
+			timezone: org.timezone || 'America/Mexico_City',
+			botGoal: aiData?.aiSettings?.bot_goal,
+			offerType: aiData?.aiSettings?.offer_type,
+			primaryCtaUrl: aiData?.aiSettings?.primary_cta_url,
+			assistantName: aiData?.aiSettings?.assistant_name,
+			discloseAiIdentity: aiData?.aiSettings?.disclose_ai_identity,
+			interactiveButtonsEnabled: aiData?.aiSettings?.interactive_buttons_enabled !== false
 		});
 
 		await recordAiUsageLedger({

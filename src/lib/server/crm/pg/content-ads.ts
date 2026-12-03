@@ -1,3 +1,4 @@
+import { mergeAttributionData } from '$lib/server/ads/attribution';
 import { mapWithConcurrency } from '$lib/server/concurrency';
 import type { Database, Json } from '$lib/types/database.types';
 import { pgFindChannelByExternalAccountId } from './channels';
@@ -6,7 +7,10 @@ import {
 	type AdCampaignPlatform,
 	type AdCapiDestination,
 	type AdConversionEvent,
+	type AdSalesSource,
+	type AdTrackingSite,
 	type AdsPlatform,
+	type AttributionData,
 	type CapiEventName,
 	type Contact,
 	type ContentPlatform,
@@ -15,13 +19,17 @@ import {
 	type Deal,
 	type MediaAsset,
 	type MediaAssetKind,
-	type PipelineStage
+	type PipelineStage,
+	type SalesSourceType,
+	type TrackingSiteMode
 } from '$lib/types/domain';
 import {
 	isUuid,
 	mapAdCampaign,
 	mapAdCapiDestination,
 	mapAdConversionEvent,
+	mapAdSalesSource,
+	mapAdTrackingSite,
 	mapContact,
 	mapContentPost,
 	mapConversation,
@@ -607,53 +615,120 @@ export async function pgAttributeConversationFromReferral(params: {
 	referralAdId?: string;
 	referralPostId?: string;
 	referralTitle?: string;
+	referralCtwaClid?: string;
+	referralSourceUrl?: string;
 }): Promise<boolean> {
-	if (!params.externalThreadId || !params.referralAdId) return false;
+	if (!params.externalThreadId || (!params.referralAdId && !params.referralCtwaClid)) return false;
 	const channel = await pgFindChannelByExternalAccountId(params.externalAccountId);
 	if (!channel) return false;
 
 	const admin = requireAdminDb();
 	const { data: conv } = await admin
 		.from('conversations')
-		.select('id, source_ad_id')
+		.select('id, contact_id, source_ad_id, attribution')
 		.eq('organization_id', channel.organization_id)
 		.eq('channel_id', channel.id)
 		.eq('external_thread_id', params.externalThreadId)
 		.maybeSingle();
-	if (!conv || conv.source_ad_id) return false;
+	if (!conv) return false;
 
-	const [byAdRes, byCampaignRes] = await Promise.all([
-		admin
-			.from('ad_campaigns')
-			.select('id, name, source_post_id')
-			.eq('organization_id', channel.organization_id)
-			.eq('external_ad_id', params.referralAdId)
-			.limit(1)
-			.maybeSingle(),
-		admin
-			.from('ad_campaigns')
-			.select('id, name, source_post_id')
-			.eq('organization_id', channel.organization_id)
-			.eq('external_campaign_id', params.referralAdId)
-			.limit(1)
-			.maybeSingle()
-	]);
-	const campaign = byAdRes.data ?? byCampaignRes.data;
-	if (!campaign) return false;
+	const incomingAttr: AttributionData | null =
+		params.referralCtwaClid || params.referralSourceUrl
+			? {
+					...(params.referralCtwaClid ? { ctwa_clid: params.referralCtwaClid } : {}),
+					...(params.referralSourceUrl ? { landing_url: params.referralSourceUrl } : {}),
+					captured_at: new Date().toISOString()
+				}
+			: null;
+
+	const mergedConvAttr = incomingAttr
+		? mergeAttributionData(
+				(typeof conv.attribution === 'object' && conv.attribution !== null && !Array.isArray(conv.attribution)
+					? conv.attribution
+					: {}) as AttributionData,
+				incomingAttr
+			)
+		: null;
+
+	let matchedCampaign: { id: string; name: string; source_post_id: string | null } | null = null;
+	if (!conv.source_ad_id && params.referralAdId) {
+		const [byAdRes, byCampaignRes] = await Promise.all([
+			admin
+				.from('ad_campaigns')
+				.select('id, name, source_post_id')
+				.eq('organization_id', channel.organization_id)
+				.eq('external_ad_id', params.referralAdId)
+				.limit(1)
+				.maybeSingle(),
+			admin
+				.from('ad_campaigns')
+				.select('id, name, source_post_id')
+				.eq('organization_id', channel.organization_id)
+				.eq('external_campaign_id', params.referralAdId)
+				.limit(1)
+				.maybeSingle()
+		]);
+		matchedCampaign = byAdRes.data ?? byCampaignRes.data ?? null;
+	}
+
+	if (!matchedCampaign && !mergedConvAttr) return false;
 
 	await admin
 		.from('conversations')
 		.update({
-			source_ad_id: campaign.id,
-			source_post_id: campaign.source_post_id,
-			origin_type: 'ad',
-			origin_label: campaign.name || params.referralTitle || 'Anuncio',
+			...(matchedCampaign
+				? {
+						source_ad_id: matchedCampaign.id,
+						source_post_id: matchedCampaign.source_post_id,
+						origin_type: 'ad',
+						origin_label: matchedCampaign.name || params.referralTitle || 'Anuncio'
+					}
+				: {}),
+			...(mergedConvAttr ? { attribution: mergedConvAttr as unknown as NonNullable<Json> } : {}),
 			updated_at: new Date().toISOString()
 		})
 		.eq('id', conv.id)
 		.eq('organization_id', channel.organization_id);
 
-	return true;
+	if (incomingAttr && conv.contact_id) {
+		await pgMergeContactAttribution({
+			organizationId: channel.organization_id,
+			contactId: conv.contact_id,
+			attribution: incomingAttr
+		});
+	}
+
+	return Boolean(matchedCampaign);
+}
+
+export async function pgMergeContactAttribution(params: {
+	organizationId: string;
+	contactId: string;
+	attribution: AttributionData;
+}): Promise<void> {
+	const admin = requireAdminDb();
+	const { data: contact } = await admin
+		.from('contacts')
+		.select('id, attribution')
+		.eq('organization_id', params.organizationId)
+		.eq('id', params.contactId)
+		.maybeSingle();
+	if (!contact) return;
+	const current =
+		typeof contact.attribution === 'object' &&
+		contact.attribution !== null &&
+		!Array.isArray(contact.attribution)
+			? (contact.attribution as AttributionData)
+			: {};
+	const merged = mergeAttributionData(current, params.attribution);
+	await admin
+		.from('contacts')
+		.update({
+			attribution: merged as unknown as NonNullable<Json>,
+			updated_at: new Date().toISOString()
+		})
+		.eq('organization_id', params.organizationId)
+		.eq('id', params.contactId);
 }
 
 export async function pgDeleteAdCampaign(
@@ -891,6 +966,240 @@ export async function pgGetContentPageData(
 	};
 }
 
+export async function pgListAdTrackingSites(
+	supabase: DbClient,
+	organizationId: string
+): Promise<AdTrackingSite[]> {
+	const { data, error } = await supabase
+		.from('ad_tracking_sites')
+		.select('*')
+		.eq('organization_id', organizationId)
+		.order('created_at', { ascending: false });
+	if (error || !data) return [];
+	return data.map(mapAdTrackingSite);
+}
+
+export async function pgUpsertAdTrackingSite(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		mode?: TrackingSiteMode;
+		domain: string;
+		allowedDomains?: string[];
+		publicKey: string;
+		zernioSiteId?: string | null;
+		zernioSiteKey?: string | null;
+		customHostname?: string | null;
+		customHostnameStatus?: 'pending' | 'active' | 'failed' | null;
+		dnsCnameName?: string | null;
+		dnsCnameTarget?: string | null;
+		installSnippet?: string | null;
+		setupStatus?: 'pending' | 'ready' | 'failed';
+		checks?: AdTrackingSite['checks'];
+		captureForms?: boolean;
+		isActive?: boolean;
+	}
+): Promise<AdTrackingSite> {
+	const { data, error } = await supabase
+		.from('ad_tracking_sites')
+		.upsert(
+			{
+				organization_id: params.organizationId,
+				mode: params.mode ?? 'okeo_pixel',
+				domain: params.domain.trim().toLowerCase(),
+				allowed_domains: params.allowedDomains ?? [params.domain.trim().toLowerCase()],
+				public_key: params.publicKey,
+				zernio_site_id: params.zernioSiteId ?? null,
+				zernio_site_key: params.zernioSiteKey ?? null,
+				custom_hostname: params.customHostname ?? null,
+				custom_hostname_status: params.customHostnameStatus ?? null,
+				dns_cname_name: params.dnsCnameName ?? null,
+				dns_cname_target: params.dnsCnameTarget ?? null,
+				install_snippet: params.installSnippet ?? null,
+				setup_status: params.setupStatus ?? 'pending',
+				checks: (params.checks ?? []) as unknown as NonNullable<Json>,
+				capture_forms: params.captureForms ?? true,
+				is_active: params.isActive ?? true
+			},
+			{ onConflict: 'organization_id,domain' }
+		)
+		.select('*')
+		.single();
+	if (error || !data) {
+		throw new Error(error?.message ?? 'No se pudo guardar el sitio de tracking');
+	}
+	return mapAdTrackingSite(data);
+}
+
+export async function pgDeleteAdTrackingSite(
+	supabase: DbClient,
+	params: { organizationId: string; siteRowId: string }
+): Promise<void> {
+	const { error } = await supabase
+		.from('ad_tracking_sites')
+		.delete()
+		.eq('organization_id', params.organizationId)
+		.eq('id', params.siteRowId);
+	if (error) throw new Error(error.message);
+}
+
+export async function pgListAdSalesSources(
+	supabase: DbClient,
+	organizationId: string
+): Promise<AdSalesSource[]> {
+	const { data, error } = await supabase
+		.from('ad_sales_sources')
+		.select('*')
+		.eq('organization_id', organizationId)
+		.order('created_at', { ascending: false });
+	if (error || !data) return [];
+	return data.map(mapAdSalesSource);
+}
+
+export async function pgUpsertAdSalesSource(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		sourceType: SalesSourceType;
+		label: string;
+		externalAccountId?: string | null;
+		webhookTokenHash?: string | null;
+		webhookTokenPrefix?: string | null;
+		isActive?: boolean;
+		metadata?: Record<string, unknown>;
+	}
+): Promise<AdSalesSource> {
+	const { data, error } = await supabase
+		.from('ad_sales_sources')
+		.upsert(
+			{
+				organization_id: params.organizationId,
+				source_type: params.sourceType,
+				label: params.label.trim(),
+				external_account_id: params.externalAccountId ?? null,
+				webhook_token_hash: params.webhookTokenHash ?? null,
+				webhook_token_prefix: params.webhookTokenPrefix ?? null,
+				is_active: params.isActive ?? true,
+				metadata: (params.metadata ?? {}) as unknown as NonNullable<Json>
+			},
+			{ onConflict: 'organization_id,source_type' }
+		)
+		.select('*')
+		.single();
+	if (error || !data) {
+		throw new Error(error?.message ?? 'No se pudo guardar la fuente de ventas');
+	}
+	return mapAdSalesSource(data);
+}
+
+export async function pgDeleteAdSalesSource(
+	supabase: DbClient,
+	params: { organizationId: string; sourceRowId: string }
+): Promise<void> {
+	const { error } = await supabase
+		.from('ad_sales_sources')
+		.delete()
+		.eq('organization_id', params.organizationId)
+		.eq('id', params.sourceRowId);
+	if (error) throw new Error(error.message);
+}
+
+export async function pgIngestWebLeadFromWebhook(params: {
+	profileId?: string;
+	email?: string;
+	phone?: string;
+	name?: string;
+	sourceUrl?: string;
+	visitorId?: string;
+	clickIds?: Record<string, string>;
+	utm?: Record<string, string>;
+}): Promise<{ organizationId: string; contactId: string } | null> {
+	if (!params.profileId || (!params.email && !params.phone)) return null;
+	const admin = requireAdminDb();
+	const { data: org } = await admin
+		.from('organizations')
+		.select('id')
+		.eq('zernio_profile_id', params.profileId)
+		.maybeSingle();
+	if (!org) return null;
+
+	const cleanEmail = params.email?.trim().toLowerCase() || null;
+	const cleanPhone = params.phone?.trim() || null;
+
+	let existingContact: { id: string; attribution: unknown } | null = null;
+	if (cleanEmail) {
+		const { data } = await admin
+			.from('contacts')
+			.select('id, attribution')
+			.eq('organization_id', org.id)
+			.ilike('email', cleanEmail)
+			.limit(1)
+			.maybeSingle();
+		existingContact = data;
+	}
+	if (!existingContact && cleanPhone) {
+		const { data } = await admin
+			.from('contacts')
+			.select('id, attribution')
+			.eq('organization_id', org.id)
+			.eq('phone', cleanPhone)
+			.limit(1)
+			.maybeSingle();
+		existingContact = data;
+	}
+
+	const incomingAttr: AttributionData = {
+		...(params.clickIds?.fbc ? { fbc: params.clickIds.fbc } : {}),
+		...(params.clickIds?.fbp ? { fbp: params.clickIds.fbp } : {}),
+		...(params.clickIds?.fbclid ? { fbclid: params.clickIds.fbclid } : {}),
+		...(params.clickIds?.gclid ? { gclid: params.clickIds.gclid } : {}),
+		...(params.clickIds?.gbraid ? { gbraid: params.clickIds.gbraid } : {}),
+		...(params.clickIds?.wbraid ? { wbraid: params.clickIds.wbraid } : {}),
+		...(params.clickIds?.ttclid ? { ttclid: params.clickIds.ttclid } : {}),
+		...(params.visitorId ? { visitor_id: params.visitorId } : {}),
+		...(params.utm?.utm_source ? { utm_source: params.utm.utm_source } : {}),
+		...(params.utm?.utm_medium ? { utm_medium: params.utm.utm_medium } : {}),
+		...(params.utm?.utm_campaign ? { utm_campaign: params.utm.utm_campaign } : {}),
+		...(params.sourceUrl ? { landing_url: params.sourceUrl } : {}),
+		captured_at: new Date().toISOString()
+	};
+
+	if (existingContact) {
+		const currentAttr =
+			typeof existingContact.attribution === 'object' &&
+			existingContact.attribution !== null &&
+			!Array.isArray(existingContact.attribution)
+				? (existingContact.attribution as AttributionData)
+				: {};
+		const merged = mergeAttributionData(currentAttr, incomingAttr);
+		await admin
+			.from('contacts')
+			.update({
+				attribution: merged as unknown as NonNullable<Json>,
+				updated_at: new Date().toISOString()
+			})
+			.eq('organization_id', org.id)
+			.eq('id', existingContact.id);
+		return { organizationId: org.id, contactId: existingContact.id };
+	}
+
+	const { data: created } = await admin
+		.from('contacts')
+		.insert({
+			organization_id: org.id,
+			name: params.name?.trim() || cleanEmail || cleanPhone || 'Lead Web',
+			email: cleanEmail,
+			phone: cleanPhone,
+			tags: ['web-lead'],
+			attribution: incomingAttr as unknown as NonNullable<Json>
+		})
+		.select('id')
+		.single();
+
+	if (!created) return null;
+	return { organizationId: org.id, contactId: created.id };
+}
+
 export async function pgGetAdsPageData(
 	supabase: DbClient,
 	organizationId: string
@@ -903,6 +1212,8 @@ export async function pgGetAdsPageData(
 	stages: PipelineStage[];
 	capiDestinations: AdCapiDestination[];
 	conversionEvents: AdConversionEvent[];
+	trackingSites: AdTrackingSite[];
+	salesSources: AdSalesSource[];
 }> {
 	const [
 		campaignsRes,
@@ -912,7 +1223,9 @@ export async function pgGetAdsPageData(
 		dealsRes,
 		stagesRes,
 		capiDestinations,
-		conversionEvents
+		conversionEvents,
+		trackingSites,
+		salesSources
 	] = await Promise.all([
 		supabase
 			.from('ad_campaigns')
@@ -950,7 +1263,9 @@ export async function pgGetAdsPageData(
 			.eq('organization_id', organizationId)
 			.order('position', { ascending: true }),
 		pgListAdCapiDestinations(supabase, organizationId),
-		pgListAdConversionEvents(supabase, organizationId, 20)
+		pgListAdConversionEvents(supabase, organizationId, 20),
+		pgListAdTrackingSites(supabase, organizationId),
+		pgListAdSalesSources(supabase, organizationId)
 	]);
 
 	return {
@@ -961,6 +1276,8 @@ export async function pgGetAdsPageData(
 		deals: (dealsRes.data ?? []).map(mapDeal),
 		stages: (stagesRes.data ?? []).map(mapStage),
 		capiDestinations,
-		conversionEvents
+		conversionEvents,
+		trackingSites,
+		salesSources
 	};
 }

@@ -1,3 +1,4 @@
+import { computeAiRoiMetrics } from '$lib/server/ai/roi';
 import { GEMINI_EMBEDDING_MODEL, generateTextEmbedding } from '$lib/server/ai/client';
 import {
 	ingestKnowledgeSource,
@@ -10,20 +11,30 @@ import { TRIAL_KB_DOCUMENT_LIMIT } from '$lib/server/billing/plans';
 import { deletePrivateStorageFile } from '$lib/server/storage';
 import type { Database, Json } from '$lib/types/database.types';
 import {
+	DEFAULT_DM_REPLY_VARIATIONS,
 	DEMO_SIM_CONTACT_EMAIL,
 	DEMO_SIM_CONTACT_NAME,
 	DEMO_SIM_DEAL_TITLE,
 	type AiMode,
 	type AiSettings,
+	type AdCampaignObjective,
+	type BotGoal,
+	type CommentAiMode,
+	type CommentNegativePolicy,
+	type CommentPersonality,
+	type CopywriterStyle,
 	type DemoLeadState,
 	type KnowledgeDocument,
+	type OfferType,
 	type PipelineStage,
 	type WorkspaceEvent
 } from '$lib/types/domain';
 import { matchOpenStage, scoreForDemoStage } from '../demo-lead';
+import { pgListCommentAutomations } from './comment-automations';
 import {
 	isUuid,
 	mapAiSettings,
+	mapChannel,
 	mapKnowledgeDoc,
 	mapStage,
 	mapWorkspaceEvent,
@@ -35,7 +46,20 @@ export async function pgGetAiPageData(
 	organizationId: string,
 	demoEmail: string
 ) {
-	const [aiRes, kbRes, stagesRes, demoContactRes, eventsRes] = await Promise.all([
+	const [
+		orgRes,
+		aiRes,
+		kbRes,
+		stagesRes,
+		demoContactRes,
+		eventsRes,
+		channelsRes,
+		commentAutomations,
+		convsRes,
+		dealsRes,
+		usageLedgerRes
+	] = await Promise.all([
+		supabase.from('organizations').select('currency').eq('id', organizationId).maybeSingle(),
 		supabase.from('ai_settings').select('*').eq('organization_id', organizationId).maybeSingle(),
 		supabase
 			.from('knowledge_documents')
@@ -46,7 +70,6 @@ export async function pgGetAiPageData(
 			.from('pipeline_stages')
 			.select('*')
 			.eq('organization_id', organizationId)
-			.eq('is_terminal', false)
 			.order('position', { ascending: true }),
 		supabase
 			.from('contacts')
@@ -58,10 +81,34 @@ export async function pgGetAiPageData(
 			.from('workspace_events')
 			.select('*')
 			.eq('organization_id', organizationId)
-			.order('starts_at', { ascending: true })
+			.order('starts_at', { ascending: true }),
+		supabase
+			.from('connected_channels')
+			.select('*')
+			.eq('organization_id', organizationId)
+			.order('created_at', { ascending: true }),
+		pgListCommentAutomations(supabase, organizationId),
+		supabase
+			.from('conversations')
+			.select(
+				'id, contact_id, ai_reply_count, ai_paused, ai_pause_source, ai_handoff_reason, followup_sent_at, followup_count, last_inbound_at, origin_type'
+			)
+			.eq('organization_id', organizationId),
+		supabase
+			.from('deals')
+			.select('id, contact_id, conversation_id, stage_id, value_cents')
+			.eq('organization_id', organizationId),
+		supabase
+			.from('ai_usage_ledger')
+			.select('agent_role, billable_units')
+			.eq('organization_id', organizationId)
+			.gt('billable_units', 0)
+			.order('created_at', { ascending: false })
+			.limit(1000)
 	]);
 
-	const openStages = (stagesRes.data ?? []).map(mapStage);
+	const allStages = (stagesRes.data ?? []).map(mapStage);
+	const openStages = allStages.filter((s) => !s.is_terminal);
 	const demoContact = demoContactRes.data;
 	const demoDeal = demoContact
 		? (
@@ -87,12 +134,43 @@ export async function pgGetAiPageData(
 				}
 			: null;
 
+	const usageByAgent = { kindred: 0, pebble: 0, nook: 0, reach: 0 };
+	for (const row of usageLedgerRes.data ?? []) {
+		const units = Math.max(0, Number(row.billable_units ?? 0) || 0);
+		if (row.agent_role === 'pebble') usageByAgent.pebble += units;
+		else if (row.agent_role === 'nook') usageByAgent.nook += units;
+		else if (row.agent_role === 'reach') usageByAgent.reach += units;
+		else usageByAgent.kindred += units;
+	}
+
+	const roiMetrics = computeAiRoiMetrics({
+		conversations: (convsRes.data ?? []).map((c) => ({
+			id: c.id,
+			contact_id: c.contact_id,
+			ai_reply_count: c.ai_reply_count,
+			ai_paused: c.ai_paused,
+			ai_pause_source: (c.ai_pause_source as Parameters<typeof computeAiRoiMetrics>[0]['conversations'][number]['ai_pause_source']) ?? null,
+			ai_handoff_reason: c.ai_handoff_reason,
+			followup_sent_at: c.followup_sent_at ?? null,
+			followup_count: c.followup_count ?? 0,
+			last_inbound_at: c.last_inbound_at,
+			origin_type: (c.origin_type as Parameters<typeof computeAiRoiMetrics>[0]['conversations'][number]['origin_type']) ?? 'direct'
+		})),
+		deals: dealsRes.data ?? [],
+		stages: allStages,
+		currency: orgRes.data?.currency || 'MXN',
+		usageByAgent
+	});
+
 	return {
 		aiSettings: aiRes.data ? mapAiSettings(aiRes.data) : null,
 		knowledgeDocuments: (kbRes.data ?? []).map(mapKnowledgeDoc),
 		stages: openStages,
 		initialDemoLead,
-		events: (eventsRes.data ?? []).map(mapWorkspaceEvent)
+		events: (eventsRes.data ?? []).map(mapWorkspaceEvent),
+		channels: (channelsRes.data ?? []).map(mapChannel),
+		commentAutomations,
+		roiMetrics
 	};
 }
 
@@ -206,18 +284,7 @@ export async function pgUpdateAiMode(
 		.select('*')
 		.single();
 	if (error || !data) throw new Error(error?.message ?? 'Ajustes de IA no encontrados');
-	return {
-		organization_id: data.organization_id,
-		enabled: data.enabled,
-		auto_reply_enabled: data.auto_reply_enabled,
-		auto_qualify_enabled: data.auto_qualify_enabled,
-		handle_inbound_audio: data.handle_inbound_audio as AiSettings['handle_inbound_audio'],
-		business_context: data.business_context,
-		tone: data.tone as AiSettings['tone'],
-		handoff_rules: data.handoff_rules,
-		max_ai_replies_per_thread: data.max_ai_replies_per_thread,
-		updated_at: data.updated_at
-	};
+	return mapAiSettings(data);
 }
 
 export async function pgUpdateAiPreferences(
@@ -229,15 +296,21 @@ export async function pgUpdateAiPreferences(
 		maxAiRepliesPerThread: number;
 		handoffRules: string;
 		businessContext?: string;
+		botGoal?: BotGoal;
+		offerType?: OfferType;
+		primaryCtaUrl?: string;
+		handoffMessage?: string;
+		autoResumeAfterHours?: number | null;
+		autoResumeAfterHumanHours?: number | null;
+		assistantName?: string;
+		discloseAiIdentity?: boolean;
+		interactiveButtonsEnabled?: boolean;
+		followupEnabled?: boolean;
+		followupDelayHours?: number;
+		followupMessage?: string;
 	}
 ): Promise<AiSettings> {
-	const updatePayload: {
-		tone: 'friendly' | 'professional' | 'direct';
-		auto_qualify_enabled: boolean;
-		max_ai_replies_per_thread: number;
-		handoff_rules: string;
-		business_context?: string;
-	} = {
+	const updatePayload: Database['public']['Tables']['ai_settings']['Update'] = {
 		tone: params.tone,
 		auto_qualify_enabled: params.autoQualifyEnabled,
 		max_ai_replies_per_thread: params.maxAiRepliesPerThread,
@@ -245,6 +318,42 @@ export async function pgUpdateAiPreferences(
 	};
 	if (params.businessContext !== undefined) {
 		updatePayload.business_context = params.businessContext;
+	}
+	if (params.botGoal !== undefined) {
+		updatePayload.bot_goal = params.botGoal;
+	}
+	if (params.offerType !== undefined) {
+		updatePayload.offer_type = params.offerType;
+	}
+	if (params.primaryCtaUrl !== undefined) {
+		updatePayload.primary_cta_url = params.primaryCtaUrl;
+	}
+	if (params.handoffMessage !== undefined) {
+		updatePayload.handoff_message = params.handoffMessage;
+	}
+	if (params.autoResumeAfterHours !== undefined) {
+		updatePayload.auto_resume_after_hours = params.autoResumeAfterHours;
+	}
+	if (params.autoResumeAfterHumanHours !== undefined) {
+		updatePayload.auto_resume_after_human_hours = params.autoResumeAfterHumanHours;
+	}
+	if (params.assistantName !== undefined) {
+		updatePayload.assistant_name = params.assistantName;
+	}
+	if (params.discloseAiIdentity !== undefined) {
+		updatePayload.disclose_ai_identity = params.discloseAiIdentity;
+	}
+	if (params.interactiveButtonsEnabled !== undefined) {
+		updatePayload.interactive_buttons_enabled = params.interactiveButtonsEnabled;
+	}
+	if (params.followupEnabled !== undefined) {
+		updatePayload.followup_enabled = params.followupEnabled;
+	}
+	if (params.followupDelayHours !== undefined) {
+		updatePayload.followup_delay_hours = params.followupDelayHours;
+	}
+	if (params.followupMessage !== undefined) {
+		updatePayload.followup_message = params.followupMessage;
 	}
 
 	const { data, error } = await supabase
@@ -254,18 +363,87 @@ export async function pgUpdateAiPreferences(
 		.select('*')
 		.single();
 	if (error || !data) throw new Error(error?.message ?? 'Ajustes de IA no encontrados');
-	return {
-		organization_id: data.organization_id,
-		enabled: data.enabled,
-		auto_reply_enabled: data.auto_reply_enabled,
-		auto_qualify_enabled: data.auto_qualify_enabled,
-		handle_inbound_audio: data.handle_inbound_audio as AiSettings['handle_inbound_audio'],
-		business_context: data.business_context,
-		tone: data.tone as AiSettings['tone'],
-		handoff_rules: data.handoff_rules,
-		max_ai_replies_per_thread: data.max_ai_replies_per_thread,
-		updated_at: data.updated_at
-	};
+	return mapAiSettings(data);
+}
+
+export async function pgUpdateCommunityAiSettings(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		commentAiMode: CommentAiMode;
+		commentPersonality: CommentPersonality;
+		commentDmHandoffEnabled: boolean;
+		commentDmReplyVariations: string[];
+		commentAutoReplyPositive: boolean;
+		commentAutoReplyPlayful: boolean;
+		commentNegativePolicy: CommentNegativePolicy;
+		reviewAiMode: CommentAiMode;
+	}
+): Promise<AiSettings> {
+	const cleanedVariations = params.commentDmReplyVariations
+		.map((v) => v.trim())
+		.filter(Boolean)
+		.slice(0, 6);
+	const { data, error } = await supabase
+		.from('ai_settings')
+		.update({
+			comment_ai_mode: params.commentAiMode,
+			comment_personality: params.commentPersonality,
+			comment_dm_handoff_enabled: params.commentDmHandoffEnabled,
+			comment_dm_reply_variations:
+				cleanedVariations.length > 0 ? cleanedVariations : [...DEFAULT_DM_REPLY_VARIATIONS],
+			comment_auto_reply_positive: params.commentAutoReplyPositive,
+			comment_auto_reply_playful: params.commentAutoReplyPlayful,
+			comment_negative_policy: params.commentNegativePolicy,
+			review_ai_mode: params.reviewAiMode
+		})
+		.eq('organization_id', params.organizationId)
+		.select('*')
+		.single();
+	if (error || !data) throw new Error(error?.message ?? 'Ajustes de Pebble no encontrados');
+	return mapAiSettings(data);
+}
+
+export async function pgUpdateCopywriterAiSettings(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		copywriterStyle: CopywriterStyle;
+		copywriterInstructions: string;
+	}
+): Promise<AiSettings> {
+	const { data, error } = await supabase
+		.from('ai_settings')
+		.update({
+			copywriter_style: params.copywriterStyle,
+			copywriter_instructions: params.copywriterInstructions.trim()
+		})
+		.eq('organization_id', params.organizationId)
+		.select('*')
+		.single();
+	if (error || !data) throw new Error(error?.message ?? 'Ajustes de Nook no encontrados');
+	return mapAiSettings(data);
+}
+
+export async function pgUpdateAdsStrategistSettings(
+	supabase: DbClient,
+	params: {
+		organizationId: string;
+		adsFocusGoal: AdCampaignObjective;
+		adsInstructions: string;
+	}
+): Promise<AiSettings> {
+	const { data, error } = await supabase
+		.from('ai_settings')
+		.update({
+			ads_focus_goal: params.adsFocusGoal,
+			ads_instructions: params.adsInstructions.trim()
+		})
+		.eq('organization_id', params.organizationId)
+		.select('*')
+		.single();
+	if (error || !data) throw new Error(error?.message ?? 'Ajustes de Reach no encontrados');
+	return mapAiSettings(data);
 }
 
 export async function pgUpdatePipelineQualificationRules(

@@ -60,7 +60,13 @@ export const completeOnboardingSchema = z.object({
 		.max(1500),
 	priceRange: z.string().trim().max(400).optional().default('Cotización personalizada'),
 	businessHours: z.string().trim().max(200).optional().default('Lunes a viernes de 9:00 a 18:00'),
-	botGoal: z.enum(['book_appointments', 'quote_and_sell', 'support_and_handoff', 'qualify_leads']),
+	botGoal: z.enum([
+		'book_appointments',
+		'quote_and_sell',
+		'support_and_handoff',
+		'qualify_leads',
+		'grow_community'
+	]),
 	tone: toneEnum.default('professional'),
 	autoReplyEnabled: z.boolean().default(true),
 	usedPlatforms: z
@@ -251,7 +257,80 @@ export const updateAiPreferencesSchema = z.object({
 	autoQualifyEnabled: z.boolean(),
 	maxAiRepliesPerThread: z.coerce.number().int().min(1).max(20),
 	handoffRules: z.string().trim().max(1000),
-	businessContext: z.string().trim().max(4000).optional()
+	businessContext: z.string().trim().max(4000).optional(),
+	botGoal: z
+		.enum([
+			'book_appointments',
+			'quote_and_sell',
+			'support_and_handoff',
+			'qualify_leads',
+			'grow_community'
+		])
+		.optional(),
+	offerType: z.enum(['services', 'products', 'both', 'other']).optional(),
+	primaryCtaUrl: z.string().trim().max(500).optional(),
+	handoffMessage: z.string().trim().max(500).optional(),
+	autoResumeAfterHours: z
+		.union([z.null(), z.coerce.number().int().min(1).max(168)])
+		.optional(),
+	autoResumeAfterHumanHours: z
+		.union([z.null(), z.coerce.number().int().min(1).max(168)])
+		.optional(),
+	assistantName: z.string().trim().max(40).optional(),
+	discloseAiIdentity: z.boolean().optional(),
+	interactiveButtonsEnabled: z.boolean().optional(),
+	followupEnabled: z.boolean().optional(),
+	followupDelayHours: z.coerce.number().int().min(1).max(22).optional(),
+	followupMessage: z.string().trim().max(500).optional()
+});
+
+export const createCommentAutomationSchema = z.object({
+	organizationId: z.string().min(1),
+	channelId: z.string().min(1),
+	name: z.string().trim().min(2, 'Escribe un nombre corto').max(100),
+	triggerType: z.enum(['comment', 'story_reply', 'story_mention', 'live_comment']).default('comment'),
+	platformPostId: z.string().trim().max(120).optional().default(''),
+	keywordsRaw: z.string().trim().max(400).optional().default(''),
+	matchMode: z.enum(['contains', 'exact', 'word']).default('contains'),
+	publicReply: z.string().trim().max(400).optional().default(''),
+	dmMessage: z.string().trim().min(2, 'Escribe el mensaje privado').max(640),
+	ctaTitle: z.string().trim().max(20).optional().default(''),
+	ctaUrl: z.string().trim().max(500).optional().default('')
+});
+
+export const toggleCommentAutomationSchema = z.object({
+	organizationId: z.string().min(1),
+	automationId: z.string().min(1),
+	isActive: z.boolean()
+});
+
+export const deleteCommentAutomationSchema = z.object({
+	organizationId: z.string().min(1),
+	automationId: z.string().min(1)
+});
+
+export const updateCommunityAiSchema = z.object({
+	organizationId: z.string().min(1),
+	commentAiMode: z.enum(['off', 'copilot', 'auto']),
+	commentPersonality: z.enum(['friendly', 'playful', 'professional']),
+	commentDmHandoffEnabled: z.boolean(),
+	commentDmReplyVariationsRaw: z.string().trim().max(1500).optional().default(''),
+	commentAutoReplyPositive: z.boolean(),
+	commentAutoReplyPlayful: z.boolean(),
+	commentNegativePolicy: z.enum(['empathy_to_dm', 'draft_only', 'ignore']),
+	reviewAiMode: z.enum(['off', 'copilot', 'auto'])
+});
+
+export const updateCopywriterAiSchema = z.object({
+	organizationId: z.string().min(1),
+	copywriterStyle: z.enum(['conversational', 'educational', 'bold', 'minimal']),
+	copywriterInstructions: z.string().trim().max(1500).optional().default('')
+});
+
+export const updateAdsStrategistSettingsSchema = z.object({
+	organizationId: z.string().min(1),
+	adsFocusGoal: z.enum(['messages', 'traffic', 'engagement']),
+	adsInstructions: z.string().trim().max(1500).optional().default('')
 });
 
 export const updatePipelineRulesSchema = z.object({
@@ -455,6 +534,8 @@ export const createAdCampaignSchema = z.object({
 		.min(1, 'La duración mínima es 1 día')
 		.max(365, 'La duración máxima es 365 días'),
 	audienceLabel: z.string().trim().max(140).optional().default('Ciudad de México · +10 km'),
+	adHeadline: z.string().trim().max(120).optional().default(''),
+	adBody: z.string().trim().max(1200).optional().default(''),
 	adAccountId: z.string().trim().max(120).optional().default(''),
 	countryCode: z
 		.string()
@@ -507,6 +588,38 @@ export const deleteCapiDestinationSchema = z.object({
 export const updateStageCapiMappingSchema = z.object({
 	organizationId: z.string().min(1),
 	mappings: z.record(z.string(), z.union([capiEventNameEnum, z.literal('')]))
+});
+
+export const createTrackingSiteSchema = z.object({
+	organizationId: z.string().min(1),
+	domain: z.string().trim().min(3, 'Indica el dominio de tu sitio (ej. tudominio.com)').max(200),
+	captureForms: z.boolean().optional().default(true)
+});
+
+export const updateTrackingSiteCustomDomainSchema = z.object({
+	organizationId: z.string().min(1),
+	siteRowId: z.string().min(1),
+	customHostname: z.string().trim().min(4, 'Indica un subdominio válido (ej. t.tudominio.com)').max(200)
+});
+
+export const refreshTrackingSiteSchema = z.object({
+	organizationId: z.string().min(1),
+	siteRowId: z.string().min(1)
+});
+
+export const deleteTrackingSiteSchema = z.object({
+	organizationId: z.string().min(1),
+	siteRowId: z.string().min(1)
+});
+
+export const generateConversionWebhookSchema = z.object({
+	organizationId: z.string().min(1),
+	label: z.string().trim().max(120).optional().default('Webhook de Ventas')
+});
+
+export const deleteSalesSourceSchema = z.object({
+	organizationId: z.string().min(1),
+	sourceRowId: z.string().min(1)
 });
 
 export const WAITLIST_FAVORITE_NETWORKS = [

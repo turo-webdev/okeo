@@ -1,3 +1,4 @@
+import { processCommentAiJob, processReviewAiJob } from '$lib/server/ai/community';
 import { processAiDebounceJob, type AiDebounceJob } from '$lib/server/ai/processor';
 import { logEvent } from '$lib/server/observability';
 
@@ -7,6 +8,18 @@ export interface CapiConversionJob {
 	type: 'send_capi_event';
 	organizationId: string;
 	conversionEventId: number;
+}
+
+export interface CommentAiJob {
+	type: 'comment_ai_reply';
+	organizationId: string;
+	commentId: string;
+}
+
+export interface ReviewAiJob {
+	type: 'review_ai_reply';
+	organizationId: string;
+	reviewId: string;
 }
 
 const pendingLocalTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -80,4 +93,68 @@ export async function enqueueCapiConversionJob(
 		});
 	});
 	return { enqueued: true, mode: 'local_inline' };
+}
+
+/**
+ * Encola análisis/respuesta de Pebble en comentarios públicos con pacing aleatorio (6–18s)
+ * para evitar rafagas detectables por filtros anti-spam de Meta.
+ */
+export async function enqueueCommentAiJob(
+	job: CommentAiJob,
+	options?: { platform?: App.Platform }
+): Promise<{
+	enqueued: true;
+	delaySeconds: number;
+	mode: 'cloudflare_queue' | 'local_inline' | 'local_test';
+}> {
+	const delaySeconds = 6 + Math.floor(Math.random() * 13);
+	const queue = options?.platform?.env?.AI_JOBS;
+	if (queue) {
+		await queue.send(job, { delaySeconds });
+		return { enqueued: true, delaySeconds, mode: 'cloudflare_queue' };
+	}
+	if (process.env.VITEST) {
+		return { enqueued: true, delaySeconds, mode: 'local_test' };
+	}
+
+	setTimeout(() => {
+		void processCommentAiJob(job).catch((err) => {
+			logEvent('error', 'queue.local.comment_ai_failed', {
+				organizationId: job.organizationId,
+				commentId: job.commentId,
+				error: err
+			});
+		});
+	}, delaySeconds * 1000);
+	return { enqueued: true, delaySeconds, mode: 'local_inline' };
+}
+
+export async function enqueueReviewAiJob(
+	job: ReviewAiJob,
+	options?: { platform?: App.Platform }
+): Promise<{
+	enqueued: true;
+	delaySeconds: number;
+	mode: 'cloudflare_queue' | 'local_inline' | 'local_test';
+}> {
+	const delaySeconds = 10;
+	const queue = options?.platform?.env?.AI_JOBS;
+	if (queue) {
+		await queue.send(job, { delaySeconds });
+		return { enqueued: true, delaySeconds, mode: 'cloudflare_queue' };
+	}
+	if (process.env.VITEST) {
+		return { enqueued: true, delaySeconds, mode: 'local_test' };
+	}
+
+	setTimeout(() => {
+		void processReviewAiJob(job).catch((err) => {
+			logEvent('error', 'queue.local.review_ai_failed', {
+				organizationId: job.organizationId,
+				reviewId: job.reviewId,
+				error: err
+			});
+		});
+	}, delaySeconds * 1000);
+	return { enqueued: true, delaySeconds, mode: 'local_inline' };
 }

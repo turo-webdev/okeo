@@ -17,8 +17,14 @@
 		notes: ContactNote[];
 		localAttachmentUrls: Record<string, string>;
 		canAct: boolean;
+		canCorrectAi?: boolean;
 		onLoadOlder: (convId: string, beforeId: number) => void;
 		onEditFailedMessage: (msg: Message) => void;
+		onCorrectAiReply?: (payload: {
+			messageId: number;
+			customerQuestion: string;
+			originalReply: string;
+		}) => void;
 	}
 
 	let {
@@ -32,9 +38,21 @@
 		notes,
 		localAttachmentUrls,
 		canAct,
+		canCorrectAi = false,
 		onLoadOlder,
-		onEditFailedMessage
+		onEditFailedMessage,
+		onCorrectAiReply
 	}: Props = $props();
+
+	function findPrecedingInboundQuestion(messageIndex: number): string {
+		for (let i = messageIndex - 1; i >= 0; i--) {
+			const candidate = messages[i];
+			if (candidate?.direction === 'inbound' && candidate.body.trim()) {
+				return candidate.body.trim().slice(0, 380);
+			}
+		}
+		return 'Consulta del cliente en conversación';
+	}
 
 	let conversationNotes = $derived(notes.filter((n) => n.conversation_id === activeConv.id));
 	let effectiveBeforeId = $derived(
@@ -102,7 +120,7 @@
 			<p class="text-xs text-ink-muted">{messages[0].day_group}</p>
 		{/if}
 
-		{#each messages as msg (msg.id)}
+		{#each messages as msg, msgIdx (msg.id)}
 			{#if msg.direction === 'inbound'}
 				<div class="flex flex-col items-start">
 					<div class="max-w-[85%] rounded-2xl bg-surface px-4 py-3 text-sm leading-relaxed whitespace-pre-line text-ink sm:max-w-[75%]">
@@ -139,11 +157,25 @@
 							<p class={msg.attachments.length > 0 ? 'mt-2' : ''}>{msg.body}</p>
 						{/if}
 					</div>
-					<span class="mt-1.5 inline-flex items-center gap-1 text-[11px] text-ink-muted">
+					<span class="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-ink-muted">
 						{#if msg.sender_type === 'ai'}
 							<Sparkles class="size-3" aria-hidden="true" />
 						{/if}
 						<span>{msg.sender_label} · {msg.display_time}</span>
+						{#if msg.sender_type === 'ai' && canCorrectAi && onCorrectAiReply && msg.body.trim()}
+							<button
+								type="button"
+								onclick={() =>
+									onCorrectAiReply({
+										messageId: msg.id,
+										customerQuestion: findPrecedingInboundQuestion(msgIdx),
+										originalReply: msg.body
+									})}
+								class="ml-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-accent-ink hover:bg-accent-soft/60"
+							>
+								Corregir
+							</button>
+						{/if}
 					</span>
 
 					{#if msg.status === 'failed'}

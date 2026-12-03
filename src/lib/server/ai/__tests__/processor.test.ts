@@ -6,9 +6,14 @@ vi.mock('$env/dynamic/private', () => ({
 
 import { generateInboundAutoReplyTurn } from '../client';
 import {
+	DEFAULT_HANDOFF_MESSAGE,
 	deriveContactLifecycle,
+	evaluateFrictionEscalation,
+	extractSafeFirstName,
 	isStageWonOutcome,
+	mergeTrailingInboundBurst,
 	processAiDebounceJob,
+	shouldAutoResumeConversation,
 	type AiDebounceJob,
 	type AiProcessorContext,
 	type AiProcessorDeps,
@@ -468,6 +473,32 @@ describe('processAiDebounceJob guardrails & end-to-end orchestration', () => {
 				leadScore: 0
 			})
 		).toBe('new_lead');
+		expect(
+			deriveContactLifecycle({
+				hasWonDeal: false,
+				hasOpenDeal: false,
+				contactTags: [],
+				leadScore: 50
+			})
+		).toBe('new_lead');
+		expect(
+			deriveContactLifecycle({
+				hasWonDeal: false,
+				hasOpenDeal: false,
+				contactTags: [],
+				leadScore: 0,
+				hasPriorHistory: true
+			})
+		).toBe('returning_lead');
+		expect(
+			deriveContactLifecycle({
+				hasWonDeal: false,
+				hasOpenDeal: false,
+				contactTags: [],
+				leadScore: 0,
+				hasLeadSummary: true
+			})
+		).toBe('returning_lead');
 
 		const events = Array.from({ length: 7 }, (_, i) => ({
 			title: `Evento ${i + 1}`,
@@ -543,5 +574,465 @@ describe('processAiDebounceJob guardrails & end-to-end orchestration', () => {
 			}
 		});
 		expect(custTurn.result.reply_text).toContain('soporte');
+	});
+
+	it('classifies a brand-new contact on first inbound message as new_lead even with non-zero lead_score', async () => {
+		const ctxNewContact = createBaseContext({
+			latestDeal: null,
+			recentMessages: [
+				{
+					id: 10,
+					direction: 'inbound',
+					body: 'Holi',
+					attachments: []
+				}
+			],
+			contact: {
+				id: '44444444-4444-4444-8444-444444444444',
+				name: 'Fer Chavero',
+				email: null,
+				phone: null,
+				tags: [],
+				lead_score: 50,
+				lead_summary: null
+			}
+		});
+
+		const h = createHarness(ctxNewContact);
+		await processAiDebounceJob(h.job, h.deps);
+
+		expect(h.deps.generateReply).toHaveBeenCalledTimes(1);
+		const callArgs = vi.mocked(h.deps.generateReply).mock.calls[0][0];
+		expect(callArgs.history).toEqual([]);
+		expect(callArgs.contactContext).toEqual({
+			lifecycle: 'new_lead',
+			currentStageName: null,
+			tags: [],
+			leadSummary: null,
+			leadScore: 50
+		});
+	});
+
+	it('evaluates auto-resume timers for bot pauses and human interventions independently', () => {
+		const nowMs = Date.parse('2026-12-02T18:00:00.000Z');
+		const hoursAgoIso = (h: number) => new Date(nowMs - h * 3_600_000).toISOString();
+
+		expect(
+			shouldAutoResumeConversation({
+				conv: {
+					ai_paused: true,
+					ai_pause_source: 'reply_limit',
+					ai_paused_at: hoursAgoIso(12)
+				},
+				aiSettings: { auto_resume_after_hours: 24, auto_resume_after_human_hours: null },
+				nowMs
+			})
+		).toEqual({ shouldResume: false, reason: 'pause_window_active' });
+
+		expect(
+			shouldAutoResumeConversation({
+				conv: {
+					ai_paused: true,
+					ai_pause_source: 'reply_limit',
+					ai_paused_at: hoursAgoIso(25)
+				},
+				aiSettings: { auto_resume_after_hours: 24, auto_resume_after_human_hours: null },
+				nowMs
+			})
+		).toEqual({ shouldResume: true, reason: 'auto_resumed_after_pause_timeout' });
+
+		expect(
+			shouldAutoResumeConversation({
+				conv: {
+					ai_paused: true,
+					ai_pause_source: 'manual_human',
+					ai_paused_at: hoursAgoIso(48),
+					last_human_reply_at: hoursAgoIso(48)
+				},
+				aiSettings: { auto_resume_after_hours: 24, auto_resume_after_human_hours: null },
+				nowMs
+			})
+		).toEqual({ shouldResume: false, reason: 'human_auto_resume_disabled' });
+
+		expect(
+			shouldAutoResumeConversation({
+				conv: {
+					ai_paused: true,
+					ai_pause_source: 'external_human',
+					ai_paused_at: hoursAgoIso(10),
+					last_human_reply_at: hoursAgoIso(6)
+				},
+				aiSettings: { auto_resume_after_hours: 24, auto_resume_after_human_hours: 4 },
+				nowMs
+			})
+		).toEqual({ shouldResume: true, reason: 'auto_resumed_after_human_timeout' });
+	});
+
+	it('merges trailing inbound bursts, computes time gaps, detects human intervention, and extracts safe first names', () => {
+		expect(extractSafeFirstName('Fer Chavero')).toBe('Fer');
+		expect(extractSafeFirstName('_ferchavero')).toBeNull();
+		expect(extractSafeFirstName('Contacto nuevo')).toBeNull();
+		expect(extractSafeFirstName('user123')).toBeNull();
+
+		const merged = mergeTrailingInboundBurst(
+			[
+				{
+					id: 1,
+					direction: 'inbound',
+					sender_type: 'contact',
+					body: 'Hola',
+					created_at: '2026-11-29T10:00:00.000Z'
+				},
+				{
+					id: 2,
+					direction: 'outbound',
+					sender_type: 'agent',
+					body: 'Hola, te atiende Laura. Mañana revisamos tu cuenta.',
+					created_at: '2026-11-29T10:05:00.000Z'
+				},
+				{
+					id: 3,
+					direction: 'inbound',
+					sender_type: 'contact',
+					body: 'Hola Laura',
+					created_at: '2026-12-01T10:05:00.000Z'
+				},
+				{
+					id: 4,
+					direction: 'inbound',
+					sender_type: 'contact',
+					body: 'Ya quedó el pago',
+					created_at: '2026-12-01T10:05:02.000Z'
+				}
+			],
+			4
+		);
+
+		expect(merged.userMessage).toBe('Hola Laura\nYa quedó el pago');
+		expect(merged.hadHumanIntervention).toBe(true);
+		expect(merged.hoursSinceLastTurn).toBe(48);
+		expect(merged.history).toEqual([
+			{
+				role: 'user',
+				text: 'Hola',
+				senderType: 'contact',
+				createdAt: '2026-11-29T10:00:00.000Z'
+			},
+			{
+				role: 'assistant',
+				text: 'Hola, te atiende Laura. Mañana revisamos tu cuenta.',
+				senderType: 'agent',
+				createdAt: '2026-11-29T10:05:00.000Z'
+			}
+		]);
+	});
+
+	it('auto-resumes after human timeout with human intervention awareness and sends graceful handoff messages on cap or escalation', async () => {
+		const resumedIds: string[] = [];
+		const ctxHumanPaused = createBaseContext({
+			conv: {
+				...createBaseContext().conv,
+				ai_paused: true,
+				ai_paused_at: new Date(Date.now() - 6 * 3_600_000).toISOString(),
+				ai_pause_source: 'manual_human',
+				last_human_reply_at: new Date(Date.now() - 6 * 3_600_000).toISOString(),
+				ai_reply_count: 3
+			},
+			aiSettings: {
+				...createBaseContext().aiSettings,
+				auto_resume_after_hours: 24,
+				auto_resume_after_human_hours: 4
+			},
+			recentMessages: [
+				{
+					id: 8,
+					direction: 'outbound',
+					sender_type: 'agent',
+					body: 'Te confirmo que sí tenemos lugar el viernes.',
+					attachments: [],
+					created_at: new Date(Date.now() - 6 * 3_600_000).toISOString()
+				},
+				{
+					id: 10,
+					direction: 'inbound',
+					sender_type: 'contact',
+					body: 'Perfecto, ¿a qué hora abren?',
+					attachments: [],
+					created_at: new Date().toISOString()
+				}
+			]
+		});
+
+		const hResumed = createHarness(ctxHumanPaused, {
+			resumeConversation: vi.fn(async (_orgId, convId) => {
+				resumedIds.push(convId);
+			})
+		});
+		const resumedRes = await processAiDebounceJob(hResumed.job, hResumed.deps);
+		expect(resumedRes.status).toBe('replied');
+		expect(resumedIds).toEqual([ctxHumanPaused.conv.id]);
+		expect(vi.mocked(hResumed.deps.generateReply).mock.calls[0][0]).toMatchObject({
+			hadHumanIntervention: true,
+			contactFirstName: 'Sofía'
+		});
+
+		// Graceful handoff message when reply cap is reached
+		const hCap = createHarness(
+			createBaseContext({
+				conv: { ...createBaseContext().conv, ai_reply_count: 5 },
+				aiSettings: {
+					...createBaseContext().aiSettings,
+					handoff_message: 'Un asesor continuará contigo enseguida.'
+				}
+			})
+		);
+		const capRes = await processAiDebounceJob(hCap.job, hCap.deps);
+		expect(capRes).toEqual({ status: 'handoff', reason: 'thread_limit_reached' });
+		expect(hCap.sentMessages).toEqual([
+			{
+				body: 'Un asesor continuará contigo enseguida.',
+				idempotencyKey: 'ai-handoff-cap-33333333-3333-4333-8333-333333333333-10'
+			}
+		]);
+		expect(hCap.quotaCalls).toHaveLength(0);
+
+		// Graceful handoff message when Gemini requests human escalation
+		const hEscalated = createHarness(createBaseContext(), {
+			generateReply: vi.fn(async () => ({
+				result: {
+					reply_text: 'Con gusto te comunico con un asesor para procesar tu contratación.',
+					needs_human_handoff: true,
+					handoff_reason: 'Solicita contratar ahora',
+					conversation_phase: 'handoff' as const,
+					lead_qualification: {
+						score: 92,
+						intent: 'Contratar',
+						recommended_stage_slug: 'qualified',
+						summary: 'Listo para contratar.',
+						extracted_fields: { email: null, phone: null, estimated_value_cents: null }
+					}
+				},
+				model: 'gemini-2.5-flash',
+				usage: { inputTokens: 500, outputTokens: 80 }
+			}))
+		});
+		const escRes = await processAiDebounceJob(hEscalated.job, hEscalated.deps);
+		expect(escRes).toEqual({ status: 'handoff', reason: 'Solicita contratar ahora' });
+		expect(hEscalated.sentMessages).toEqual([
+			{
+				body: 'Con gusto te comunico con un asesor para procesar tu contratación.',
+				idempotencyKey: 'ai-handoff-33333333-3333-4333-8333-333333333333-10'
+			}
+		]);
+		expect(hEscalated.pausedReasons).toEqual(['Solicita contratar ahora']);
+	});
+
+	it('evaluates friction escalation (3-tier repair & frustration) and passes origin, known facts, and assistant identity', async () => {
+		expect(
+			evaluateFrictionEscalation({
+				currentRepairCount: 1,
+				isRepairTurn: true,
+				userSentiment: 'neutral',
+				modelRequestedHandoff: false,
+				modelHandoffReason: null
+			})
+		).toEqual({ shouldHandoff: false, reason: null, nextRepairCount: 2 });
+
+		expect(
+			evaluateFrictionEscalation({
+				currentRepairCount: 2,
+				isRepairTurn: true,
+				userSentiment: 'neutral',
+				modelRequestedHandoff: false,
+				modelHandoffReason: null
+			})
+		).toEqual({
+			shouldHandoff: true,
+			reason: 'Fricción o confusión repetida detectada (escalación automática)',
+			nextRepairCount: 3
+		});
+
+		expect(
+			evaluateFrictionEscalation({
+				currentRepairCount: 1,
+				isRepairTurn: true,
+				userSentiment: 'frustrated',
+				modelRequestedHandoff: false,
+				modelHandoffReason: null
+			})
+		).toEqual({
+			shouldHandoff: true,
+			reason: 'Cliente frustrado tras intentos sin resolver (escalación automática)',
+			nextRepairCount: 2
+		});
+
+		expect(
+			evaluateFrictionEscalation({
+				currentRepairCount: 2,
+				isRepairTurn: false,
+				userSentiment: 'positive',
+				modelRequestedHandoff: false,
+				modelHandoffReason: null
+			})
+		).toEqual({ shouldHandoff: false, reason: null, nextRepairCount: 0 });
+
+		// Passes origin, known CRM facts, and assistant identity, and breaks loop on 3rd repair turn
+		const ctxFriction = createBaseContext({
+			conv: {
+				...createBaseContext().conv,
+				origin_type: 'ad',
+				origin_label: 'Promo Canal $9 USD',
+				ai_consecutive_repair_count: 2
+			},
+			aiSettings: {
+				...createBaseContext().aiSettings,
+				assistant_name: 'Sofía',
+				disclose_ai_identity: true
+			},
+			contact: {
+				id: '44444444-4444-4444-8444-444444444444',
+				name: 'Carlos Ruiz',
+				email: 'carlos@example.com',
+				phone: '+525500001111',
+				tags: [],
+				lead_score: 60,
+				lead_summary: null
+			},
+			latestDeal: {
+				id: '66666666-6666-4666-8666-666666666666',
+				stage_id: 'stg_new',
+				value_cents: 0,
+				qualification_data: {
+					extracted_fields: { estimated_value_cents: 1800 }
+				}
+			}
+		});
+
+		const hFriction = createHarness(ctxFriction, {
+			generateReply: vi.fn(async () => ({
+				result: {
+					reply_text: 'No entendí bien, ¿me repites?',
+					needs_human_handoff: false,
+					handoff_reason: null,
+					conversation_phase: 'discovery' as const,
+					user_sentiment: 'neutral' as const,
+					is_repair_turn: true,
+					lead_qualification: {
+						score: 50,
+						intent: 'Duda sin resolver',
+						recommended_stage_slug: 'new',
+						summary: 'Confusión continua.',
+						extracted_fields: { email: null, phone: null, estimated_value_cents: null }
+					}
+				},
+				model: 'gemini-2.5-flash',
+				usage: { inputTokens: 400, outputTokens: 60 }
+			}))
+		});
+
+		const frictionRes = await processAiDebounceJob(hFriction.job, hFriction.deps);
+		expect(vi.mocked(hFriction.deps.generateReply).mock.calls[0][0]).toMatchObject({
+			assistantName: 'Sofía',
+			discloseAiIdentity: true,
+			conversationOrigin: { type: 'ad', label: 'Promo Canal $9 USD' },
+			knownContactFacts: {
+				email: 'carlos@example.com',
+				phone: '+525500001111',
+				estimatedValueCents: 1800
+			},
+			consecutiveRepairCount: 2
+		});
+		expect(frictionRes).toEqual({
+			status: 'handoff',
+			reason: 'Fricción o confusión repetida detectada (escalación automática)'
+		});
+		expect(hFriction.sentMessages).toEqual([
+			{
+				body: DEFAULT_HANDOFF_MESSAGE,
+				idempotencyKey: 'ai-handoff-33333333-3333-4333-8333-333333333333-10'
+			}
+		]);
+		expect(hFriction.quotaCalls).toHaveLength(0);
+	});
+
+	it('attaches interactive buttons when enabled and falls back to plain text if interactive send fails', async () => {
+		const ctx = createBaseContext({
+			conv: {
+				...createBaseContext().conv,
+				platform: 'instagram'
+			},
+			channel: {
+				...createBaseContext().channel!,
+				platform: 'instagram'
+			},
+			aiSettings: {
+				...createBaseContext().aiSettings,
+				primary_cta_url: 'https://cal.okeo.ai/demo',
+				interactive_buttons_enabled: true
+			}
+		});
+
+		const sendPayloads: Array<Record<string, unknown>> = [];
+		const hSuccess = createHarness(ctx, {
+			generateReply: vi.fn(async () => ({
+				result: {
+					reply_text: '¿Te gustaría ver precios o agendar una demo?',
+					needs_human_handoff: false,
+					handoff_reason: null,
+					suggested_replies: [
+						{ title: 'Ver precios', kind: 'reply' as const },
+						{ title: 'Agendar demo', kind: 'cta_url' as const }
+					],
+					lead_qualification: {
+						score: 80,
+						intent: 'Explora demo',
+						recommended_stage_slug: 'qualified',
+						summary: 'Interesado en demo.',
+						extracted_fields: { email: null, phone: null, estimated_value_cents: null }
+					}
+				},
+				model: 'gemini-2.5-flash',
+				usage: { inputTokens: 300, outputTokens: 70 }
+			})),
+			sendMessage: vi.fn(async (params) => {
+				sendPayloads.push(params as unknown as Record<string, unknown>);
+				return { externalMessageId: 'ext_ig_btn_1', sentAt: new Date().toISOString() };
+			})
+		});
+
+		const okRes = await processAiDebounceJob(hSuccess.job, hSuccess.deps);
+		expect(okRes.status).toBe('replied');
+		expect(sendPayloads[0]).toMatchObject({
+			body: '¿Te gustaría ver precios o agendar una demo?',
+			buttons: [
+				{ type: 'postback', title: 'Ver precios', payload: 'okeo_reply:ver_precios' },
+				{ type: 'url', title: 'Agendar demo', url: 'https://cal.okeo.ai/demo' }
+			]
+		});
+
+		// Fallback retry as plain text when channel rejects interactive payload
+		const fallbackCalls: Array<Record<string, unknown>> = [];
+		const hFallback = createHarness(ctx, {
+			generateReply: hSuccess.deps.generateReply,
+			sendMessage: vi.fn(async (params) => {
+				fallbackCalls.push(params as unknown as Record<string, unknown>);
+				if (params.buttons?.length) {
+					throw new Error('400 button_template unsupported in this thread');
+				}
+				return { externalMessageId: 'ext_ig_plain_retry', sentAt: new Date().toISOString() };
+			})
+		});
+
+		const retryRes = await processAiDebounceJob(hFallback.job, hFallback.deps);
+		expect(retryRes).toMatchObject({
+			status: 'replied',
+			externalMessageId: 'ext_ig_plain_retry'
+		});
+		expect(fallbackCalls).toHaveLength(2);
+		expect(fallbackCalls[0]?.buttons).toBeDefined();
+		expect(fallbackCalls[1]?.buttons).toBeUndefined();
+		expect(fallbackCalls[1]?.idempotencyKey).toBe(
+			'ai-33333333-3333-4333-8333-333333333333-10-plain'
+		);
 	});
 });

@@ -1,12 +1,17 @@
 <script lang="ts">
-	import type { MessageAttachment } from '$lib/types/domain';
+	import type { Message, MessageAttachment, Platform } from '$lib/types/domain';
 	import { formatBytesCompact } from '$lib/utils/format';
-	import { FileText, Lock, Send, Sparkles, X } from 'lucide-svelte';
+	import { Clock, FileText, Lock, Send, Sparkles, X } from 'lucide-svelte';
+	import InboxWhatsAppTemplateBar from './InboxWhatsAppTemplateBar.svelte';
 
 	interface Props {
 		orgId: string;
 		activeConvId: string;
+		activeChannelId?: string;
+		activePlatform?: Platform;
+		within24h?: boolean;
 		canAct: boolean;
+		canManage?: boolean;
 		inboxActionError: string;
 		noteSavedFeedback: boolean;
 		formSavedNote: boolean;
@@ -20,12 +25,17 @@
 		onSubmitNote: (e: SubmitEvent) => void;
 		onUploadedAttachment: (attachment: MessageAttachment, previewUrl: string | null) => void;
 		onActionError: (message: string) => void;
+		onTemplateSent?: (message: Message) => void;
 	}
 
 	let {
 		orgId,
 		activeConvId,
+		activeChannelId = '',
+		activePlatform = 'whatsapp',
+		within24h = true,
 		canAct,
+		canManage = false,
 		inboxActionError,
 		noteSavedFeedback,
 		formSavedNote,
@@ -38,7 +48,8 @@
 		onSubmitReply,
 		onSubmitNote,
 		onUploadedAttachment,
-		onActionError
+		onActionError,
+		onTemplateSent
 	}: Props = $props();
 
 	let fileInputEl = $state<HTMLInputElement | null>(null);
@@ -205,10 +216,25 @@
 			{/if}
 
 			{#if composerTab === 'reply'}
-				<form
-					onsubmit={handleReplySubmit}
-					class="rounded-2xl border border-border bg-canvas p-3 focus-within:border-border-strong"
-				>
+				{#if !within24h && activePlatform === 'whatsapp' && activeChannelId}
+					<InboxWhatsAppTemplateBar
+						{orgId}
+						conversationId={activeConvId}
+						channelId={activeChannelId}
+						{canManage}
+						onTemplateSent={(msg) => onTemplateSent?.(msg)}
+					/>
+				{:else}
+					{#if !within24h}
+						<div class="mb-2 flex items-center gap-2 rounded-xl border border-amber-ink/25 bg-amber-soft/35 px-3 py-2 text-[11px] text-amber-ink">
+							<Clock class="size-3.5 shrink-0" aria-hidden="true" />
+							<span>La ventana de 24h de Meta expiró; el canal podría rechazar mensajes libres hasta que el cliente responda.</span>
+						</div>
+					{/if}
+					<form
+						onsubmit={handleReplySubmit}
+						class="rounded-2xl border border-border bg-canvas p-3 focus-within:border-border-strong"
+					>
 					<label for="inbox-file-upload" class="visually-hidden">
 						Adjuntar imagen, audio o documento
 					</label>
@@ -293,6 +319,7 @@
 						</button>
 					</div>
 				</form>
+				{/if}
 			{:else}
 				<form
 					onsubmit={onSubmitNote}

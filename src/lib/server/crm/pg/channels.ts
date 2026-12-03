@@ -199,7 +199,7 @@ async function resolveOrCreateWebhookConversationPg(
 				organization_id: orgId,
 				name: contactName,
 				phone: channel.platform === 'whatsapp' && params.senderHandle ? params.senderHandle : null,
-				lead_score: 50,
+				lead_score: 0,
 				ai_intent_label: 'Mensaje entrante',
 				next_step_title: 'Responder conversación',
 				next_step_at: new Date().toISOString()
@@ -398,6 +398,7 @@ export async function pgIngestInboundWebhookMessage(params: {
 			last_message_at: nowIso,
 			last_message_preview: bodyText,
 			needs_reply: true,
+			followup_sent_at: null,
 			unread_count: conv.unread_count + 1,
 			status: conv.status === 'closed' ? 'open' : conv.status
 		})
@@ -464,8 +465,12 @@ export async function pgIngestExternalEchoMessage(params: {
 		.from('conversations')
 		.update({
 			ai_paused: true,
+			ai_paused_at: nowIso,
+			ai_pause_source: 'external_human',
+			last_human_reply_at: nowIso,
 			ai_handoff_reason: 'Respuesta manual desde app externa',
 			ai_reply_count: 0,
+			ai_consecutive_repair_count: 0,
 			needs_reply: false,
 			unread_count: 0,
 			last_message_preview: `Externo: ${bodyText}`,

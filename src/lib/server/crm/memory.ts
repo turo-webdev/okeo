@@ -8,14 +8,27 @@ import { buildContentMediaUrl } from '$lib/server/storage';
 import { createInitialSeedState, type SeedState } from './seed';
 import {
 	hasMinRole,
+	DEFAULT_DM_REPLY_VARIATIONS,
 	type AdCampaign,
+	type AdCampaignObjective,
 	type AdCampaignPlatform,
 	type AdCapiDestination,
 	type AdConversionEvent,
+	type AdSalesSource,
+	type AdTrackingSite,
 	type AdsPlatform,
 	type AiMode,
 	type AiSettings,
+	type AttributionData,
+	type BotGoal,
 	type CapiEventName,
+	type CommentAiMode,
+	type CommentAutomation,
+	type CommentAutomationButton,
+	type CommentAutomationMatchMode,
+	type CommentAutomationTriggerType,
+	type CommentNegativePolicy,
+	type CommentPersonality,
 	type CommentPlatform,
 	type ConnectedChannel,
 	type Contact,
@@ -23,12 +36,14 @@ import {
 	type ContentPlatform,
 	type ContentPost,
 	type Conversation,
+	type CopywriterStyle,
 	type Deal,
 	type KnowledgeDocument,
 	type MediaAsset,
 	type MediaAssetKind,
 	type Message,
 	type MessageAttachment,
+	type OfferType,
 	type Organization,
 	type OrganizationInvitation,
 	type OrganizationMember,
@@ -41,9 +56,12 @@ import {
 	type PublicComment,
 	type Review,
 	type RoleChangeRequest,
+	type SalesSourceType,
 	type TimelineEvent,
+	type TrackingSiteMode,
 	type WorkspaceEvent
 } from '$lib/types/domain';
+import { mergeAttributionData } from '$lib/server/ads/attribution';
 
 const globalKey = '__okeo_seed_state_v1__';
 const globalStore = globalThis as unknown as Record<string, SeedState | undefined>;
@@ -156,6 +174,9 @@ export function getWorkspaceSnapshot(organizationId: string) {
 	const reviews = s.reviews
 		.filter((r) => r.organization_id === organizationId)
 		.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+	const commentAutomations = s.commentAutomations
+		.filter((ca) => ca.organization_id === organizationId)
+		.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 	const activeChannelsCount = channels.filter((c) => c.status === 'active').length;
 	const usageSummary = usagePeriod ? getUsageSummary(org, usagePeriod, activeChannelsCount) : null;
 
@@ -174,6 +195,7 @@ export function getWorkspaceSnapshot(organizationId: string) {
 		aiSettings,
 		knowledgeDocuments,
 		workspaceEvents,
+		commentAutomations,
 		usagePeriod,
 		usageSummary,
 		invitations,
@@ -345,7 +367,31 @@ export async function createWorkspace(params: {
 		business_context: params.initialKnowledge || `${params.name} — ${params.industry}`,
 		tone: 'professional',
 		handoff_rules: 'Pida ayuda, solicite descuentos o falte información.',
-		max_ai_replies_per_thread: 5,
+		max_ai_replies_per_thread: 10,
+		bot_goal: 'quote_and_sell',
+		offer_type: 'services',
+		primary_cta_url: '',
+		handoff_message: '',
+		auto_resume_after_hours: 24,
+		auto_resume_after_human_hours: null,
+		assistant_name: '',
+		disclose_ai_identity: false,
+		interactive_buttons_enabled: true,
+		followup_enabled: false,
+		followup_delay_hours: 6,
+		followup_message: '',
+		comment_ai_mode: 'copilot',
+		comment_personality: 'friendly',
+		comment_dm_handoff_enabled: true,
+		comment_dm_reply_variations: [...DEFAULT_DM_REPLY_VARIATIONS],
+		comment_auto_reply_positive: true,
+		comment_auto_reply_playful: true,
+		comment_negative_policy: 'empathy_to_dm',
+		review_ai_mode: 'copilot',
+		copywriter_style: 'conversational',
+		copywriter_instructions: '',
+		ads_focus_goal: 'messages',
+		ads_instructions: '',
 		updated_at: nowIso
 	});
 
@@ -501,8 +547,12 @@ export function sendManualMessage(params: {
 	s.messages.push(msg);
 	// Guardrail obligatorio: intervención humana pausa IA y reinicia contadores
 	conv.ai_paused = true;
+	conv.ai_paused_at = nowIso;
+	conv.ai_pause_source = 'manual_human';
+	conv.last_human_reply_at = nowIso;
 	conv.ai_handoff_reason = 'Intervención humana en Inbox';
 	conv.ai_reply_count = 0;
+	conv.ai_consecutive_repair_count = 0;
 	conv.needs_reply = false;
 	conv.unread_count = 0;
 	conv.last_message_preview = previewText;
@@ -569,8 +619,14 @@ export function updateConversationState(params: {
 	}
 	if (params.aiPaused !== undefined) {
 		conv.ai_paused = params.aiPaused;
-		if (!params.aiPaused) {
+		if (params.aiPaused) {
+			conv.ai_paused_at = new Date().toISOString();
+			conv.ai_pause_source = 'manual_human';
+		} else {
+			conv.ai_paused_at = null;
+			conv.ai_pause_source = null;
 			conv.ai_reply_count = 0;
+			conv.ai_consecutive_repair_count = 0;
 			conv.ai_handoff_reason = null;
 		}
 	}
@@ -776,6 +832,18 @@ export function updateAiPreferences(params: {
 	maxAiRepliesPerThread: number;
 	handoffRules: string;
 	businessContext?: string;
+	botGoal?: BotGoal;
+	offerType?: OfferType;
+	primaryCtaUrl?: string;
+	handoffMessage?: string;
+	autoResumeAfterHours?: number | null;
+	autoResumeAfterHumanHours?: number | null;
+	assistantName?: string;
+	discloseAiIdentity?: boolean;
+	interactiveButtonsEnabled?: boolean;
+	followupEnabled?: boolean;
+	followupDelayHours?: number;
+	followupMessage?: string;
 }): AiSettings {
 	const s = getState();
 	const settings = s.aiSettings.find((a) => a.organization_id === params.organizationId);
@@ -787,6 +855,98 @@ export function updateAiPreferences(params: {
 	if (params.businessContext !== undefined) {
 		settings.business_context = params.businessContext;
 	}
+	if (params.botGoal !== undefined) {
+		settings.bot_goal = params.botGoal;
+	}
+	if (params.offerType !== undefined) {
+		settings.offer_type = params.offerType;
+	}
+	if (params.primaryCtaUrl !== undefined) {
+		settings.primary_cta_url = params.primaryCtaUrl;
+	}
+	if (params.handoffMessage !== undefined) {
+		settings.handoff_message = params.handoffMessage;
+	}
+	if (params.autoResumeAfterHours !== undefined) {
+		settings.auto_resume_after_hours = params.autoResumeAfterHours;
+	}
+	if (params.autoResumeAfterHumanHours !== undefined) {
+		settings.auto_resume_after_human_hours = params.autoResumeAfterHumanHours;
+	}
+	if (params.assistantName !== undefined) {
+		settings.assistant_name = params.assistantName;
+	}
+	if (params.discloseAiIdentity !== undefined) {
+		settings.disclose_ai_identity = params.discloseAiIdentity;
+	}
+	if (params.interactiveButtonsEnabled !== undefined) {
+		settings.interactive_buttons_enabled = params.interactiveButtonsEnabled;
+	}
+	if (params.followupEnabled !== undefined) {
+		settings.followup_enabled = params.followupEnabled;
+	}
+	if (params.followupDelayHours !== undefined) {
+		settings.followup_delay_hours = params.followupDelayHours;
+	}
+	if (params.followupMessage !== undefined) {
+		settings.followup_message = params.followupMessage;
+	}
+	settings.updated_at = new Date().toISOString();
+	return settings;
+}
+
+export function updateCommunityAiSettings(params: {
+	organizationId: string;
+	commentAiMode: CommentAiMode;
+	commentPersonality: CommentPersonality;
+	commentDmHandoffEnabled: boolean;
+	commentDmReplyVariations: string[];
+	commentAutoReplyPositive: boolean;
+	commentAutoReplyPlayful: boolean;
+	commentNegativePolicy: CommentNegativePolicy;
+	reviewAiMode: CommentAiMode;
+}): AiSettings {
+	const s = getState();
+	const settings = s.aiSettings.find((a) => a.organization_id === params.organizationId);
+	if (!settings) throw new Error('Ajustes de IA no encontrados');
+	const cleaned = params.commentDmReplyVariations.map((v) => v.trim()).filter(Boolean).slice(0, 6);
+	settings.comment_ai_mode = params.commentAiMode;
+	settings.comment_personality = params.commentPersonality;
+	settings.comment_dm_handoff_enabled = params.commentDmHandoffEnabled;
+	settings.comment_dm_reply_variations =
+		cleaned.length > 0 ? cleaned : [...DEFAULT_DM_REPLY_VARIATIONS];
+	settings.comment_auto_reply_positive = params.commentAutoReplyPositive;
+	settings.comment_auto_reply_playful = params.commentAutoReplyPlayful;
+	settings.comment_negative_policy = params.commentNegativePolicy;
+	settings.review_ai_mode = params.reviewAiMode;
+	settings.updated_at = new Date().toISOString();
+	return settings;
+}
+
+export function updateCopywriterAiSettings(params: {
+	organizationId: string;
+	copywriterStyle: CopywriterStyle;
+	copywriterInstructions: string;
+}): AiSettings {
+	const s = getState();
+	const settings = s.aiSettings.find((a) => a.organization_id === params.organizationId);
+	if (!settings) throw new Error('Ajustes de IA no encontrados');
+	settings.copywriter_style = params.copywriterStyle;
+	settings.copywriter_instructions = params.copywriterInstructions.trim();
+	settings.updated_at = new Date().toISOString();
+	return settings;
+}
+
+export function updateAdsStrategistSettings(params: {
+	organizationId: string;
+	adsFocusGoal: AdCampaignObjective;
+	adsInstructions: string;
+}): AiSettings {
+	const s = getState();
+	const settings = s.aiSettings.find((a) => a.organization_id === params.organizationId);
+	if (!settings) throw new Error('Ajustes de IA no encontrados');
+	settings.ads_focus_goal = params.adsFocusGoal;
+	settings.ads_instructions = params.adsInstructions.trim();
 	settings.updated_at = new Date().toISOString();
 	return settings;
 }
@@ -1410,7 +1570,7 @@ function resolveOrCreateWebhookConversation(params: {
 		phone: channel.platform === 'whatsapp' && params.senderHandle ? params.senderHandle : null,
 		owner_user_id: null,
 		tags: [],
-		lead_score: 50,
+		lead_score: 0,
 		lead_summary: null,
 		ai_intent_label: 'Mensaje entrante',
 		next_step_title: 'Responder conversación',
@@ -1614,8 +1774,12 @@ export function ingestExternalEchoMessage(params: {
 
 	// Guardrail obligatorio (AGENTS.md §5): eco saliente externo pausa IA de inmediato
 	conv.ai_paused = true;
+	conv.ai_paused_at = nowIso;
+	conv.ai_pause_source = 'external_human';
+	conv.last_human_reply_at = nowIso;
 	conv.ai_handoff_reason = 'Respuesta manual desde app externa';
 	conv.ai_reply_count = 0;
+	conv.ai_consecutive_repair_count = 0;
 	conv.needs_reply = false;
 	conv.unread_count = 0;
 	conv.last_message_preview = `Externo: ${bodyText}`;
@@ -2601,8 +2765,10 @@ export function attributeConversationFromReferral(params: {
 	referralAdId?: string;
 	referralPostId?: string;
 	referralTitle?: string;
+	referralCtwaClid?: string;
+	referralSourceUrl?: string;
 }): boolean {
-	if (!params.externalThreadId || !params.referralAdId) return false;
+	if (!params.externalThreadId || (!params.referralAdId && !params.referralCtwaClid)) return false;
 	const channel = findChannelByExternalAccountId(params.externalAccountId);
 	if (!channel) return false;
 
@@ -2613,7 +2779,31 @@ export function attributeConversationFromReferral(params: {
 			c.channel_id === channel.id &&
 			c.external_thread_id === params.externalThreadId
 	);
-	if (!conv || conv.source_ad_id) return false;
+	if (!conv) return false;
+
+	const incomingAttr: AttributionData | null =
+		params.referralCtwaClid || params.referralSourceUrl
+			? {
+					...(params.referralCtwaClid ? { ctwa_clid: params.referralCtwaClid } : {}),
+					...(params.referralSourceUrl ? { landing_url: params.referralSourceUrl } : {}),
+					captured_at: new Date().toISOString()
+				}
+			: null;
+
+	if (incomingAttr) {
+		conv.attribution = mergeAttributionData(conv.attribution, incomingAttr);
+		const contact = s.contacts.find(
+			(ct) => ct.id === conv.contact_id && ct.organization_id === channel.organization_id
+		);
+		if (contact) {
+			contact.attribution = mergeAttributionData(contact.attribution, incomingAttr);
+		}
+	}
+
+	if (conv.source_ad_id || !params.referralAdId) {
+		conv.updated_at = new Date().toISOString();
+		return false;
+	}
 
 	const campaign = s.adCampaigns.find(
 		(c) =>
@@ -2956,6 +3146,145 @@ export function listAdConversionEvents(organizationId: string, limit = 20): AdCo
 		.slice(0, limit);
 }
 
+export function listAdTrackingSites(organizationId: string): AdTrackingSite[] {
+	const s = getState();
+	return s.adTrackingSites.filter((site) => site.organization_id === organizationId);
+}
+
+export function upsertAdTrackingSite(params: {
+	organizationId: string;
+	mode?: TrackingSiteMode;
+	domain: string;
+	allowedDomains?: string[];
+	publicKey: string;
+	zernioSiteId?: string | null;
+	zernioSiteKey?: string | null;
+	customHostname?: string | null;
+	customHostnameStatus?: 'pending' | 'active' | 'failed' | null;
+	dnsCnameName?: string | null;
+	dnsCnameTarget?: string | null;
+	installSnippet?: string | null;
+	setupStatus?: 'pending' | 'ready' | 'failed';
+	checks?: AdTrackingSite['checks'];
+	captureForms?: boolean;
+	isActive?: boolean;
+}): AdTrackingSite {
+	const s = getState();
+	const nowIso = new Date().toISOString();
+	const normDomain = params.domain.trim().toLowerCase();
+	const existing = s.adTrackingSites.find(
+		(site) => site.organization_id === params.organizationId && site.domain === normDomain
+	);
+	if (existing) {
+		existing.mode = params.mode ?? existing.mode;
+		existing.allowed_domains = params.allowedDomains ?? existing.allowed_domains;
+		existing.zernio_site_id = params.zernioSiteId ?? existing.zernio_site_id;
+		existing.zernio_site_key = params.zernioSiteKey ?? existing.zernio_site_key;
+		existing.custom_hostname =
+			params.customHostname !== undefined ? params.customHostname : existing.custom_hostname;
+		existing.custom_hostname_status =
+			params.customHostnameStatus !== undefined
+				? params.customHostnameStatus
+				: existing.custom_hostname_status;
+		existing.dns_cname_name =
+			params.dnsCnameName !== undefined ? params.dnsCnameName : existing.dns_cname_name;
+		existing.dns_cname_target =
+			params.dnsCnameTarget !== undefined ? params.dnsCnameTarget : existing.dns_cname_target;
+		existing.install_snippet =
+			params.installSnippet !== undefined ? params.installSnippet : existing.install_snippet;
+		existing.setup_status = params.setupStatus ?? existing.setup_status;
+		existing.checks = params.checks ?? existing.checks;
+		existing.capture_forms = params.captureForms ?? existing.capture_forms;
+		existing.is_active = params.isActive ?? existing.is_active;
+		existing.updated_at = nowIso;
+		return existing;
+	}
+	const created: AdTrackingSite = {
+		id: `tsite_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+		organization_id: params.organizationId,
+		mode: params.mode ?? 'okeo_pixel',
+		domain: normDomain,
+		allowed_domains: params.allowedDomains ?? [normDomain],
+		public_key: params.publicKey,
+		zernio_site_id: params.zernioSiteId ?? null,
+		zernio_site_key: params.zernioSiteKey ?? null,
+		custom_hostname: params.customHostname ?? null,
+		custom_hostname_status: params.customHostnameStatus ?? null,
+		dns_cname_name: params.dnsCnameName ?? null,
+		dns_cname_target: params.dnsCnameTarget ?? null,
+		install_snippet: params.installSnippet ?? null,
+		setup_status: params.setupStatus ?? 'pending',
+		checks: params.checks ?? [],
+		capture_forms: params.captureForms ?? true,
+		is_active: params.isActive ?? true,
+		created_at: nowIso,
+		updated_at: nowIso
+	};
+	s.adTrackingSites.unshift(created);
+	return created;
+}
+
+export function deleteAdTrackingSite(params: { organizationId: string; siteRowId: string }): void {
+	const s = getState();
+	const idx = s.adTrackingSites.findIndex(
+		(site) => site.id === params.siteRowId && site.organization_id === params.organizationId
+	);
+	if (idx !== -1) s.adTrackingSites.splice(idx, 1);
+}
+
+export function listAdSalesSources(organizationId: string): AdSalesSource[] {
+	const s = getState();
+	return s.adSalesSources.filter((src) => src.organization_id === organizationId);
+}
+
+export function upsertAdSalesSource(params: {
+	organizationId: string;
+	sourceType: SalesSourceType;
+	label: string;
+	externalAccountId?: string | null;
+	webhookTokenHash?: string | null;
+	webhookTokenPrefix?: string | null;
+	isActive?: boolean;
+	metadata?: Record<string, unknown>;
+}): AdSalesSource {
+	const s = getState();
+	const nowIso = new Date().toISOString();
+	const existing = s.adSalesSources.find(
+		(src) => src.organization_id === params.organizationId && src.source_type === params.sourceType
+	);
+	if (existing) {
+		existing.label = params.label.trim();
+		existing.external_account_id = params.externalAccountId ?? existing.external_account_id;
+		existing.webhook_token_prefix = params.webhookTokenPrefix ?? existing.webhook_token_prefix;
+		existing.is_active = params.isActive ?? true;
+		existing.metadata = params.metadata ?? existing.metadata;
+		existing.updated_at = nowIso;
+		return existing;
+	}
+	const created: AdSalesSource = {
+		id: `ssrc_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+		organization_id: params.organizationId,
+		source_type: params.sourceType,
+		label: params.label.trim(),
+		external_account_id: params.externalAccountId ?? null,
+		webhook_token_prefix: params.webhookTokenPrefix ?? null,
+		is_active: params.isActive ?? true,
+		metadata: params.metadata ?? {},
+		created_at: nowIso,
+		updated_at: nowIso
+	};
+	s.adSalesSources.unshift(created);
+	return created;
+}
+
+export function deleteAdSalesSource(params: { organizationId: string; sourceRowId: string }): void {
+	const s = getState();
+	const idx = s.adSalesSources.findIndex(
+		(src) => src.id === params.sourceRowId && src.organization_id === params.organizationId
+	);
+	if (idx !== -1) s.adSalesSources.splice(idx, 1);
+}
+
 export function updateStageCapiMappings(
 	organizationId: string,
 	mappings: Record<string, CapiEventName | ''>
@@ -2968,4 +3297,80 @@ export function updateStageCapiMappings(
 		}
 	}
 	return stages.sort((a, b) => a.position - b.position);
+}
+
+export function listCommentAutomations(organizationId: string): CommentAutomation[] {
+	const s = getState();
+	return s.commentAutomations
+		.filter((ca) => ca.organization_id === organizationId)
+		.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+}
+
+export function createCommentAutomation(params: {
+	organizationId: string;
+	channelId: string;
+	platform: 'instagram' | 'facebook';
+	name: string;
+	externalAutomationId?: string | null;
+	triggerType: CommentAutomationTriggerType;
+	platformPostId?: string | null;
+	keywords: string[];
+	matchMode: CommentAutomationMatchMode;
+	publicReply: string;
+	dmMessage: string;
+	dmButtons?: CommentAutomationButton[];
+	isActive?: boolean;
+}): CommentAutomation {
+	const s = getState();
+	const nowIso = new Date().toISOString();
+	const created: CommentAutomation = {
+		id: `cmt_auto_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+		organization_id: params.organizationId,
+		channel_id: params.channelId,
+		platform: params.platform,
+		name: params.name.trim(),
+		external_automation_id: params.externalAutomationId ?? null,
+		trigger_type: params.triggerType,
+		platform_post_id: params.platformPostId?.trim() || null,
+		keywords: params.keywords,
+		match_mode: params.matchMode,
+		public_reply: params.publicReply.trim(),
+		dm_message: params.dmMessage.trim(),
+		dm_buttons: params.dmButtons ?? [],
+		is_active: params.isActive ?? true,
+		trigger_count: 0,
+		last_triggered_at: null,
+		created_at: nowIso,
+		updated_at: nowIso
+	};
+	s.commentAutomations.unshift(created);
+	return created;
+}
+
+export function updateCommentAutomation(params: {
+	organizationId: string;
+	automationId: string;
+	isActive: boolean;
+}): CommentAutomation {
+	const s = getState();
+	const target = s.commentAutomations.find(
+		(ca) => ca.id === params.automationId && ca.organization_id === params.organizationId
+	);
+	if (!target) throw new Error('Automatización no encontrada');
+	target.is_active = params.isActive;
+	target.updated_at = new Date().toISOString();
+	return target;
+}
+
+export function deleteCommentAutomation(
+	organizationId: string,
+	automationId: string
+): CommentAutomation | null {
+	const s = getState();
+	const idx = s.commentAutomations.findIndex(
+		(ca) => ca.id === automationId && ca.organization_id === organizationId
+	);
+	if (idx === -1) return null;
+	const [removed] = s.commentAutomations.splice(idx, 1);
+	return removed ?? null;
 }

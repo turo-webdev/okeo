@@ -112,7 +112,10 @@ export const GET: RequestHandler = async ({ url, params, locals }) => {
 						aiSettings: aiData.aiSettings,
 						knowledgeDocuments: aiData.knowledgeDocuments,
 						stages: aiData.stages,
-						events: aiData.events ?? []
+						events: aiData.events ?? [],
+						channels: aiData.channels ?? [],
+						commentAutomations: aiData.commentAutomations ?? [],
+						roiMetrics: aiData.roiMetrics
 					}
 				},
 				{ headers: NO_STORE_HEADERS }

@@ -35,6 +35,7 @@
 	let syncing = $state(false);
 	let syncNotice = $state('');
 	let syncError = $state('');
+	let suggestingWithPebble = $state(false);
 
 	let filteredReviews = $derived.by(() => {
 		return reviews.filter((r) => {
@@ -67,10 +68,40 @@
 		if (id === lastReviewId) return;
 		lastReviewId = id;
 		if (!activeReview) return;
-		replyInput = activeReview.public_reply ?? '';
+		replyInput = activeReview.public_reply ?? activeReview.ai_suggested_reply ?? '';
 		replyNotice = '';
 		replyError = '';
 	});
+
+	async function suggestReviewWithPebble() {
+		if (!canAct || !activeReview || suggestingWithPebble) return;
+		suggestingWithPebble = true;
+		replyError = '';
+		try {
+			const res = await fetch('/api/ai/suggest-review', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({
+					organizationId: orgId,
+					reviewId: activeReview.id
+				})
+			});
+			const payload = (await res.json().catch(() => ({}))) as {
+				ok?: boolean;
+				error?: string;
+				suggestion?: { replyText: string; safetyRisk: string };
+			};
+			if (!res.ok || !payload.ok || !payload.suggestion) {
+				throw new Error(payload.error ?? 'No se pudo sugerir con Pebble');
+			}
+			replyInput = payload.suggestion.replyText;
+			replyNotice = 'Pebble redactó un borrador de respuesta; revísalo antes de publicar.';
+		} catch (err) {
+			replyError = err instanceof Error ? err.message : 'Error al consultar a Pebble.';
+		} finally {
+			suggestingWithPebble = false;
+		}
+	}
 
 	function platformLabel(platform: Review['provider_platform']): string {
 		return platform === 'google' ? 'Google' : 'Facebook';
@@ -304,9 +335,27 @@
 						>
 							<input type="hidden" name="organizationId" value={orgId} />
 							<input type="hidden" name="reviewId" value={activeReview.id} />
-							<label for="review-reply-body" class="block text-xs font-medium text-ink-secondary">
-								{activeReview.public_reply ? 'Actualizar respuesta pública' : 'Responder reseña'}
-							</label>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<label for="review-reply-body" class="block text-xs font-medium text-ink-secondary">
+									{activeReview.public_reply ? 'Actualizar respuesta pública' : 'Responder reseña'}
+								</label>
+								<button
+									type="button"
+									disabled={suggestingWithPebble}
+									onclick={suggestReviewWithPebble}
+									class="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-medium text-ink hover:bg-surface disabled:opacity-55"
+								>
+									<img
+										src="/landing/characters/pebble.webp"
+										alt=""
+										width="16"
+										height="16"
+										class="size-4 rounded-full object-contain"
+										aria-hidden="true"
+									/>
+									<span>{suggestingWithPebble ? 'Pensando...' : 'Sugerir con Pebble'}</span>
+								</button>
+							</div>
 							<textarea
 								id="review-reply-body"
 								name="replyText"

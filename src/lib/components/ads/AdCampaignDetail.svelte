@@ -10,11 +10,14 @@
 	} from '$lib/types/domain';
 	import {
 		ArrowLeft,
+		Check,
+		Copy,
 		Pause,
 		Play,
 		MessageSquare,
 		Image as ImageIcon,
 		Pencil,
+		Sparkles,
 		Trash2
 	} from 'lucide-svelte';
 
@@ -54,6 +57,67 @@
 	let updatingStatus = $state(false);
 	let deleting = $state(false);
 	let isLocalDraft = $derived(campaign.status === 'draft' && !campaign.external_campaign_id);
+
+	let reachAnalyzing = $state(false);
+	let reachError = $state('');
+	let copiedNextAngle = $state(false);
+	let reachAnalysis = $state<{
+		verdict: 'scale' | 'optimize' | 'pause' | 'early_learning';
+		headline: string;
+		summary: string;
+		strengths: string[];
+		actions: string[];
+		nextTestAngle: { headline: string; primaryText: string };
+	} | null>(null);
+
+	const verdictBadgeMap: Record<string, { label: string; cls: string }> = {
+		scale: { label: 'Escalar presupuesto', cls: 'bg-mint-soft text-sage-ink' },
+		optimize: { label: 'Optimizar creativo / funnel', cls: 'bg-warm-soft text-note-ink' },
+		pause: { label: 'Pausar o rotar ángulo', cls: 'bg-peach-soft text-amber-ink' },
+		early_learning: { label: 'En aprendizaje', cls: 'bg-surface text-ink-secondary' }
+	};
+
+	async function analyzeWithReach() {
+		if (reachAnalyzing) return;
+		reachAnalyzing = true;
+		reachError = '';
+		try {
+			const res = await fetch('/api/ai/ads-analyze', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					organizationId: orgId,
+					campaignId: campaign.id
+				})
+			});
+			const data = (await res.json()) as {
+				error?: string;
+				analysis?: typeof reachAnalysis;
+			};
+			if (!res.ok || !data.analysis) {
+				reachError = data.error || 'No se pudo analizar la campaña con Reach.';
+				return;
+			}
+			reachAnalysis = data.analysis;
+		} catch {
+			reachError = 'Error de conexión al analizar con Reach.';
+		} finally {
+			reachAnalyzing = false;
+		}
+	}
+
+	async function copyNextTestAngle() {
+		if (!reachAnalysis?.nextTestAngle) return;
+		try {
+			await navigator.clipboard.writeText(
+				`${reachAnalysis.nextTestAngle.headline}\n\n${reachAnalysis.nextTestAngle.primaryText}`
+			);
+			copiedNextAngle = true;
+			setTimeout(() => (copiedNextAngle = false), 2000);
+		} catch {
+			// Ignorar si clipboard no está disponible
+		}
+	}
 
 	function formatCurrencyCents(cents: number): string {
 		return new Intl.NumberFormat('es-MX', {
@@ -294,6 +358,101 @@
 					</div>
 				</div>
 			{/if}
+
+			<!-- Reach: Campaign Performance & ROAS Analysis -->
+			<div class="rounded-[24px] border border-border bg-card p-6">
+				<div class="flex flex-wrap items-center justify-between gap-3">
+					<div class="flex items-center gap-3">
+						<img
+							src="/landing/characters/reach.webp"
+							alt="Reach"
+							width="36"
+							height="36"
+							class="size-9 shrink-0 rounded-xl object-contain"
+						/>
+						<div>
+							<h2 class="text-sm font-semibold text-ink">Análisis de campaña con Reach</h2>
+							<p class="text-[11px] text-ink-secondary">
+								Cruza métricas de pauta con conversaciones y ventas reales de tu CRM.
+							</p>
+						</div>
+					</div>
+
+					{#if canAct}
+						<button
+							type="button"
+							disabled={reachAnalyzing}
+							onclick={() => void analyzeWithReach()}
+							class="inline-flex h-9 items-center gap-1.5 rounded-full bg-cta px-4 text-xs font-medium text-white transition-colors hover:bg-cta-hover disabled:opacity-50"
+						>
+							<Sparkles class="size-3.5" aria-hidden="true" />
+							<span>{reachAnalyzing ? 'Analizando...' : reachAnalysis ? 'Reanalizar con Reach' : 'Analizar con Reach'}</span>
+						</button>
+					{/if}
+				</div>
+
+				{#if reachError}
+					<p role="alert" class="mt-3 rounded-xl bg-peach-soft px-3 py-2 text-xs text-amber-ink">
+						{reachError}
+					</p>
+				{/if}
+
+				{#if reachAnalysis}
+					{@const badge = verdictBadgeMap[reachAnalysis.verdict] ?? verdictBadgeMap.optimize}
+					<div class="mt-4 space-y-4 border-t border-border pt-4 text-xs">
+						<div class="flex flex-wrap items-center gap-2">
+							<span class="rounded-full px-2.5 py-0.5 text-[11px] font-semibold {badge.cls}">
+								{badge.label}
+							</span>
+							<p class="text-sm font-semibold text-ink">{reachAnalysis.headline}</p>
+						</div>
+
+						<p class="leading-relaxed text-ink-secondary">{reachAnalysis.summary}</p>
+
+						<div class="grid gap-3 sm:grid-cols-2">
+							<div class="rounded-xl bg-canvas p-3">
+								<p class="text-[11px] font-semibold text-ink">Qué está funcionando</p>
+								<ul class="mt-2 space-y-1.5 text-ink-secondary">
+									{#each reachAnalysis.strengths as item, idx (idx)}
+										<li>• {item}</li>
+									{/each}
+								</ul>
+							</div>
+							<div class="rounded-xl bg-canvas p-3">
+								<p class="text-[11px] font-semibold text-ink">Próximas acciones recomendadas</p>
+								<ul class="mt-2 space-y-1.5 text-ink-secondary">
+									{#each reachAnalysis.actions as stepItem, idx (idx)}
+										<li>{idx + 1}. {stepItem}</li>
+									{/each}
+								</ul>
+							</div>
+						</div>
+
+						<div class="rounded-xl border border-border bg-surface/50 p-3">
+							<div class="flex items-center justify-between gap-2">
+								<p class="text-[11px] font-semibold text-ink">Siguiente ángulo A/B sugerido</p>
+								<button
+									type="button"
+									onclick={() => void copyNextTestAngle()}
+									class="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] font-medium text-ink hover:bg-surface"
+								>
+									{#if copiedNextAngle}
+										<Check class="size-3 text-sage-ink" aria-hidden="true" />
+										<span>Copiado</span>
+									{:else}
+										<Copy class="size-3" aria-hidden="true" />
+										<span>Copiar ángulo</span>
+									{/if}
+								</button>
+							</div>
+							<p class="mt-1.5 font-semibold text-ink">{reachAnalysis.nextTestAngle.headline}</p>
+							<p class="mt-1 whitespace-pre-line leading-relaxed text-ink-secondary">
+								{reachAnalysis.nextTestAngle.primaryText}
+							</p>
+						</div>
+					</div>
+				{/if}
+			</div>
 
 			<div class="rounded-[24px] border border-border bg-card p-6">
 				<div class="flex flex-wrap items-center justify-between gap-2">

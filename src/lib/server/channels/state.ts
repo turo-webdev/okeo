@@ -48,16 +48,20 @@ async function importHmacKey(secret: string): Promise<CryptoKey> {
 }
 
 export async function signOAuthState(payload: OAuthStatePayload, secret: string): Promise<string> {
+	return signSignedPayload(payload, secret);
+}
+
+export async function signSignedPayload<T>(payload: T, secret: string): Promise<string> {
 	const data = toBase64Url(encoder.encode(JSON.stringify(payload)));
 	const key = await importHmacKey(secret);
 	const sig = await crypto.subtle.sign('HMAC', key, encoder.encode(data));
 	return `${data}.${toBase64Url(new Uint8Array(sig))}`;
 }
 
-export async function verifyOAuthState(
+export async function verifySignedPayload<T extends { exp: number }>(
 	token: string,
 	secret: string
-): Promise<OAuthStatePayload | null> {
+): Promise<T | null> {
 	const parts = token.split('.');
 	if (parts.length !== 2) return null;
 	const [data, signature] = parts;
@@ -74,10 +78,17 @@ export async function verifyOAuthState(
 		);
 		if (!valid) return null;
 
-		const parsed = JSON.parse(new TextDecoder().decode(fromBase64Url(data))) as OAuthStatePayload;
-		if (Date.now() > parsed.exp) return null;
+		const parsed = JSON.parse(new TextDecoder().decode(fromBase64Url(data))) as T;
+		if (typeof parsed?.exp !== 'number' || Date.now() > parsed.exp) return null;
 		return parsed;
 	} catch {
 		return null;
 	}
+}
+
+export async function verifyOAuthState(
+	token: string,
+	secret: string
+): Promise<OAuthStatePayload | null> {
+	return verifySignedPayload<OAuthStatePayload>(token, secret);
 }

@@ -2,7 +2,7 @@
 	import { enhance } from '$app/forms';
 	import type { AdCampaign, ContentPost } from '$lib/types/domain';
 	import { formatPlatformLabel } from '$lib/utils/format';
-	import { ArrowLeft, Check, Image as ImageIcon } from 'lucide-svelte';
+	import { ArrowLeft, Check, Copy, Image as ImageIcon, Sparkles } from 'lucide-svelte';
 
 	interface AdAccountOption {
 		adAccountId: string;
@@ -48,6 +48,21 @@
 	let campaignName = $state('');
 	let platform = $state<AdCampaign['platform']>('instagram');
 	let audienceLabel = $state('Ciudad de México · +10 km');
+	let adHeadline = $state('');
+	let adBody = $state('');
+	let reachOffer = $state('');
+	let reachLoading = $state(false);
+	let reachError = $state('');
+	let reachCopied = $state(false);
+	let reachProposal = $state<{
+		campaignName: string;
+		headline: string;
+		primaryText: string;
+		callToAction: string;
+		suggestedAudience: string;
+		suggestedDailyBudget: number;
+		rationale: string;
+	} | null>(null);
 	let adAccountId = $state('');
 	let countryCode = $state('MX');
 	let linkUrl = $state('');
@@ -139,6 +154,62 @@
 		}
 		step = 2;
 	}
+
+	async function generateWithReach() {
+		if (reachLoading) return;
+		const cleanOffer = reachOffer.trim();
+		if (cleanOffer.length < 2) {
+			reachError = 'Describe la oferta o promoción (ej. 20% en limpieza dental esta semana).';
+			return;
+		}
+		reachLoading = true;
+		reachError = '';
+		try {
+			const res = await fetch('/api/ai/ads-copy', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					organizationId: orgId,
+					platform,
+					objective,
+					offerOrAngle: cleanOffer
+				})
+			});
+			const data = (await res.json()) as {
+				error?: string;
+				proposal?: typeof reachProposal;
+			};
+			if (!res.ok || !data.proposal) {
+				reachError = data.error || 'No se pudo generar la propuesta con Reach.';
+				return;
+			}
+			reachProposal = data.proposal;
+			campaignName = data.proposal.campaignName;
+			audienceLabel = data.proposal.suggestedAudience;
+			adHeadline = data.proposal.headline;
+			adBody = data.proposal.primaryText;
+			if (data.proposal.suggestedDailyBudget >= 20) {
+				dailyBudgetAmount = data.proposal.suggestedDailyBudget;
+			}
+		} catch {
+			reachError = 'Error de conexión al consultar a Reach.';
+		} finally {
+			reachLoading = false;
+		}
+	}
+
+	async function copyReachCopy() {
+		if (!adHeadline && !adBody) return;
+		try {
+			await navigator.clipboard.writeText(
+				[adHeadline, adBody, reachProposal?.callToAction].filter(Boolean).join('\n\n')
+			);
+			reachCopied = true;
+			setTimeout(() => (reachCopied = false), 2000);
+		} catch {
+			// Ignorar si clipboard no está disponible
+		}
+	}
 </script>
 
 <div class="space-y-5">
@@ -207,6 +278,8 @@
 		<input type="hidden" name="dailyBudgetAmount" value={dailyBudgetAmount} />
 		<input type="hidden" name="durationDays" value={durationDays} />
 		<input type="hidden" name="audienceLabel" value={audienceLabel} />
+		<input type="hidden" name="adHeadline" value={adHeadline} />
+		<input type="hidden" name="adBody" value={adBody} />
 		<input type="hidden" name="adAccountId" value={adAccountId} />
 		<input type="hidden" name="countryCode" value={countryCode} />
 		<input type="hidden" name="linkUrl" value={linkUrl} />
@@ -216,6 +289,111 @@
 			{#if step === 1}
 				<!-- Step 1: Configuration (Frame 34) -->
 				<div class="space-y-6 rounded-[24px] border border-border bg-card p-6">
+					<!-- Reach Direct-Response Ads Assistant -->
+					<div class="rounded-2xl border border-border bg-canvas p-4">
+						<div class="flex items-start gap-3">
+							<img
+								src="/landing/characters/reach.webp"
+								alt="Reach"
+								width="36"
+								height="36"
+								class="size-9 shrink-0 rounded-xl object-contain"
+							/>
+							<div class="min-w-0 flex-1">
+								<div class="flex flex-wrap items-center justify-between gap-2">
+									<p class="text-xs font-semibold text-ink">Diseñar anuncio con Reach</p>
+									<span class="text-[10px] font-medium text-ink-muted">Usa pool unificado de IA</span>
+								</div>
+								<p class="mt-0.5 text-[11px] text-ink-secondary">
+									Escribe tu oferta o ángulo y Reach genera titular, copy directo, audiencia y presupuesto sugerido.
+								</p>
+							</div>
+						</div>
+
+						<div class="mt-3 flex flex-col gap-2 sm:flex-row">
+							<input
+								type="text"
+								bind:value={reachOffer}
+								maxlength={500}
+								placeholder="Ej. Consulta de valoración sin costo al escribir hoy por DM"
+								class="h-9 flex-1 rounded-xl border border-border bg-card px-3 text-xs text-ink placeholder:text-ink-muted"
+							/>
+							<button
+								type="button"
+								disabled={reachLoading}
+								onclick={() => void generateWithReach()}
+								class="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-cta px-3.5 text-xs font-medium text-white transition-colors hover:bg-cta-hover disabled:opacity-50"
+							>
+								<Sparkles class="size-3.5" aria-hidden="true" />
+								<span>{reachLoading ? 'Generando...' : 'Generar con Reach'}</span>
+							</button>
+						</div>
+
+						{#if reachError}
+							<p role="alert" class="mt-2 text-[11px] text-amber-ink">{reachError}</p>
+						{/if}
+
+						{#if reachProposal}
+							<div class="mt-3 space-y-2 rounded-xl border border-border bg-card p-3 text-xs">
+								<div class="flex items-center justify-between gap-2">
+									<span class="text-[11px] font-semibold text-accent-ink">
+										Propuesta de Reach aplicada
+									</span>
+									<button
+										type="button"
+										onclick={() => void copyReachCopy()}
+										class="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-ink hover:bg-surface"
+									>
+										{#if reachCopied}
+											<Check class="size-3 text-sage-ink" aria-hidden="true" />
+											<span>Copiado</span>
+										{:else}
+											<Copy class="size-3" aria-hidden="true" />
+											<span>Copiar copy</span>
+										{/if}
+									</button>
+								</div>
+								<div class="grid gap-2 sm:grid-cols-2">
+									<div>
+										<label for="reach-headline" class="block text-[10px] font-medium text-ink-muted">
+											Titular del anuncio
+										</label>
+										<input
+											id="reach-headline"
+											type="text"
+											bind:value={adHeadline}
+											maxlength={120}
+											class="mt-1 h-8 w-full rounded-lg border border-border bg-canvas px-2.5 text-xs font-medium text-ink"
+										/>
+									</div>
+									<div>
+										<span class="block text-[10px] font-medium text-ink-muted">CTA sugerido</span>
+										<p class="mt-1 flex h-8 items-center rounded-lg bg-surface/60 px-2.5 text-xs font-medium text-ink">
+											{reachProposal.callToAction}
+										</p>
+									</div>
+								</div>
+								<div>
+									<label for="reach-body" class="block text-[10px] font-medium text-ink-muted">
+										Texto principal (respuesta directa)
+									</label>
+									<textarea
+										id="reach-body"
+										rows="3"
+										bind:value={adBody}
+										maxlength={1200}
+										class="mt-1 w-full rounded-lg border border-border bg-canvas p-2.5 text-xs leading-relaxed text-ink"
+									></textarea>
+								</div>
+								{#if reachProposal.rationale}
+									<p class="text-[11px] text-ink-secondary">
+										<strong class="text-ink">Por qué funciona:</strong> {reachProposal.rationale}
+									</p>
+								{/if}
+							</div>
+						{/if}
+					</div>
+
 					<div>
 						<h2 class="text-sm font-semibold text-ink">1. ¿Qué quieres conseguir?</h2>
 						<div class="mt-3 grid gap-3 sm:grid-cols-3">
@@ -563,18 +741,19 @@
 				{/if}
 
 				<p class="mt-4 text-sm font-semibold text-ink">
-					{selectedPost?.title ?? campaignName}
+					{adHeadline || selectedPost?.title || campaignName}
 				</p>
 				<p class="mt-1 text-xs leading-relaxed text-ink-secondary">
-					{selectedPost?.caption ?? 'Los mensajes llegarán a Inbox con el anuncio como contexto.'}
+					{adBody || selectedPost?.caption || 'Los mensajes llegarán a Inbox con el anuncio como contexto.'}
 				</p>
 
 				<div class="mt-4 flex h-10 w-full items-center justify-center rounded-full bg-accent text-xs font-semibold text-white">
-					{objective === 'traffic'
-						? 'Más información'
-						: objective === 'engagement'
-							? 'Ver publicación'
-							: 'Enviar mensaje'}
+					{reachProposal?.callToAction ||
+						(objective === 'traffic'
+							? 'Más información'
+							: objective === 'engagement'
+								? 'Ver publicación'
+								: 'Enviar mensaje')}
 				</div>
 			</div>
 		</div>
