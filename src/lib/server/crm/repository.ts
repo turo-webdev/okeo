@@ -17,6 +17,7 @@ import {
 	type AdSalesSource,
 	type AdTrackingSite,
 	type AdsPlatform,
+	type AdsPageTab,
 	type AiMode,
 	type AiSettings,
 	type BotGoal,
@@ -539,11 +540,16 @@ export async function getContentPageData(organizationId: string, ctx?: RepoConte
 	};
 }
 
-export async function getAdsPageData(organizationId: string, ctx?: RepoContext) {
+export async function getAdsPageData(
+	organizationId: string,
+	ctx?: RepoContext,
+	tab: AdsPageTab = 'results'
+) {
 	const db = resolveDbForOrg(organizationId, ctx);
 	if (db) {
-		return pg.pgGetAdsPageData(db, organizationId);
+		return pg.pgGetAdsPageData(db, organizationId, tab);
 	}
+	const includeResults = tab === 'results';
 	const snapshot = requireMem().getWorkspaceSnapshot(organizationId);
 	return {
 		campaigns: snapshot?.adCampaigns ?? [],
@@ -553,9 +559,9 @@ export async function getAdsPageData(organizationId: string, ctx?: RepoContext) 
 		deals: snapshot?.deals ?? [],
 		stages: snapshot?.stages ?? [],
 		capiDestinations: requireMem().listAdCapiDestinations(organizationId),
-		conversionEvents: requireMem().listAdConversionEvents(organizationId, 20),
-		trackingSites: requireMem().listAdTrackingSites(organizationId),
-		salesSources: requireMem().listAdSalesSources(organizationId)
+		conversionEvents: includeResults ? requireMem().listAdConversionEvents(organizationId, 20) : [],
+		trackingSites: includeResults ? requireMem().listAdTrackingSites(organizationId) : [],
+		salesSources: includeResults ? requireMem().listAdSalesSources(organizationId) : []
 	};
 }
 

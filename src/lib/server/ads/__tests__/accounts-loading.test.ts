@@ -72,9 +72,30 @@ describe('Ads page loads', () => {
 			locals: locals(), depends: vi.fn()
 		} as unknown as Parameters<typeof load>[0]);
 		expect(result).toMatchObject({ activeTab: tab, campaigns: [] });
-		expect(mocks.getAdsPageData).toHaveBeenCalledOnce();
+		expect(mocks.getAdsPageData).toHaveBeenCalledExactlyOnceWith(org.id, expect.anything(), tab);
 		expect(mocks.listAdAccounts).not.toHaveBeenCalled();
 		expect(mocks.listWorkspaceChannels).not.toHaveBeenCalled();
+	});
+
+	it('normalizes an unknown tab to Campaigns for the scoped data load', async () => {
+		const result = await load({
+			parent: async () => ({ org, effectiveRole: 'agent', channels: [liveChannel] }),
+			url: new URL(`https://app.okeo.ai/${org.slug}/ads?tab=unknown`),
+			locals: locals(), depends: vi.fn()
+		} as unknown as Parameters<typeof load>[0]);
+		expect(result).toMatchObject({ activeTab: 'campaigns' });
+		expect(mocks.getAdsPageData).toHaveBeenCalledExactlyOnceWith(org.id, expect.anything(), 'campaigns');
+	});
+
+	it('does not read Ads data when the layout denies workspace access', async () => {
+		const result = await load({
+			parent: async () => ({ accessDenied: true }),
+			url: new URL(`https://app.okeo.ai/${org.slug}/ads`),
+			locals: locals(), depends: vi.fn()
+		} as unknown as Parameters<typeof load>[0]);
+		expect(result).toEqual({ denied: true });
+		expect(mocks.getAdsPageData).not.toHaveBeenCalled();
+		expect(mocks.listAdAccounts).not.toHaveBeenCalled();
 	});
 });
 

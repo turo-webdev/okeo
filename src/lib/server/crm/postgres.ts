@@ -7,3 +7,4 @@ export * from './pg/channels';
 export * from './pg/content-ads';
 export * from './pg/comments-reviews';
 export * from './pg/comment-automations';
+export * from './pg/ads-views';

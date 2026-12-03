@@ -62,7 +62,7 @@ export const load: PageServerLoad = async ({ parent, url, locals, depends }) => 
 	const zernioLive =
 		isZernioConfigured() && locals.authMode === 'supabase' && isUuid(parentData.org.id);
 
-	const adsData = await getAdsPageData(parentData.org.id, locals);
+	const adsData = await getAdsPageData(parentData.org.id, locals, activeTab);
 
 	return {
 		denied: false as const,

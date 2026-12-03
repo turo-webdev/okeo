@@ -8,6 +8,7 @@ export type OrganicPlatform =
 	| 'youtube'
 	| 'linkedin';
 export type AdsPlatform = 'metaads' | 'googleads' | 'tiktokads';
+export type AdsPageTab = 'campaigns' | 'results';
 export type Platform = OrganicPlatform | AdsPlatform;
 export type ContentPlatform =
 	| 'instagram'
