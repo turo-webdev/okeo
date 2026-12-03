@@ -553,7 +553,7 @@
 									<div class="grid gap-3 sm:grid-cols-2">
 										<div>
 											<label for="capi-account" class="block text-[11px] font-medium text-ink-secondary">
-												ID de cuenta en Zernio
+												ID de cuenta conectada
 											</label>
 											<input
 												id="capi-account"
@@ -1026,7 +1026,7 @@
 													trackingFeedback = {
 														ok: true,
 														text: d?.warning
-															? `Sitio registrado (modo píxel Okeo). Nota Zernio: ${d.warning}`
+															? `Sitio registrado (modo píxel Okeo). Aviso: ${d.warning}`
 															: 'Sitio web registrado. Copia tu código de tracking.'
 													};
 													await invalidate('app:ads');
@@ -1349,9 +1349,11 @@
 												adsFeedback = {
 													ok: true,
 													text:
-														count > 0
-															? `${count} campañas sincronizadas desde Zernio.`
-															: 'Campañas al día con Zernio.'
+														count === 1
+															? '1 campaña sincronizada.'
+															: count > 1
+																? `${count} campañas sincronizadas.`
+																: 'Campañas al día.'
 												};
 												await invalidate('app:ads');
 											} else if (result.type === 'failure') {

@@ -150,9 +150,11 @@
 									const count =
 										(result.data as { syncedCount?: number } | undefined)?.syncedCount ?? 0;
 									syncNotice =
-										count > 0
-											? `${count} reseña(s) sincronizada(s).`
-											: 'Reseñas al día con Zernio.';
+										count === 1
+											? '1 reseña sincronizada.'
+											: count > 1
+												? `${count} reseñas sincronizadas.`
+												: 'Reseñas al día.';
 									markWorkspaceViewsStale(orgSlug, ['inbox']);
 									await revalidateWorkspaceViewNow(userId, orgSlug, 'inbox', loadNonce);
 								} else if (result.type === 'failure') {
@@ -166,7 +168,7 @@
 						<button
 							type="submit"
 							disabled={syncing}
-							title="Sincronizar reseñas desde Zernio"
+							title="Sincronizar reseñas desde tus redes"
 							class="inline-flex items-center gap-1 rounded-full border border-border bg-canvas px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
 						>
 							<RefreshCw class="size-3 {syncing ? 'animate-spin' : ''}" aria-hidden="true" />

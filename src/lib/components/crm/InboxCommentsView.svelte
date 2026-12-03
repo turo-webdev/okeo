@@ -206,9 +206,11 @@
 									const count =
 										(result.data as { syncedCount?: number } | undefined)?.syncedCount ?? 0;
 									syncNotice =
-										count > 0
-											? `${count} comentario(s) sincronizado(s).`
-											: 'Comentarios al día con Zernio.';
+										count === 1
+											? '1 comentario sincronizado.'
+											: count > 1
+												? `${count} comentarios sincronizados.`
+												: 'Comentarios al día.';
 									markWorkspaceViewsStale(orgSlug, ['inbox']);
 									await revalidateWorkspaceViewNow(userId, orgSlug, 'inbox', loadNonce);
 								} else if (result.type === 'failure') {
@@ -222,7 +224,7 @@
 						<button
 							type="submit"
 							disabled={syncing}
-							title="Sincronizar comentarios desde Zernio"
+							title="Sincronizar comentarios desde tus redes"
 							class="inline-flex items-center gap-1 rounded-full border border-border bg-canvas px-2.5 py-1 text-[11px] font-medium text-ink-secondary transition-colors hover:bg-surface hover:text-ink disabled:opacity-50"
 						>
 							<RefreshCw class="size-3 {syncing ? 'animate-spin' : ''}" aria-hidden="true" />

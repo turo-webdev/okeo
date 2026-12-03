@@ -703,7 +703,7 @@
 
 					<p class="rounded-xl bg-surface px-3.5 py-2.5 text-[11px] text-ink-secondary">
 						{#if zernioLive}
-							Esta campaña se lanzará en {formatPlatformLabel(platform)} a través de Zernio usando la cuenta publicitaria seleccionada y conservará la atribución completa hasta Inbox y Pipeline.
+							Esta campaña se lanzará en {formatPlatformLabel(platform)} desde Okeo usando la cuenta publicitaria seleccionada y conservará la atribución completa hasta Inbox y Pipeline.
 						{:else}
 							Esta campaña se registra en Okeo vinculada a su publicación de origen para rastrear conversaciones y oportunidades hasta Pipeline; no realiza cargos ni lanzamiento externo en plataformas publicitarias sin conexión activa.
 						{/if}

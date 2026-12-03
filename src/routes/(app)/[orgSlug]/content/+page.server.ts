@@ -228,7 +228,7 @@ export const actions: Actions = {
 					error:
 						err instanceof Error
 							? err.message
-							: 'No se pudo enviar la publicación a Zernio.'
+							: 'No se pudo enviar la publicación a tus redes.'
 				});
 			}
 		}
@@ -346,7 +346,7 @@ export const actions: Actions = {
 						error:
 							err instanceof Error
 								? err.message
-								: 'No se pudo enviar la publicación a Zernio.'
+								: 'No se pudo enviar la publicación a tus redes.'
 					});
 				}
 			} else if (existing.external_post_id && existing.status !== 'published') {
@@ -394,7 +394,7 @@ export const actions: Actions = {
 						error:
 							err instanceof Error
 								? err.message
-								: 'No se pudo actualizar la publicación en Zernio.'
+								: 'No se pudo actualizar la publicación.'
 					});
 				}
 			}
@@ -435,7 +435,7 @@ export const actions: Actions = {
 					error:
 						err instanceof Error
 							? err.message
-							: 'No se pudo eliminar la publicación en Zernio.'
+							: 'No se pudo eliminar la publicación.'
 				});
 			}
 		}
@@ -478,8 +478,13 @@ export const actions: Actions = {
 		}
 
 		try {
+			const channels = await listWorkspaceChannels(org.id, locals);
+			const liveSocialChannels = channels.filter(isLiveSocialChannel);
 			const remotePosts = await getChannelProvider().listPosts({
 				profileId: org.zernio_profile_id,
+				accountIds: liveSocialChannels.map((c) => c.external_account_id),
+				includeExternal: true,
+				timezone: org.timezone || 'America/Mexico_City',
 				limit: 50
 			});
 			const syncedCount = await upsertSyncedContentPosts(
@@ -494,7 +499,7 @@ export const actions: Actions = {
 				error:
 					err instanceof Error
 						? err.message
-						: 'No se pudieron sincronizar las publicaciones desde Zernio.'
+						: 'No se pudieron sincronizar las publicaciones.'
 			});
 		}
 	}

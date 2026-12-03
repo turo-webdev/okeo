@@ -253,9 +253,11 @@
 							contentFeedback = {
 								ok: true,
 								text:
-									count > 0
-										? `${count} publicaciones sincronizadas desde Zernio.`
-										: 'Calendario al día con Zernio.'
+									count === 1
+										? '1 publicación sincronizada desde tus redes.'
+										: count > 1
+											? `${count} publicaciones sincronizadas desde tus redes.`
+											: 'Calendario al día.'
 							};
 							await invalidate('app:content');
 						} else if (result.type === 'failure') {
@@ -263,7 +265,7 @@
 								ok: false,
 								text:
 									(result.data as { error?: string } | undefined)?.error ??
-									'No se pudo sincronizar con Zernio.'
+									'No se pudo sincronizar el calendario.'
 							};
 						}
 					};

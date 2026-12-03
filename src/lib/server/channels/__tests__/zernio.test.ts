@@ -732,6 +732,8 @@ describe('Multi-tenant Zernio repository behaviors', () => {
 		});
 
 		await expect(provider.deletePost('zpost_missing')).resolves.toBeUndefined();
+		deletePostSpy.mockRejectedValueOnce(new ZernioApiError('Invalid postId format', 400));
+		await expect(provider.deletePost('17987654321098765')).resolves.toBeUndefined();
 	});
 
 	it('maps ZernioChannelProvider and MockChannelProvider comment & review operations', async () => {
@@ -839,7 +841,7 @@ describe('Multi-tenant Zernio repository behaviors', () => {
 		expect(revReplyRes).toEqual({ replyId: 'zrev_reply_live_1' });
 	});
 
-	it('formats Zernio 429 rate-limit and 401 auth errors cleanly in Spanish', async () => {
+	it('formats Zernio 429 rate-limit and 401 auth errors cleanly in Spanish without leaking provider brand', async () => {
 		const listPosts429 = vi
 			.fn()
 			.mockRejectedValue(new ZernioApiError('Too many requests', 429));
@@ -847,9 +849,14 @@ describe('Multi-tenant Zernio repository behaviors', () => {
 			posts: { listPosts: listPosts429 }
 		} as unknown as Zernio);
 
-		await expect(provider429.listPosts({ profileId: 'prof_1' })).rejects.toThrow(
-			/límite de solicitudes \(429\)/
-		);
+		try {
+			await provider429.listPosts({ profileId: 'prof_1' });
+			expect.unreachable('Expected 429 error');
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			expect(msg).toMatch(/límite de solicitudes \(429\)/);
+			expect(msg).not.toMatch(/zernio/i);
+		}
 
 		const listPosts401 = vi
 			.fn()
@@ -858,9 +865,176 @@ describe('Multi-tenant Zernio repository behaviors', () => {
 			posts: { listPosts: listPosts401 }
 		} as unknown as Zernio);
 
-		await expect(provider401.listPosts({ profileId: 'prof_1' })).rejects.toThrow(
-			/Credenciales de Zernio inválidas/
-		);
+		try {
+			await provider401.listPosts({ profileId: 'prof_1' });
+			expect.unreachable('Expected 401 error');
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			expect(msg).toMatch(/Error de autenticación/);
+			expect(msg).not.toMatch(/zernio/i);
+		}
+	});
+
+	it('syncs native external social posts via syncExternalPosts + source=external and deduplicates against Zernio posts', async () => {
+		const listPostsSpy = vi.fn(async (opts?: { query?: Record<string, unknown> }) => {
+			const q = opts?.query ?? {};
+			if (q.source === 'external' && q.accountId === 'acc_ig_1') {
+				return {
+					data: {
+						posts: [
+							{
+								platform: 'instagram',
+								platformPostId: 'ig_native_already_via_zernio',
+								content: 'Ya publicado por Okeo',
+								publishedAt: '2026-12-01T10:00:00.000Z',
+								thumbnailUrl: 'https://cdn.example.com/dup.jpg'
+							},
+							{
+								platform: 'instagram',
+								platformPostId: 'ig_native_only_history',
+								content: 'Foto desde historial externo\nSegunda línea',
+								publishedAt: '2026-12-02T14:30:00.000Z',
+								thumbnailUrl: 'https://cdn.example.com/hist-thumb.jpg'
+							},
+							{
+								platform: 'instagram',
+								platformPostId: 'ig_collab_other_owner',
+								content: 'Collab ajeno',
+								isOwner: false,
+								publishedAt: '2026-12-02T16:00:00.000Z'
+							}
+						]
+					}
+				};
+			}
+			if (q.source === 'external' && q.accountId === 'acc_fb_1') {
+				return {
+					data: {
+						posts: [
+							{
+								platform: 'facebook',
+								platformPostId: 'fb_native_1',
+								content: 'Post nativo en Facebook',
+								publishedAt: '2026-12-03T09:00:00.000Z',
+								mediaItems: [{ url: 'https://cdn.example.com/fb-photo.jpg' }]
+							}
+						]
+					}
+				};
+			}
+			return {
+				data: {
+					posts: [
+						{
+							_id: 'zpost_1',
+							title: 'Post creado en Okeo',
+							content: 'Post creado en Okeo',
+							status: 'published',
+							publishedAt: '2026-12-01T10:00:00.000Z',
+							platforms: [
+								{
+									platform: 'instagram',
+									accountId: 'acc_ig_1',
+									platformPostId: 'ig_native_already_via_zernio',
+									publishedAt: '2026-12-01T10:05:00.000Z'
+								}
+							],
+							mediaItems: [{ url: 'https://cdn.example.com/okeo-post.jpg' }]
+						}
+					]
+				}
+			};
+		});
+
+		const syncExternalPostsSpy = vi.fn(async (opts?: { body?: { accountId?: string } }) => {
+			if (opts?.body?.accountId === 'acc_fb_1') {
+				throw new Error('sync-external temporarily unavailable');
+			}
+			return {
+				data: {
+					posts: [
+						{
+							platform: 'instagram',
+							platformPostId: 'ig_native_fresh_1',
+							content: 'Publicado directo en Instagram\nMás detalles',
+							publishedAt: '2026-12-03T08:15:00.000Z',
+							mediaType: 'video',
+							mediaProductType: 'REELS',
+							thumbnailUrl: 'https://cdn.example.com/reel-thumb.jpg',
+							mediaItems: [{ mediaUrl: 'https://cdn.example.com/reel.mp4' }]
+						}
+					]
+				}
+			};
+		});
+
+		const provider = new ZernioChannelProvider('zrn_test_key', {
+			posts: { listPosts: listPostsSpy },
+			analytics: { syncExternalPosts: syncExternalPostsSpy }
+		} as unknown as Zernio);
+
+		const results = await provider.listPosts({
+			profileId: 'prof_1',
+			accountIds: ['acc_ig_1', 'acc_fb_1', 'acc_mock_demo'],
+			includeExternal: true,
+			timezone: 'America/Mexico_City',
+			limit: 50
+		});
+
+		expect(syncExternalPostsSpy).toHaveBeenCalledTimes(2);
+		expect(syncExternalPostsSpy).toHaveBeenCalledWith({ body: { accountId: 'acc_ig_1' } });
+		expect(syncExternalPostsSpy).toHaveBeenCalledWith({ body: { accountId: 'acc_fb_1' } });
+
+		expect(listPostsSpy).toHaveBeenCalledWith({ query: { profileId: 'prof_1', limit: 50 } });
+		expect(listPostsSpy).toHaveBeenCalledWith({
+			query: { source: 'external', accountId: 'acc_ig_1', limit: 50 }
+		});
+		expect(listPostsSpy).toHaveBeenCalledWith({
+			query: { source: 'external', accountId: 'acc_fb_1', limit: 50 }
+		});
+
+		expect(results.map((p) => p.externalPostId)).toEqual([
+			'zpost_1',
+			'ig_native_fresh_1',
+			'ig_native_only_history',
+			'fb_native_1'
+		]);
+
+		expect(results[0]).toMatchObject({
+			externalPostId: 'zpost_1',
+			publishedAt: '2026-12-01T10:05:00.000Z'
+		});
+		expect(results[1]).toEqual({
+			externalPostId: 'ig_native_fresh_1',
+			title: 'Publicado directo en Instagram',
+			content: 'Publicado directo en Instagram\nMás detalles',
+			platform: 'instagram',
+			externalAccountId: 'acc_ig_1',
+			mediaUrls: ['https://cdn.example.com/reel.mp4'],
+			status: 'published',
+			scheduledAt: null,
+			publishedAt: '2026-12-03T08:15:00.000Z',
+			timezone: 'America/Mexico_City'
+		});
+		expect(results[2]).toEqual({
+			externalPostId: 'ig_native_only_history',
+			title: 'Foto desde historial externo',
+			content: 'Foto desde historial externo\nSegunda línea',
+			platform: 'instagram',
+			externalAccountId: 'acc_ig_1',
+			mediaUrls: ['https://cdn.example.com/hist-thumb.jpg'],
+			status: 'published',
+			scheduledAt: null,
+			publishedAt: '2026-12-02T14:30:00.000Z',
+			timezone: 'America/Mexico_City'
+		});
+		expect(results[3]).toMatchObject({
+			externalPostId: 'fb_native_1',
+			platform: 'facebook',
+			externalAccountId: 'acc_fb_1',
+			mediaUrls: ['https://cdn.example.com/fb-photo.jpg'],
+			status: 'published'
+		});
 	});
 
 	it('recognizes all 7 organic + 3 Ads platforms and routes OAuth and standalone Ads calls properly', async () => {

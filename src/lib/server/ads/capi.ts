@@ -497,7 +497,7 @@ export async function processCapiConversionJob(
 	if (!ctx.org.zernio_profile_id) {
 		await deps.markStatus(job.organizationId, job.conversionEventId, {
 			status: 'skipped',
-			errorDetail: 'El workspace no tiene un perfil de Zernio vinculado.'
+			errorDetail: 'El workspace no tiene un perfil de canales vinculado en Okeo.'
 		});
 		return { status: 'skipped', reason: 'missing_zernio_profile' };
 	}

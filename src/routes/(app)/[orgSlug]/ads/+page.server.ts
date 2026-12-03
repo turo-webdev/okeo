@@ -281,7 +281,7 @@ export const actions: Actions = {
 					error:
 						err instanceof Error
 							? err.message
-							: 'No se pudo lanzar la campaña en Zernio.'
+							: 'No se pudo lanzar la campaña.'
 				});
 			}
 		}
@@ -361,7 +361,7 @@ export const actions: Actions = {
 						error:
 							err instanceof Error
 								? err.message
-								: 'No se pudo actualizar el estado de la campaña en Zernio.'
+								: 'No se pudo actualizar el estado de la campaña.'
 					});
 				}
 			}
@@ -382,7 +382,7 @@ export const actions: Actions = {
 		const zernioLive = isZernioConfigured() && locals.authMode === 'supabase' && isUuid(org.id);
 		if (!zernioLive) {
 			return fail(422, {
-				error: 'La sincronización de campañas requiere un workspace real con Zernio conectado.'
+				error: 'La sincronización de campañas requiere un workspace con canales conectados en Okeo.'
 			});
 		}
 
@@ -619,7 +619,7 @@ export const actions: Actions = {
 		if (!existing.zernio_site_id) {
 			return fail(400, {
 				action: 'setTrackingCustomHostname',
-				error: 'Este sitio solo está configurado en modo píxel sin DNS. Activa Zernio Ads o recrea el sitio para usar subdominio 1st-party.'
+				error: 'Este sitio solo está configurado en modo píxel sin DNS. Activa la conexión publicitaria en Okeo o recrea el sitio para usar subdominio 1st-party.'
 			});
 		}
 

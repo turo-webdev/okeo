@@ -241,7 +241,7 @@
 								{/each}
 							</div>
 							<p class="text-[11px] leading-snug text-ink-secondary">
-								Seleccionados: {selectedPauseChannelIds.length}/{channelsToPauseCount}. Se pausarán sin borrar tu historial y se desconectarán de Zernio tras 3 días si no vuelves a subir tu plan.
+								Seleccionados: {selectedPauseChannelIds.length}/{channelsToPauseCount}. Se pausarán sin borrar tu historial y se desconectarán de Okeo tras 3 días si no vuelves a subir tu plan.
 							</p>
 						</div>
 					{/if}

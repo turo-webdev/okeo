@@ -303,7 +303,7 @@ export const actions: Actions = {
 						error:
 							err instanceof Error
 								? err.message
-								: 'No se pudo publicar la respuesta al comentario en Zernio'
+								: 'No se pudo publicar la respuesta al comentario'
 					});
 				}
 			}
@@ -385,7 +385,7 @@ export const actions: Actions = {
 						error:
 							err instanceof Error
 								? err.message
-								: 'No se pudo enviar el DM desde el comentario en Zernio'
+								: 'No se pudo enviar el DM desde el comentario'
 					});
 				}
 			}
@@ -456,7 +456,7 @@ export const actions: Actions = {
 						error:
 							err instanceof Error
 								? err.message
-								: 'No se pudo publicar la respuesta del review en Zernio'
+								: 'No se pudo publicar la respuesta a la reseña'
 					});
 				}
 			}
@@ -499,7 +499,7 @@ export const actions: Actions = {
 				error:
 					err instanceof Error
 						? err.message
-						: 'No se pudieron sincronizar comentarios desde Zernio'
+						: 'No se pudieron sincronizar los comentarios'
 			});
 		}
 	},
@@ -523,7 +523,7 @@ export const actions: Actions = {
 				error:
 					err instanceof Error
 						? err.message
-						: 'No se pudieron sincronizar reseñas desde Zernio'
+						: 'No se pudieron sincronizar las reseñas'
 			});
 		}
 	},

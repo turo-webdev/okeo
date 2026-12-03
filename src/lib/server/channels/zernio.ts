@@ -138,6 +138,10 @@ function mapZernioAdPlatformToDomain(raw: unknown): AdCampaignPlatform {
 	return 'instagram';
 }
 
+function sanitizeProviderBrand(message: string): string {
+	return message.replace(/\bZernio\b/gi, 'Okeo');
+}
+
 function formatZernioError(err: unknown, fallback: string): string {
 	if (err instanceof ZernioApiError) {
 		if (err.isRateLimited()) {
@@ -147,11 +151,11 @@ function formatZernioError(err: unknown, fallback: string): string {
 					? Math.max(1, Math.ceil((resetAt.getTime() - Date.now()) / 1000))
 					: null;
 			return waitSeconds !== null
-				? `Zernio alcanzó temporalmente el límite de solicitudes (429). Intenta de nuevo en ${waitSeconds}s.`
-				: 'Zernio alcanzó temporalmente el límite de solicitudes (429). Intenta de nuevo en unos segundos.';
+				? `Okeo alcanzó temporalmente el límite de solicitudes (429). Intenta de nuevo en ${waitSeconds}s.`
+				: 'Okeo alcanzó temporalmente el límite de solicitudes (429). Intenta de nuevo en unos segundos.';
 		}
 		if (err.isAuthError()) {
-			return 'Credenciales de Zernio inválidas o expiradas. Revisa ZERNIO_API_KEY.';
+			return 'Error de autenticación con el servicio de canales de Okeo. Contacta a soporte o reconecta tu canal.';
 		}
 		const platformMsg =
 			isRecord(err.platformError) && typeof err.platformError.message === 'string'
@@ -163,14 +167,149 @@ function formatZernioError(err: unknown, fallback: string): string {
 				: typeof err.body?.message === 'string'
 					? err.body.message
 					: undefined;
-		return platformMsg || bodyMsg || err.message || fallback;
+		return sanitizeProviderBrand(platformMsg || bodyMsg || err.message || fallback);
 	}
 	if (isRecord(err)) {
-		if (typeof err.error === 'string' && err.error.trim()) return err.error.trim();
-		if (typeof err.message === 'string' && err.message.trim()) return err.message.trim();
+		if (typeof err.error === 'string' && err.error.trim()) {
+			return sanitizeProviderBrand(err.error.trim());
+		}
+		if (typeof err.message === 'string' && err.message.trim()) {
+			return sanitizeProviderBrand(err.message.trim());
+		}
 	}
-	if (err instanceof Error && err.message.trim()) return err.message;
-	return fallback;
+	if (err instanceof Error && err.message.trim()) return sanitizeProviderBrand(err.message);
+	return sanitizeProviderBrand(fallback);
+}
+
+const SUPPORTED_POST_PLATFORMS = new Set<ContentPlatform>([
+	'instagram',
+	'facebook',
+	'tiktok',
+	'youtube',
+	'linkedin',
+	'googlebusiness'
+]);
+
+function firstValidHttpUrl(...candidates: unknown[]): string | null {
+	for (const candidate of candidates) {
+		if (typeof candidate === 'string') {
+			const trimmed = candidate.trim();
+			if (/^https?:\/\/[^\s]+$/i.test(trimmed)) {
+				return trimmed;
+			}
+		}
+	}
+	return null;
+}
+
+function mapExternalSyncedPost(
+	raw: unknown,
+	accountId: string,
+	fallbackTimezone: string,
+	knownZernioPostIds: Set<string>,
+	knownPlatformPostIds: Set<string>,
+	seenExternalIds: Set<string>
+): ExternalPostSummary | null {
+	if (!isRecord(raw) || raw.isOwner === false) return null;
+
+	let resolvedPlatform: ContentPlatform | null = null;
+	if (typeof raw.platform === 'string') {
+		const normalized = raw.platform.toLowerCase();
+		if (SUPPORTED_POST_PLATFORMS.has(normalized as ContentPlatform)) {
+			resolvedPlatform = normalized as ContentPlatform;
+		}
+	}
+	const rawPlatforms = Array.isArray(raw.platforms) ? raw.platforms : [];
+	if (!resolvedPlatform) {
+		for (const target of rawPlatforms) {
+			if (!isRecord(target) || typeof target.platform !== 'string') continue;
+			const normalized = target.platform.toLowerCase();
+			if (SUPPORTED_POST_PLATFORMS.has(normalized as ContentPlatform)) {
+				resolvedPlatform = normalized as ContentPlatform;
+				break;
+			}
+		}
+	}
+	if (!resolvedPlatform) return null;
+
+	let nativePostId = '';
+	if (typeof raw.platformPostId === 'string' && raw.platformPostId.trim()) {
+		nativePostId = raw.platformPostId.trim();
+	}
+	if (!nativePostId) {
+		for (const target of rawPlatforms) {
+			if (isRecord(target) && typeof target.platformPostId === 'string' && target.platformPostId.trim()) {
+				nativePostId = target.platformPostId.trim();
+				break;
+			}
+		}
+	}
+	if (!nativePostId && typeof raw.id === 'string' && raw.id.trim()) {
+		nativePostId = raw.id.trim();
+	}
+	if (!nativePostId && typeof raw._id === 'string' && raw._id.trim()) {
+		nativePostId = raw._id.trim();
+	}
+	if (!nativePostId) return null;
+
+	if (
+		knownPlatformPostIds.has(nativePostId) ||
+		(typeof raw._id === 'string' && knownZernioPostIds.has(raw._id)) ||
+		seenExternalIds.has(nativePostId)
+	) {
+		return null;
+	}
+	seenExternalIds.add(nativePostId);
+
+	const mediaUrls: string[] = [];
+	if (Array.isArray(raw.mediaItems)) {
+		for (const item of raw.mediaItems) {
+			if (!isRecord(item)) continue;
+			const url = firstValidHttpUrl(item.url, item.mediaUrl, item.thumbnailUrl);
+			if (url) mediaUrls.push(url);
+		}
+	}
+	if (mediaUrls.length === 0) {
+		const thumb = firstValidHttpUrl(raw.thumbnailUrl);
+		if (thumb) mediaUrls.push(thumb);
+	}
+
+	const content = typeof raw.content === 'string' ? raw.content : '';
+	const firstLine = content
+		.split('\n')
+		.map((l) => l.trim())
+		.find(Boolean)
+		?.slice(0, 80);
+	const productFallback =
+		raw.mediaProductType === 'REELS'
+			? 'Reel publicado'
+			: raw.mediaProductType === 'STORY'
+				? 'Historia publicada'
+				: 'Publicación sincronizada';
+	const title =
+		(typeof raw.title === 'string' && raw.title.trim()) || firstLine || productFallback;
+
+	const status = raw.status ? mapZernioPostStatus(raw.status) : 'published';
+	const publishedAt =
+		(typeof raw.publishedAt === 'string' && raw.publishedAt) ||
+		(typeof raw.updatedAt === 'string' && raw.updatedAt) ||
+		(typeof raw.createdAt === 'string' && raw.createdAt) ||
+		null;
+	const timezone =
+		(typeof raw.timezone === 'string' && raw.timezone.trim()) || fallbackTimezone;
+
+	return {
+		externalPostId: nativePostId,
+		title,
+		content,
+		platform: resolvedPlatform,
+		externalAccountId: accountId,
+		mediaUrls,
+		status,
+		scheduledAt: null,
+		publishedAt,
+		timezone
+	};
 }
 
 function mapZernioPostStatus(
@@ -683,7 +822,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			});
 			const data = res.data;
 			if (!data?.uploadUrl || !data?.publicUrl) {
-				throw new Error(formatZernioError(res.error, 'Zernio no devolvió URLs para subir el archivo'));
+				throw new Error(formatZernioError(res.error, 'No se obtuvieron URLs para subir el archivo'));
 			}
 			return {
 				uploadUrl: data.uploadUrl,
@@ -692,7 +831,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 				expiresIn: data.expiresIn
 			};
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo obtener la URL de subida en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo obtener la URL de subida'));
 		}
 	}
 
@@ -740,11 +879,11 @@ export class ZernioChannelProvider implements ChannelProvider {
 				| undefined;
 			const post = payload?.post;
 			if (!post?._id) {
-				throw new Error(formatZernioError(res.error ?? payload, 'Zernio no creó la publicación'));
+				throw new Error(formatZernioError(res.error ?? payload, 'No se pudo crear la publicación'));
 			}
 			const mappedStatus = mapZernioPostStatus(post.status ?? params.status);
 			if (mappedStatus === 'failed' && params.status !== 'draft') {
-				throw new Error(payload?.error || 'La plataforma rechazó la publicación en Zernio');
+				throw new Error(sanitizeProviderBrand(payload?.error || 'La plataforma rechazó la publicación'));
 			}
 			return {
 				externalPostId: post._id,
@@ -754,7 +893,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 				warnings: payload?.warnings
 			};
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo crear la publicación en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo crear la publicación'));
 		}
 	}
 
@@ -809,7 +948,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 				| undefined;
 			const post = payload?.post;
 			if (!post?._id) {
-				throw new Error(formatZernioError(res.error ?? payload, 'Zernio no actualizó la publicación'));
+				throw new Error(formatZernioError(res.error ?? payload, 'No se pudo actualizar la publicación'));
 			}
 			const mappedStatus = mapZernioPostStatus(post.status ?? params.status);
 			return {
@@ -820,7 +959,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 				warnings: payload?.warnings
 			};
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo actualizar la publicación en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo actualizar la publicación'));
 		}
 	}
 
@@ -837,18 +976,22 @@ export class ZernioChannelProvider implements ChannelProvider {
 				path: { postId: externalPostId }
 			});
 		} catch (err) {
-			if (err instanceof ZernioApiError && err.isNotFound()) {
+			if (err instanceof ZernioApiError && (err.isNotFound() || err.statusCode === 400)) {
 				return;
 			}
-			throw new Error(formatZernioError(err, 'No se pudo eliminar la publicación en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo eliminar la publicación'));
 		}
 	}
 
 	async listPosts(params: {
 		profileId?: string;
 		accountId?: string;
+		accountIds?: string[];
+		includeExternal?: boolean;
+		timezone?: string;
 		limit?: number;
 	}): Promise<ExternalPostSummary[]> {
+		const fallbackTimezone = params.timezone ?? 'America/Mexico_City';
 		try {
 			const res = await this.client.posts.listPosts({
 				query: {
@@ -863,27 +1006,34 @@ export class ZernioChannelProvider implements ChannelProvider {
 				content?: string | null;
 				status?: string;
 				scheduledFor?: string;
+				publishedAt?: string;
 				updatedAt?: string;
 				createdAt?: string;
 				timezone?: string;
-				platforms?: Array<{ platform?: string; accountId?: unknown }>;
+				platforms?: Array<{
+					platform?: string;
+					accountId?: unknown;
+					platformPostId?: string;
+					publishedAt?: string;
+				}>;
 				mediaItems?: Array<{ url?: string }>;
 			}>;
 			const out: ExternalPostSummary[] = [];
-			const supportedPostPlatforms = new Set<ContentPlatform>([
-				'instagram',
-				'facebook',
-				'tiktok',
-				'youtube',
-				'linkedin',
-				'googlebusiness'
-			]);
+			const knownZernioPostIds = new Set<string>();
+			const knownPlatformPostIds = new Set<string>();
+
 			for (const post of posts) {
 				if (!post._id) continue;
+				knownZernioPostIds.add(post._id);
+				for (const t of post.platforms ?? []) {
+					if (typeof t.platformPostId === 'string' && t.platformPostId.trim()) {
+						knownPlatformPostIds.add(t.platformPostId.trim());
+					}
+				}
 				const socialTarget = (post.platforms ?? []).find(
 					(t) =>
 						typeof t.platform === 'string' &&
-						supportedPostPlatforms.has(t.platform as ContentPlatform)
+						SUPPORTED_POST_PLATFORMS.has(t.platform as ContentPlatform)
 				);
 				if (!socialTarget || typeof socialTarget.platform !== 'string') {
 					continue;
@@ -913,13 +1063,92 @@ export class ZernioChannelProvider implements ChannelProvider {
 					mediaUrls,
 					status,
 					scheduledAt: post.scheduledFor ?? null,
-					publishedAt: status === 'published' ? (post.updatedAt ?? post.createdAt ?? null) : null,
-					timezone: post.timezone ?? 'America/Mexico_City'
+					publishedAt:
+						status === 'published'
+							? (socialTarget.publishedAt ??
+								post.publishedAt ??
+								post.updatedAt ??
+								post.createdAt ??
+								null)
+							: null,
+					timezone: post.timezone ?? fallbackTimezone
 				});
 			}
+
+			if (params.includeExternal) {
+				const rawAccountIds = params.accountIds ?? (params.accountId ? [params.accountId] : []);
+				const targetAccountIds = Array.from(
+					new Set(
+						rawAccountIds
+							.map((id) => id.trim())
+							.filter((id) => Boolean(id) && !isMockExternalAccountId(id))
+					)
+				);
+
+				if (targetAccountIds.length > 0) {
+					const settled = await Promise.allSettled(
+						targetAccountIds.map(async (accountId) => {
+							let syncedExternalPosts: unknown[] = [];
+							let listedExternalPosts: unknown[] = [];
+
+							if (this.client.analytics?.syncExternalPosts) {
+								try {
+									const syncRes = await this.client.analytics.syncExternalPosts({
+										body: { accountId }
+									});
+									if (Array.isArray(syncRes.data?.posts)) {
+										syncedExternalPosts = syncRes.data.posts;
+									}
+								} catch {
+									// Best-effort refresh; still fall back to cached external posts listing
+								}
+							}
+
+							try {
+								const extRes = await this.client.posts.listPosts({
+									query: {
+										source: 'external',
+										accountId,
+										limit: params.limit ?? 50
+									}
+								});
+								if (Array.isArray(extRes.data?.posts)) {
+									listedExternalPosts = extRes.data.posts;
+								}
+							} catch {
+								// Ignore unsupported or failing account external listing
+							}
+
+							return {
+								accountId,
+								items: [...syncedExternalPosts, ...listedExternalPosts]
+							};
+						})
+					);
+
+					const seenExternalIds = new Set<string>();
+					for (const result of settled) {
+						if (result.status !== 'fulfilled') continue;
+						for (const rawItem of result.value.items) {
+							const mapped = mapExternalSyncedPost(
+								rawItem,
+								result.value.accountId,
+								fallbackTimezone,
+								knownZernioPostIds,
+								knownPlatformPostIds,
+								seenExternalIds
+							);
+							if (mapped) {
+								out.push(mapped);
+							}
+						}
+					}
+				}
+			}
+
 			return out;
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudieron consultar las publicaciones en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudieron consultar las publicaciones'));
 		}
 	}
 
@@ -950,7 +1179,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			}
 			return out;
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudieron consultar las cuentas publicitarias en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudieron consultar las cuentas publicitarias'));
 		}
 	}
 
@@ -999,7 +1228,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			const ad = payload?.ad;
 			const externalCampaignId = ad?.platformCampaignId || ad?._id;
 			if (!externalCampaignId) {
-				throw new Error(formatZernioError(res.error ?? payload, 'Zernio no devolvió el ID de la campaña'));
+				throw new Error(formatZernioError(res.error ?? payload, 'No se recibió el ID de la campaña'));
 			}
 			return {
 				externalCampaignId,
@@ -1010,7 +1239,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 				warnings: payload?.warnings
 			};
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo lanzar la campaña desde la publicación en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo lanzar la campaña desde la publicación'));
 		}
 	}
 
@@ -1064,7 +1293,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			const ad = payload?.ad;
 			const externalCampaignId = ad?.platformCampaignId || ad?._id;
 			if (!externalCampaignId) {
-				throw new Error(formatZernioError(res.error ?? payload, 'Zernio no devolvió el ID de la campaña'));
+				throw new Error(formatZernioError(res.error ?? payload, 'No se recibió el ID de la campaña'));
 			}
 			return {
 				externalCampaignId,
@@ -1074,7 +1303,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 				reviewStatus: ad?.reviewStatus ?? null
 			};
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo crear la campaña en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo crear la campaña'));
 		}
 	}
 
@@ -1098,7 +1327,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			const nextStatus = res.data?.status === 'paused' ? 'paused' : 'active';
 			return { status: nextStatus };
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo actualizar el estado de la campaña en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo actualizar el estado de la campaña'));
 		}
 	}
 
@@ -1150,7 +1379,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			}
 			return out;
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudieron consultar las campañas de Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudieron consultar las campañas'));
 		}
 	}
 
@@ -1177,7 +1406,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 				res.data?.data?.commentId ?? `cmt_reply_${Date.now()}`;
 			return { replyCommentId };
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo publicar la respuesta al comentario en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo publicar la respuesta al comentario'));
 		}
 	}
 
@@ -1254,7 +1483,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			}
 			return out;
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudieron consultar automatizaciones en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudieron consultar automatizaciones'));
 		}
 	}
 
@@ -1287,7 +1516,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			});
 			const a = res.data?.automation;
 			if (!a?.id) {
-				throw new Error(formatZernioError(res.error, 'Zernio no devolvió el ID de la automatización'));
+				throw new Error(formatZernioError(res.error, 'No se recibió el ID de la automatización'));
 			}
 			return {
 				externalAutomationId: a.id,
@@ -1304,7 +1533,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 				triggeredCount: 0
 			};
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo crear la automatización de comentarios en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo crear la automatización de comentarios'));
 		}
 	}
 
@@ -1327,7 +1556,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 				isActive: Boolean(res.data?.automation?.isActive ?? input.isActive ?? true)
 			};
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo actualizar la automatización en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo actualizar la automatización'));
 		}
 	}
 
@@ -1338,7 +1567,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			});
 		} catch (err) {
 			if (err instanceof ZernioApiError && err.isNotFound()) return;
-			throw new Error(formatZernioError(err, 'No se pudo eliminar la automatización en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo eliminar la automatización'));
 		}
 	}
 
@@ -1402,7 +1631,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			});
 			const tpl = res.data?.template;
 			if (!tpl?.name) {
-				throw new Error(formatZernioError(res.error, 'Zernio no devolvió la plantilla creada'));
+				throw new Error(formatZernioError(res.error, 'No se recibió la plantilla creada'));
 			}
 			const matches = cleanBody.match(/\{\{\s*\d+\s*\}\}/g) ?? [];
 			return {
@@ -1512,7 +1741,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			}
 			return merged;
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudieron consultar los comentarios en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudieron consultar los comentarios'));
 		}
 	}
 
@@ -1550,7 +1779,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			}
 			return out;
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudieron consultar los reviews en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudieron consultar los reviews'));
 		}
 	}
 
@@ -1574,7 +1803,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			const replyId = res.data?.reply?.id ?? `rev_reply_${Date.now()}`;
 			return { replyId };
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo publicar la respuesta al review en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo publicar la respuesta al review'));
 		}
 	}
 
@@ -1639,7 +1868,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 				}))
 			};
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo enviar evento de conversión a Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo enviar evento de conversión'));
 		}
 	}
 
@@ -1657,7 +1886,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			if (res.error) throw res.error;
 			return mapZernioTrackingSite(res.data?.site);
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo crear el sitio de tracking en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo crear el sitio de tracking'));
 		}
 	}
 
@@ -1669,7 +1898,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			if (res.error) throw res.error;
 			return mapZernioTrackingSite(res.data?.site);
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo consultar el sitio de tracking en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo consultar el sitio de tracking'));
 		}
 	}
 
@@ -1686,7 +1915,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			if (res.error) throw res.error;
 			return mapZernioTrackingSite(res.data?.site);
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo actualizar el dominio de tracking en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo actualizar el dominio de tracking'));
 		}
 	}
 
@@ -1697,7 +1926,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			});
 			if (res.error) throw res.error;
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo eliminar el sitio de tracking en Zernio'));
+			throw new Error(formatZernioError(err, 'No se pudo eliminar el sitio de tracking'));
 		}
 	}
 
@@ -1715,7 +1944,7 @@ export class ZernioChannelProvider implements ChannelProvider {
 			if (res.error) throw res.error;
 			const authUrl = res.data?.authUrl;
 			if (!authUrl) {
-				throw new Error('Zernio no devolvió URL de autorización de Stripe.');
+				throw new Error('Okeo no devolvió URL de autorización de Stripe.');
 			}
 			return { authUrl };
 		} catch (err) {
@@ -1758,7 +1987,7 @@ function mapZernioTrackingSite(
 		| undefined
 ): ExternalTrackingSite {
 	if (!site?.id) {
-		throw new Error('Respuesta inválida de Zernio al consultar el sitio de tracking');
+		throw new Error('Respuesta inválida al consultar el sitio de tracking');
 	}
 	return {
 		id: site.id,

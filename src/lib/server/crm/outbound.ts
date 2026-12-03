@@ -99,7 +99,7 @@ export async function deliverManualMessage(
 		externalMessageId = sent.externalMessageId;
 	} catch (err) {
 		const detail =
-			err instanceof Error ? err.message : 'No se pudo entregar el mensaje por Zernio.';
+			err instanceof Error ? err.message : 'No se pudo entregar el mensaje en el canal.';
 		throw new OutboundDeliveryError(502, 'CHANNEL_SEND_FAILED', detail);
 	}
 
@@ -175,7 +175,7 @@ export async function deliverWhatsAppTemplateMessage(
 		const detail =
 			err instanceof Error
 				? err.message
-				: 'No se pudo enviar la plantilla de WhatsApp por Zernio.';
+				: 'No se pudo enviar la plantilla de WhatsApp.';
 		throw new OutboundDeliveryError(502, 'CHANNEL_SEND_FAILED', detail);
 	}
 

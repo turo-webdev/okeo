@@ -538,6 +538,9 @@ export interface ChannelProvider {
 	listPosts(params: {
 		profileId?: string;
 		accountId?: string;
+		accountIds?: string[];
+		includeExternal?: boolean;
+		timezone?: string;
 		limit?: number;
 	}): Promise<ExternalPostSummary[]>;
 	listAdAccounts(params: {
