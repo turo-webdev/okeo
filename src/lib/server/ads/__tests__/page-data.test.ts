@@ -108,3 +108,15 @@ describe('Ads memory backend contract', () => {
 		expect(await getAdsPageData('org_wunderside')).toEqual(results);
 	});
 });
+
+it.each(['campaigns', 'results'] as const)('loads the %s overview without contact details or configuration bodies', async (tab) => {
+	const { client, requests } = database();
+	const data = await pgGetAdsPageData(client, orgA, tab, true);
+	expect(requests.map(url => url.pathname.split('/').at(-1)).sort()).toEqual(['ad_campaigns', 'content_posts', 'conversations', 'deals', 'ad_capi_destinations'].sort());
+	expect(requests.find(url => url.pathname.endsWith('ad_capi_destinations'))?.searchParams.get('select')).toBe('id');
+	expect(data.contacts).toEqual([]);
+	expect(data.stages).toEqual([]);
+	expect(data.capiDestinations).toEqual([]);
+	expect(data.trackingSites).toEqual([]);
+	expect(requests.every(url => url.searchParams.get('organization_id') === `eq.${orgA}`)).toBe(true);
+});

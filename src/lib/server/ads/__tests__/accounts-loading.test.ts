@@ -72,7 +72,7 @@ describe('Ads page loads', () => {
 			locals: locals(), depends: vi.fn()
 		} as unknown as Parameters<typeof load>[0]);
 		expect(result).toMatchObject({ activeTab: tab, campaigns: [] });
-		expect(mocks.getAdsPageData).toHaveBeenCalledExactlyOnceWith(org.id, expect.anything(), tab);
+		expect(mocks.getAdsPageData).toHaveBeenCalledExactlyOnceWith(org.id, expect.anything(), tab, true);
 		expect(mocks.listAdAccounts).not.toHaveBeenCalled();
 		expect(mocks.listWorkspaceChannels).not.toHaveBeenCalled();
 	});
@@ -84,7 +84,7 @@ describe('Ads page loads', () => {
 			locals: locals(), depends: vi.fn()
 		} as unknown as Parameters<typeof load>[0]);
 		expect(result).toMatchObject({ activeTab: 'campaigns' });
-		expect(mocks.getAdsPageData).toHaveBeenCalledExactlyOnceWith(org.id, expect.anything(), 'campaigns');
+		expect(mocks.getAdsPageData).toHaveBeenCalledExactlyOnceWith(org.id, expect.anything(), 'campaigns', true);
 	});
 
 	it('does not read Ads data when the layout denies workspace access', async () => {

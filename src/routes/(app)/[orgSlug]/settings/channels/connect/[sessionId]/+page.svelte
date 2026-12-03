@@ -1,4 +1,5 @@
 <script lang="ts">
+import { CHANNEL_PLAN_LABEL } from '$lib/constants/plans';
 	import { enhance } from '$app/forms';
 	import { markWorkspaceViewsStale } from '$lib/client/workspace-cache';
 	import BrandLogo from '$lib/components/shared/BrandLogo.svelte';
@@ -373,7 +374,7 @@
 							Suscripción requerida
 						</h1>
 						<p class="mt-2 text-sm leading-relaxed text-ink-secondary">
-							Activa tu plan ($9 USD/canal/mes) en Configuración → Plan antes de completar la conexión de este canal.
+							Activa tu plan ({CHANNEL_PLAN_LABEL}) en Configuración → Plan antes de completar la conexión de este canal.
 						</p>
 						<a
 							href="/{currentOrg.slug}/settings?panel=plan"

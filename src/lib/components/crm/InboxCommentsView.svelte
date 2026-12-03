@@ -1,7 +1,9 @@
 <script lang="ts">
+	import InboxPager from './InboxPager.svelte';
 	import { enhance } from '$app/forms';
+	import { revalidateInboxPage as revalidateWorkspaceViewNow } from '$lib/client/inbox-data';
 	import type { Snippet } from 'svelte';
-	import { markWorkspaceViewsStale, revalidateWorkspaceViewNow } from '$lib/client/workspace-cache';
+	import { markWorkspaceViewsStale } from '$lib/client/workspace-cache';
 	import EmptyState from '$lib/components/shared/EmptyState.svelte';
 	import ModalDialog from '$lib/components/ui/ModalDialog.svelte';
 	import ChannelIcon from '$lib/components/shared/ChannelIcon.svelte';
@@ -9,6 +11,9 @@
 	import { ArrowLeft, Check, MessageSquare, RefreshCw, Send } from 'lucide-svelte';
 
 	interface Props {
+		offset?: number;
+		hasMore?: boolean;
+		onPageChange?: (offset: number) => void;
 		orgId: string;
 		orgSlug: string;
 		userId: string;
@@ -21,6 +26,7 @@
 	}
 
 	let {
+		offset = 0, hasMore = false, onPageChange = () => {},
 		orgId,
 		orgSlug,
 		userId,
@@ -308,7 +314,8 @@
 				</ul>
 			{/if}
 		</div>
-	</section>
+	<InboxPager {offset} {hasMore} onChange={onPageChange} />
+</section>
 
 	<!-- Columna 2: Detalle del comentario -->
 	<section

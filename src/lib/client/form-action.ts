@@ -1,3 +1,5 @@
+import { deserialize } from '$app/forms';
+
 export interface FormActionResult {
 	ok: boolean;
 	type?: string;
@@ -15,16 +17,17 @@ export async function postFormAction(
 ): Promise<FormActionResult> {
 	const res = await fetchFn(url, {
 		method: 'POST',
-		headers: { 'x-sveltekit-action': 'true' },
+		headers: { 'x-sveltekit-action': 'true', accept: 'application/json' },
 		body
 	});
-	let payload: { type?: string; data?: unknown } | undefined;
 	try {
-		payload = (await res.json()) as { type?: string; data?: unknown };
+		const payload = deserialize(await res.text());
+		return {
+			ok: res.ok && payload.type === 'success',
+			type: payload.type,
+			data: payload.type === 'success' || payload.type === 'failure' ? payload.data : undefined
+		};
 	} catch {
-		payload = undefined;
+		return { ok: false };
 	}
-	const type = payload?.type;
-	const ok = res.ok && type !== 'failure' && type !== 'error';
-	return { ok, type, data: payload?.data };
 }

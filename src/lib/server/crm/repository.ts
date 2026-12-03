@@ -299,7 +299,8 @@ export async function getContactsPageData(organizationId: string, ctx?: RepoCont
 export async function getContactDetailPageData(
 	organizationId: string,
 	contactId: string,
-	ctx?: RepoContext
+	ctx?: RepoContext,
+    page?: { offset: number; limit: number }
 ) {
 	const db = resolveDbForOrg(organizationId, ctx);
 	if (db) {
@@ -307,19 +308,24 @@ export async function getContactDetailPageData(
 			db,
 			organizationId,
 			contactId,
-			getWorkspaceMembersCached(db, organizationId, ctx)
+			getWorkspaceMembersCached(db, organizationId, ctx), page
 		);
 	}
 	const snapshot = requireMem().getWorkspaceSnapshot(organizationId);
 	if (!snapshot) return null;
 	const contact = snapshot.contacts.find((c) => c.id === contactId);
 	if (!contact) return null;
+    const offset = page?.offset ?? 0; const limit = page?.limit ?? 1000;
+    const allNotes = snapshot.notes.filter(n => n.contact_id === contact.id).sort((a,b) => b.created_at.localeCompare(a.created_at) || b.id-a.id);
+    const allDeals = snapshot.deals.filter(d => d.contact_id === contact.id).sort((a,b) => a.position-b.position || a.id.localeCompare(b.id));
 	return {
+        hasMoreContext: Math.max(allNotes.length, allDeals.length) > offset + limit,
+        nextContextOffset: offset + limit,
 		contact,
 		identities: snapshot.identities.filter((i) => i.contact_id === contact.id),
-		deals: snapshot.deals.filter((d) => d.contact_id === contact.id),
+		deals: allDeals.slice(offset, offset + limit),
 		stages: snapshot.stages,
-		notes: snapshot.notes.filter((n) => n.contact_id === contact.id),
+		notes: allNotes.slice(offset, offset + limit),
 		conversation: snapshot.conversations.find((c) => c.contact_id === contact.id) ?? null,
 		timelineEvents: snapshot.timelineEvents.filter((e) => e.contact_id === contact.id),
 		members: snapshot.members
@@ -486,22 +492,24 @@ export async function getContentPageData(organizationId: string, ctx?: RepoConte
 export async function getAdsPageData(
 	organizationId: string,
 	ctx?: RepoContext,
-	tab: AdsPageTab = 'results'
+	tab: AdsPageTab = 'results',
+	lazy = false
 ) {
 	const db = resolveDbForOrg(organizationId, ctx);
 	if (db) {
-		return pg.pgGetAdsPageData(db, organizationId, tab);
+		return pg.pgGetAdsPageData(db, organizationId, tab, lazy);
 	}
-	const includeResults = tab === 'results';
+	const includeResults = !lazy && tab === 'results';
 	const snapshot = requireMem().getWorkspaceSnapshot(organizationId);
 	return {
+		activeCapiDestinationCount: requireMem().listAdCapiDestinations(organizationId).filter((item) => item.is_active).length,
 		campaigns: snapshot?.adCampaigns ?? [],
 		posts: snapshot?.contentPosts ?? [],
 		conversations: snapshot?.conversations ?? [],
-		contacts: snapshot?.contacts ?? [],
+		contacts: lazy ? [] : snapshot?.contacts ?? [],
 		deals: snapshot?.deals ?? [],
-		stages: snapshot?.stages ?? [],
-		capiDestinations: requireMem().listAdCapiDestinations(organizationId),
+		stages: lazy ? [] : snapshot?.stages ?? [],
+		capiDestinations: lazy ? [] : requireMem().listAdCapiDestinations(organizationId),
 		conversionEvents: includeResults ? requireMem().listAdConversionEvents(organizationId, 20) : [],
 		trackingSites: includeResults ? requireMem().listAdTrackingSites(organizationId) : [],
 		salesSources: includeResults ? requireMem().listAdSalesSources(organizationId) : []
@@ -627,7 +635,7 @@ export async function getChannelById(
 export async function getConversationMessagesPage(
 	organizationId: string,
 	conversationId: string,
-	opts: { beforeId?: number; limit?: number } = {},
+	opts: { beforeId?: number; afterId?: number; limit?: number } = {},
 	ctx?: RepoContext
 ) {
 	const db = resolveDbForOrg(organizationId, ctx);

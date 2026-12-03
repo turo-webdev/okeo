@@ -1,50 +1,30 @@
 import type { Json } from '$lib/types/database.types';
 import type { KnowledgeDocument } from '$lib/types/domain';
 import { GEMINI_EMBEDDING_MODEL } from '$lib/server/ai/client';
-import { embedKnowledgeChunks, KNOWLEDGE_CHUNK_CHARS, KNOWLEDGE_CHUNK_OVERLAP, MAX_DOCUMENT_EMBEDDINGS } from '$lib/server/ai/knowledge-index';
+import { buildKnowledgeIndex, embedKnowledgeChunks, recordKnowledgeEmbeddingUsage, MAX_DOCUMENT_EMBEDDINGS } from '$lib/server/ai/knowledge-index';
 import { ingestKnowledgeSource, reingestKnowledgeFileOrUrl, type KnowledgeUploadedFile } from '$lib/server/ai/knowledge-ingest';
-import { chunkKnowledgeText, formatPgVector, validateSafeExternalUrl } from '$lib/server/ai/rag';
-import { recordAiUsageLedger } from '$lib/server/ai/usage';
+import { formatPgVector, validateSafeExternalUrl } from '$lib/server/ai/rag';
 import { TRIAL_KB_DOCUMENT_LIMIT } from '$lib/server/billing/plans';
 import { deletePrivateStorageFile } from '$lib/server/storage';
 import { isUuid, mapKnowledgeDoc, type DbClient } from './shared';
 
 async function syncKnowledgeChunksWithEmbeddings(
-	supabase: DbClient,
-	organizationId: string,
-	documentId: string,
-	content: string
-): Promise<void> {
-	const chunks = chunkKnowledgeText(content, KNOWLEDGE_CHUNK_CHARS, KNOWLEDGE_CHUNK_OVERLAP);
-	if (chunks.length === 0) return;
+    supabase: DbClient, organizationId: string, documentId: string, content: string, expectedUpdatedAt: string
+): Promise<KnowledgeDocument> {
+    const rows = await buildKnowledgeIndex(organizationId, content);
+    const { data, error } = await supabase.rpc('replace_knowledge_index_rpc', {
+        p_org_id: organizationId, p_document_id: documentId, p_expected_updated_at: expectedUpdatedAt,
+        p_chunks: rows as Json
+    });
+    if (error || !data) throw new Error(error?.message ?? 'No se pudo guardar el índice de conocimiento.');
+    return mapKnowledgeDoc(data as unknown as Parameters<typeof mapKnowledgeDoc>[0]);
+}
 
-	const embeddingResults = await embedKnowledgeChunks(chunks);
-
-	let totalEmbedTokens = 0;
-	const rows = chunks.map((chunk, idx) => {
-		const emb = idx < embeddingResults.length ? embeddingResults[idx] : null;
-		if (emb) totalEmbedTokens += emb.inputTokens;
-		return {
-			organization_id: organizationId,
-			document_id: documentId,
-			content: chunk,
-			embedding: emb ? formatPgVector(emb.values) : null
-		};
-	});
-
-	const { error: insChunkErr } = await supabase.from('knowledge_chunks').insert(rows);
-	if (insChunkErr) throw new Error(insChunkErr.message);
-
-	if (totalEmbedTokens > 0) {
-		await recordAiUsageLedger({
-			organizationId,
-			action: 'embed',
-			billableUnits: 0,
-			model: GEMINI_EMBEDDING_MODEL,
-			inputTokens: totalEmbedTokens,
-			outputTokens: 0
-		});
-	}
+async function markIndexError(supabase: DbClient, organizationId: string, documentId: string, expectedUpdatedAt: string, failure: unknown) {
+    const detail = failure instanceof Error ? failure.message : 'No se pudo indexar la fuente.';
+    const result = await supabase.from('knowledge_documents').update({ status: 'error', error_detail: detail.slice(0, 300) })
+        .eq('organization_id', organizationId).eq('id', documentId).eq('updated_at', expectedUpdatedAt);
+    if (result.error) console.warn('[knowledge.index] No se pudo registrar el estado de error.');
 }
 
 export async function pgBackfillKnowledgeDocumentEmbeddings(
@@ -62,10 +42,12 @@ export async function pgBackfillKnowledgeDocumentEmbeddings(
 			.order('id', { ascending: true })
 			.limit(MAX_DOCUMENT_EMBEDDINGS);
 
-		if (fetchErr) return;
+		if (fetchErr) throw new Error(fetchErr.message);
 
 		if (!existingChunks || existingChunks.length === 0) {
-			await syncKnowledgeChunksWithEmbeddings(supabase, organizationId, documentId, content);
+			const doc = await supabase.from('knowledge_documents').select('updated_at').eq('organization_id', organizationId).eq('id', documentId).single();
+            if (doc.error || !doc.data) throw new Error('No se pudo leer la fuente.');
+            await syncKnowledgeChunksWithEmbeddings(supabase, organizationId, documentId, content, doc.data.updated_at);
 			return;
 		}
 		const { data: missing, error: missingError } = await supabase.from('knowledge_chunks')
@@ -89,23 +71,15 @@ export async function pgBackfillKnowledgeDocumentEmbeddings(
 						.from('knowledge_chunks')
 						.update({ embedding: formatPgVector(emb.values) })
 						.eq('id', targetChunks[i].id)
-						.eq('organization_id', organizationId)
+						.eq('organization_id', organizationId).is('embedding', null)
+                .then(({ error }) => { if (error) throw new Error(error.message); })
 				)
 			);
 		}
 		if (updates.length > 0) {
 			await Promise.all(updates);
 		}
-		if (totalEmbedTokens > 0) {
-			await recordAiUsageLedger({
-				organizationId,
-				action: 'embed',
-				billableUnits: 0,
-				model: GEMINI_EMBEDDING_MODEL,
-				inputTokens: totalEmbedTokens,
-				outputTokens: 0
-			});
-		}
+		await recordKnowledgeEmbeddingUsage(organizationId, totalEmbedTokens);
 	} catch (err) {
 		console.warn(
 			'[pgBackfillKnowledgeDocumentEmbeddings] Continuando solo con FTS:',
@@ -169,22 +143,19 @@ export async function pgAddKnowledgeDocument(
 			storage_path: ingested.storagePath,
 			content_preview: ingested.contentPreview,
 			embedding_model: GEMINI_EMBEDDING_MODEL,
-			status: 'ready'
+			status: 'processing'
 		})
 		.select('*')
 		.single();
 	if (error || !docRow) throw new Error(error?.message ?? 'No se pudo guardar el documento');
 
-	if (ingested.fullText) {
-		await syncKnowledgeChunksWithEmbeddings(
-			supabase,
-			params.organizationId,
-			docRow.id,
-			ingested.fullText
-		);
-	}
+    try {
+        return await syncKnowledgeChunksWithEmbeddings(supabase, params.organizationId, docRow.id, ingested.fullText, docRow.updated_at);
+    } catch (failure) {
+        await markIndexError(supabase, params.organizationId, docRow.id, docRow.updated_at, failure);
+        throw failure;
+    }
 
-	return mapKnowledgeDoc(docRow);
 }
 
 export async function pgUpdateKnowledgeDocument(
@@ -227,7 +198,7 @@ export async function pgUpdateKnowledgeDocument(
 			title: trimmedTitle,
 			content_preview: trimmedContent,
 			source_url: sourceUrl,
-			status: 'ready',
+			status: contentChanged ? 'processing' : existing.status,
 			error_detail: null
 		})
 		.eq('id', params.documentId)
@@ -238,24 +209,13 @@ export async function pgUpdateKnowledgeDocument(
 		throw new Error(updateErr?.message ?? 'No se pudo actualizar la fuente');
 	}
 
-	if (contentChanged) {
-	const { error: delChunksErr } = await supabase
-		.from('knowledge_chunks')
-		.delete()
-		.eq('organization_id', params.organizationId)
-		.eq('document_id', params.documentId);
-	if (delChunksErr) throw new Error(delChunksErr.message);
-
-	await syncKnowledgeChunksWithEmbeddings(
-		supabase,
-		params.organizationId,
-		params.documentId,
-		trimmedContent
-	);
-
-	}
-
-	return mapKnowledgeDoc(updatedRow);
+    if (!contentChanged) return mapKnowledgeDoc(updatedRow);
+    try {
+        return await syncKnowledgeChunksWithEmbeddings(supabase, params.organizationId, params.documentId, trimmedContent, updatedRow.updated_at);
+    } catch (failure) {
+        await markIndexError(supabase, params.organizationId, params.documentId, updatedRow.updated_at, failure);
+        throw failure;
+    }
 }
 
 export async function pgDeleteKnowledgeDocument(
@@ -312,7 +272,7 @@ export async function pgRetryKnowledgeDocument(
 			.update({
 				content_preview: reingested.contentPreview,
 				embedding_model: reingested.embeddingModel,
-				status: 'ready',
+				status: 'processing',
 				error_detail: null
 			})
 			.eq('id', documentId)
@@ -323,28 +283,20 @@ export async function pgRetryKnowledgeDocument(
 			throw new Error(updateErr?.message ?? 'No se pudo actualizar la fuente');
 		}
 
-		const { error: delChunksErr } = await supabase
-			.from('knowledge_chunks')
-			.delete()
-			.eq('organization_id', organizationId)
-			.eq('document_id', documentId);
-		if (delChunksErr) throw new Error(delChunksErr.message);
+        try {
+            return await syncKnowledgeChunksWithEmbeddings(supabase, organizationId, documentId, reingested.fullText, updatedRow.updated_at);
+        } catch (failure) {
+            await markIndexError(supabase, organizationId, documentId, updatedRow.updated_at, failure);
+            throw failure;
+        }
 
-		await syncKnowledgeChunksWithEmbeddings(
-			supabase,
-			organizationId,
-			documentId,
-			reingested.fullText
-		);
-
-		return mapKnowledgeDoc(updatedRow);
 	} catch (err) {
 		const detail = err instanceof Error ? err.message : 'Error al reintentar indexación';
 		await supabase
 			.from('knowledge_documents')
 			.update({ status: 'error', error_detail: detail.slice(0, 300) })
 			.eq('id', documentId)
-			.eq('organization_id', organizationId);
+			.eq('organization_id', organizationId).eq('updated_at', existing.updated_at);
 		throw err instanceof Error ? err : new Error(detail);
 	}
 }

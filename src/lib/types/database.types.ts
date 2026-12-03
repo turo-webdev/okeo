@@ -423,6 +423,13 @@ export type Database = {
             referencedRelation: "organizations"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "ai_credit_purchases_usage_period_id_fkey"
+            columns: ["usage_period_id"]
+            isOneToOne: false
+            referencedRelation: "org_usage_periods"
+            referencedColumns: ["id"]
+          },
         ]
       }
       ai_settings: {
@@ -2306,6 +2313,13 @@ export type Database = {
         }
         Relationships: [
           {
+            foreignKeyName: "workspace_events_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
             foreignKeyName: "workspace_events_organization_id_fkey"
             columns: ["organization_id"]
             isOneToOne: false
@@ -2351,6 +2365,10 @@ export type Database = {
           reason: string
         }[]
       }
+      claim_ads_sync_lease_rpc: {
+        Args: { p_force?: boolean; p_org_id: string }
+        Returns: Json
+      }
       consume_ai_quota_rpc: {
         Args: { p_action?: string; p_org_id: string }
         Returns: {
@@ -2380,6 +2398,30 @@ export type Database = {
           usage_period_id: number
         }[]
       }
+      finish_ads_sync_lease_rpc: {
+        Args: { p_lease_id: string; p_org_id: string; p_success: boolean }
+        Returns: boolean
+      }
+      get_ai_roi_metrics_rpc: { Args: { p_org_id: string }; Returns: Json }
+      get_inbox_list_rpc: {
+        Args: {
+          p_ad_id?: string
+          p_filter?: string
+          p_limit?: number
+          p_offset?: number
+          p_org_id: string
+          p_platform?: string
+          p_query?: string
+          p_view?: string
+        }
+        Returns: Json
+      }
+      list_ads_sync_targets_rpc: {
+        Args: { p_limit?: number }
+        Returns: {
+          organization_id: string
+        }[]
+      }
       release_conversation_ai_lease_rpc: {
         Args: {
           p_conversation_id: string
@@ -2387,6 +2429,19 @@ export type Database = {
           p_processed_message_id?: number
         }
         Returns: undefined
+      }
+      renew_ads_sync_lease_rpc: {
+        Args: { p_lease_id: string; p_org_id: string }
+        Returns: boolean
+      }
+      replace_knowledge_index_rpc: {
+        Args: {
+          p_chunks: Json
+          p_document_id: string
+          p_expected_updated_at: string
+          p_org_id: string
+        }
+        Returns: Json
       }
       search_knowledge_hybrid_rpc: {
         Args: {

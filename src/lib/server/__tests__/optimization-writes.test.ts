@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Database } from '$lib/types/database.types';
 import { pgUpsertSyncedAdCampaigns, pgUpsertSyncedContentPosts } from '../crm/pg/content-ads';
 import { pgSendManualMessage } from '../crm/pg/inbox';
-import { readAllPages } from '../crm/ai-roi';
+import { readAllPages } from '../crm/pg/pagination';
 
 const org = '11111111-1111-4111-8111-111111111111';
 const campaign = { externalCampaignId: 'ext-ad', externalAccountId: 'account', adAccountId: 'ads-account', name: 'Campaign', platform: 'instagram' as const, status: 'active' as const, currency: 'MXN', dailyBudgetCents: 2000, metrics: { spend: 10, lastSyncedAt: 'new' } };

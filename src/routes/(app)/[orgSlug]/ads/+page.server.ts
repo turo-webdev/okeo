@@ -62,7 +62,7 @@ export const load: PageServerLoad = async ({ parent, url, locals, depends }) => 
 	const zernioLive =
 		isZernioConfigured() && locals.authMode === 'supabase' && isUuid(parentData.org.id);
 
-	const adsData = await getAdsPageData(parentData.org.id, locals, activeTab);
+	const adsData = await getAdsPageData(parentData.org.id, locals, activeTab, true);
 
 	return {
 		denied: false as const,
@@ -74,6 +74,7 @@ export const load: PageServerLoad = async ({ parent, url, locals, depends }) => 
 		initialCompose: url.searchParams.get('compose') === '1',
 		initialPostId: url.searchParams.get('postId') || null,
 		initialCampaignId: url.searchParams.get('campaignId') || null,
+		activeCapiDestinationCount: adsData.activeCapiDestinationCount,
 		campaigns: adsData.campaigns,
 		posts: adsData.posts,
 		conversations: adsData.conversations,
@@ -368,17 +369,23 @@ export const actions: Actions = {
 			});
 		}
 
-		const result = await syncOrgAdCampaigns({
+		let result: Awaited<ReturnType<typeof syncOrgAdCampaigns>>;
+		try {
+			result = await syncOrgAdCampaigns({
+			organizationId: org.id, force: true,
 			channels: liveChannels,
 			upsertCampaigns: (campaigns) =>
 				upsertSyncedAdCampaigns(org.id, user.id, campaigns, locals)
 		});
+		} catch {
+			return fail(503, { error: 'No se pudo completar la sincronización. Intenta nuevamente.' });
+		}
 
 		if (result.syncedCount === 0 && result.errors.length > 0) {
 			return fail(502, { error: result.errors[0] });
 		}
 
-		return { ok: true, action: 'syncAds', syncedCount: result.syncedCount };
+		return { ok: true, action: 'syncAds', syncedCount: result.syncedCount, skipped: result.skipped, warnings: result.errors.length };
 	},
 
 	deleteCampaign: async ({ request, params, locals }) => {

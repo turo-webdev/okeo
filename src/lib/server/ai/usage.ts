@@ -1,3 +1,4 @@
+import { INCLUDED_AI_REPLIES_PER_CHANNEL } from '$lib/constants/plans';
 import { isUuid } from '$lib/server/ids';
 import { logEvent } from '$lib/server/observability';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
@@ -102,7 +103,7 @@ export async function consumeAiQuota(params: {
 	// Fallback determinista para entorno demo/tests sin UUID ni Supabase
 	const existing = localDemoUsage.get(params.organizationId) ?? {
 		usedAiReplies: 0,
-		includedAiReplies: 1000,
+		includedAiReplies: INCLUDED_AI_REPLIES_PER_CHANNEL,
 		bonusAiReplies: 0,
 		overageAiReplies: 0,
 		draftCount: 0,
@@ -391,7 +392,7 @@ export async function creditAiBonusReplies(params: {
 	localCreditedSessions.add(params.stripeSessionId);
 	const existing = localDemoUsage.get(params.organizationId) ?? {
 		usedAiReplies: 0,
-		includedAiReplies: 1000,
+		includedAiReplies: INCLUDED_AI_REPLIES_PER_CHANNEL,
 		bonusAiReplies: 0,
 		overageAiReplies: 0,
 		draftCount: 0,

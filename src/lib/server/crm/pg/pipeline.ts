@@ -108,9 +108,11 @@ export async function pgGetContactDetailPageData(
 	supabase: DbClient,
 	organizationId: string,
 	contactId: string,
-	membersPromise: Promise<OrganizationMember[]>
+	membersPromise: Promise<OrganizationMember[]>,
+    page?: { offset: number; limit: number }
 ) {
 	if (!isUuid(organizationId) || !isUuid(contactId)) return null;
+    const offset = page?.offset ?? 0; const limit = page?.limit ?? 1000;
 
 	const [members, contactRes, identitiesRes, dealsRes, stagesRes, notesRes, convsRes] =
 		await Promise.all([
@@ -131,7 +133,7 @@ export async function pgGetContactDetailPageData(
 				.select('*')
 				.eq('organization_id', organizationId)
 				.eq('contact_id', contactId)
-				.order('position', { ascending: true }),
+				.order('position', { ascending: true }).order('id').range(offset, offset + limit),
 			supabase
 				.from('pipeline_stages')
 				.select('*')
@@ -142,7 +144,7 @@ export async function pgGetContactDetailPageData(
 				.select('*')
 				.eq('organization_id', organizationId)
 				.eq('contact_id', contactId)
-				.order('created_at', { ascending: false }),
+				.order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + limit),
 			supabase
 				.from('conversations')
 				.select('*')
@@ -154,16 +156,30 @@ export async function pgGetContactDetailPageData(
 
 	if (contactRes.error || !contactRes.data) return null;
 
+	for (const response of [identitiesRes, dealsRes, stagesRes, notesRes, convsRes]) {
+        if (response.error) throw new Error('No se pudo cargar el contexto del contacto.');
+    }
 	const profileNames = buildProfileNameMap(members);
 	const contact = mapContact(contactRes.data);
 	const identities = (identitiesRes.data ?? []).map(mapIdentity);
-	const deals = (dealsRes.data ?? []).map(mapDeal);
+	const deals = (dealsRes.data ?? []).slice(0, limit).map(mapDeal);
 	const stages = (stagesRes.data ?? []).map(mapStage);
-	const notes = (notesRes.data ?? []).map((n) => mapNoteRow(n, profileNames));
+	if (page) {
+		const openStages = stages.filter(stage => !stage.is_terminal).map(stage => stage.id);
+		if (openStages.length) {
+			const active = await supabase.from('deals').select('*').eq('organization_id', organizationId).eq('contact_id', contactId)
+				.in('stage_id', openStages).order('position').order('id').limit(1).maybeSingle();
+			if (active.error) throw new Error('No se pudo cargar la oportunidad activa.');
+			if (active.data && !deals.some(deal => deal.id === active.data!.id)) deals.push(mapDeal(active.data));
+		}
+	}
+	const notes = (notesRes.data ?? []).slice(0, limit).map((n) => mapNoteRow(n, profileNames));
 	const conversations = (convsRes.data ?? []).map(mapConversation);
 	const timelineEvents = buildTimelineEvents(organizationId, conversations, deals);
 
 	return {
+        hasMoreContext: (dealsRes.data?.length ?? 0) > limit || (notesRes.data?.length ?? 0) > limit,
+        nextContextOffset: offset + limit,
 		contact,
 		identities,
 		deals,

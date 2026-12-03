@@ -1,14 +1,15 @@
+import { getContentViewData } from '$lib/server/crm/content-context';
+import { contentWindow } from '$lib/utils/content-window';
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { isLiveSocialChannel } from '$lib/utils/channel-capabilities';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
 import { materializeContentMediaUrlsForExternal } from '$lib/server/content-media';
-import { requireMemberForAction } from '$lib/server/crm/actions';
+import { parseOrgFormData, requireMemberForAction } from '$lib/server/crm/actions';
 import {
 	createContentPost,
 	deleteContentPost,
 	deleteMediaAsset,
-	getContentPageData,
 	getContentPostById,
 	isUuid,
 	listWorkspaceChannels,
@@ -50,7 +51,8 @@ export const load: PageServerLoad = async ({ parent, url, locals, depends }) => 
 		rawTab === 'drafts' || rawTab === 'media' ? rawTab : 'calendar';
 
 	const channels = parentData.channels;
-	const contentData = await getContentPageData(parentData.org.id, locals);
+	const calendarWindow = contentWindow(url.searchParams.get('anchor'), url.searchParams.get('calendarView') === 'week' ? 'week' : 'month', parentData.org.timezone);
+	const contentData = await getContentViewData(parentData.org.id, { tab: activeTab, ...calendarWindow, postId: url.searchParams.get('postId') }, locals);
 	const zernioLive =
 		isZernioConfigured() && locals.authMode === 'supabase' && isUuid(parentData.org.id);
 
@@ -65,11 +67,11 @@ export const load: PageServerLoad = async ({ parent, url, locals, depends }) => 
 		initialMedia: url.searchParams.get('media') || null,
 		initialPostId: url.searchParams.get('postId') || null,
 		initialDay: url.searchParams.get('day') || null,
+		calendarWindow,
+		draftCount: contentData.draftCount,
+		legacyPostMedia: contentData.legacyPostMedia,
 		posts: contentData.posts,
 		mediaAssets: contentData.mediaAssets,
-		campaigns: contentData.campaigns,
-		conversations: contentData.conversations,
-		deals: contentData.deals,
 		channels
 	};
 };
@@ -148,7 +150,7 @@ export const actions: Actions = {
 	createPost: async ({ request, params, locals }) => {
 		const { user, org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
 		const fd = await request.formData();
-		const parsed = createContentPostSchema.safeParse({
+		const parsed = parseOrgFormData(org.id, createContentPostSchema, {
 			organizationId: fd.get('organizationId'),
 			title: fd.get('title'),
 			caption: fd.get('caption') ?? '',
@@ -159,13 +161,7 @@ export const actions: Actions = {
 			scheduledAt: fd.get('scheduledAt') ? String(fd.get('scheduledAt')) : null,
 			timezone: fd.get('timezone') || org.timezone || 'America/Mexico_City'
 		});
-		if (!parsed.success || parsed.data.organizationId !== org.id) {
-			return fail(400, {
-				error: parsed.success
-					? 'Organización inválida'
-					: parsed.error.issues[0]?.message ?? 'Revisa los datos de la publicación'
-			});
-		}
+		if (!parsed.ok) return parsed.failure;
 
 		const zernioLive = isZernioConfigured() && locals.authMode === 'supabase' && isUuid(org.id);
 		let externalPostId: string | null = null;
@@ -233,7 +229,7 @@ export const actions: Actions = {
 	updatePost: async ({ request, params, locals }) => {
 		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
 		const fd = await request.formData();
-		const parsed = updateContentPostSchema.safeParse({
+		const parsed = parseOrgFormData(org.id, updateContentPostSchema, {
 			organizationId: fd.get('organizationId'),
 			postId: fd.get('postId'),
 			title: fd.get('title') ?? undefined,
@@ -252,13 +248,7 @@ export const actions: Actions = {
 				: undefined,
 			timezone: fd.get('timezone') ? String(fd.get('timezone')) : undefined
 		});
-		if (!parsed.success || parsed.data.organizationId !== org.id) {
-			return fail(400, {
-				error: parsed.success
-					? 'Organización inválida'
-					: parsed.error.issues[0]?.message ?? 'No se pudo actualizar la publicación'
-			});
-		}
+		if (!parsed.ok) return parsed.failure;
 
 		const existing = await getContentPostById(org.id, parsed.data.postId, locals);
 		if (!existing) {
@@ -399,13 +389,11 @@ export const actions: Actions = {
 	deletePost: async ({ request, params, locals }) => {
 		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
 		const fd = await request.formData();
-		const parsed = deleteContentPostSchema.safeParse({
+		const parsed = parseOrgFormData(org.id, deleteContentPostSchema, {
 			organizationId: fd.get('organizationId'),
 			postId: fd.get('postId')
 		});
-		if (!parsed.success || parsed.data.organizationId !== org.id) {
-			return fail(400, { error: 'Publicación inválida' });
-		}
+		if (!parsed.ok) return parsed.failure;
 
 		const existing = await getContentPostById(org.id, parsed.data.postId, locals);
 		const zernioLive = isZernioConfigured() && locals.authMode === 'supabase' && isUuid(org.id);
@@ -429,16 +417,11 @@ export const actions: Actions = {
 	deleteMediaAsset: async ({ request, params, locals }) => {
 		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
 		const fd = await request.formData();
-		const parsed = deleteMediaAssetSchema.safeParse({
+		const parsed = parseOrgFormData(org.id, deleteMediaAssetSchema, {
 			organizationId: String(fd.get('organizationId') ?? ''),
 			assetId: String(fd.get('assetId') ?? '')
 		});
-		if (!parsed.success) {
-			return fail(400, { error: parsed.error.issues[0]?.message ?? 'Datos inválidos' });
-		}
-		if (parsed.data.organizationId !== org.id) {
-			return fail(403, { error: 'Sin permisos en este workspace' });
-		}
+		if (!parsed.ok) return parsed.failure;
 
 		try {
 			await deleteMediaAsset(parsed.data, locals);

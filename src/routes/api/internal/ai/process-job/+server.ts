@@ -9,6 +9,7 @@ const processJobSchema = z.object({
 	organizationId: z.string().min(1),
 	conversationId: z.string().min(1),
 	messageId: z.coerce.number().int().positive(),
+	queuedAt: z.string().datetime().optional(),
 	rawAttachments: z
 		.array(
 			z.object({

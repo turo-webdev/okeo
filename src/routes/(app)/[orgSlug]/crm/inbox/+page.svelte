@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
+	import { clearInboxListCache, revalidateInboxPage } from '$lib/client/inbox-data';
+	import { createInboxThreadState } from '$lib/client/inbox-thread-state.svelte';
 	import { postFormAction } from '$lib/client/form-action';
 	import {
 		markWorkspaceViewsStale,
-		patchWorkspaceConversation,
-		revalidateWorkspaceViewNow
+		patchWorkspaceConversation
 	} from '$lib/client/workspace-cache';
 	import InboxCommentsView from '$lib/components/crm/InboxCommentsView.svelte';
 	import InboxComposer from '$lib/components/crm/InboxComposer.svelte';
@@ -67,6 +68,55 @@
 	let pendingAttachmentPreview = $state<string | null>(null);
 	let localAttachmentUrls = $state<Record<string, string>>({});
 
+	const threadState = createInboxThreadState({
+		onLoaded(payload) {
+			const id = payload.conversation.id;
+			historyMetaByConv = { ...historyMetaByConv, [id]: { hasMore: payload.hasMoreMessages, nextBeforeId: payload.nextBeforeId, loaded: true, loading: false } };
+		},
+		onMessages(id, messages) {
+			const merged = new Map((extraMessagesByConv[id] ?? []).map((message) => [message.id, message]));
+			for (const message of messages) merged.set(message.id, message);
+			extraMessagesByConv = { ...extraMessagesByConv, [id]: [...merged.values()] };
+		},
+		onMessageError(message) { inboxActionError = message; }
+	});
+	let threadPayload = $derived(threadState.payload);
+	let threadLoading = $derived(threadState.loading);
+	let threadError = $derived(threadState.error);
+	let threadRetry = $state(0);
+	const refreshThread = threadState.load;
+	let inboxOrgId = $derived(data.denied ? '' : data.org.id);
+	let inboxOrgSlug = $derived(data.denied ? '' : data.org.slug);
+	let inboxRevision = $derived(data.denied ? '' : data.loadNonce);
+	let thread = $derived(threadPayload?.conversation.id === selectedConvId ? threadPayload : null);
+	let threadView = $derived({
+		messages: thread?.messages ?? data.messages ?? [], notes: thread?.notes ?? data.notes ?? [],
+		identities: thread?.identities ?? data.identities ?? [], deals: thread?.deals ?? data.deals ?? [],
+		stages: thread?.stages ?? data.stages ?? [], timelineEvents: thread?.timelineEvents ?? data.timelineEvents ?? []
+	});
+
+	$effect(() => {
+		if (!inboxOrgSlug) { threadState.clear(); return; }
+		if (activeStream !== 'messages' || !selectedConvId) return;
+		threadRetry; inboxRevision;
+		const controller = new AbortController();
+		void refreshThread(inboxOrgSlug, selectedConvId, controller.signal);
+		return () => controller.abort();
+	});
+
+	async function revalidateWorkspaceViewNow(userId: string, slug: string, view: string, nonce: string) {
+		await revalidateInboxPage(userId, slug, view, nonce);
+		if (!data.denied && activeStream === 'messages' && selectedConvId) await refreshThread(slug, selectedConvId);
+	}
+
+	async function refreshMessages() {
+		if (data.denied || !thread) return;
+		const id = thread.conversation.id;
+		const known = [...thread.messages, ...(extraMessagesByConv[id] ?? [])].sort((a, b) => a.id - b.id);
+		const afterId = Math.max(0, (known.slice(-40)[0]?.id ?? 1) - 1);
+		return threadState.refreshMessages(data.org.slug, id, afterId);
+	}
+
 	let requestAccessOpen = $state(false);
 	let createDealOpen = $state(false);
 	let correctAiModal = $state<{
@@ -125,6 +175,7 @@
 		adFilterId = data.adFilterId ?? null;
 		if (data.org.id !== activeInboxOrgId) {
 			activeInboxOrgId = data.org.id;
+			threadState.clear();
 			optimisticConvPatches = {};
 			optimisticMessages = [];
 			optimisticNotes = [];
@@ -143,7 +194,7 @@
 				}
 			}
 		}
-		if (!selectedConvId || !data.conversations.some((c) => c.id === selectedConvId)) {
+		if (data.hasExplicitChatParam || !selectedConvId || !data.conversations.some((c) => c.id === selectedConvId)) {
 			selectedConvId = data.activeConversationId;
 		}
 		if (data.hasExplicitChatParam) {
@@ -155,49 +206,82 @@
 	let canManage = $derived(!data.denied && hasMinRole(data.effectiveRole, 'admin'));
 
 	let openCommentsCount = $derived(
-		data.denied ? 0 : data.comments.filter((c) => c.status === 'open').length
+		data.denied ? 0 : data.openCommentsCount
 	);
 	let unansweredReviewsCount = $derived(
-		data.denied ? 0 : data.reviews.filter((r) => r.reply_status === 'unanswered').length
+		data.denied ? 0 : data.unansweredReviewsCount
 	);
 
 	$effect(() => {
-		if (data.denied) return;
+		if (!inboxOrgId) return;
 		return subscribeOrgRealtime({
-			organizationId: data.org.id,
-			tables: ['conversations', 'messages', 'connected_channels', 'public_comments', 'reviews'],
-			onStatusChange: (connected) => {
-				realtimeConnected = connected;
-			},
-			onChange: () => {
-				void revalidateWorkspaceViewNow(data.user.id, data.org.slug, 'inbox', data.loadNonce);
+			organizationId: inboxOrgId,
+			tables: ['conversations', 'messages', 'connected_channels', 'public_comments', 'reviews', 'contacts', 'contact_notes', 'deals'],
+			onStatusChange: (connected) => { realtimeConnected = connected; },
+			onChange: (change) => {
+				if (data.denied) return;
+				const catchup = change.tables.length === 0;
+				const contextChanged = catchup || change.rows.some((row) =>
+					['contacts', 'contact_notes', 'deals'].includes(row.table)
+					&& (row.contactId === activeContact?.id || row.id === activeContact?.id));
+				if (activeStream === 'messages' && selectedConvId) {
+					if (contextChanged) void refreshThread(data.org.slug, selectedConvId);
+					else if (change.rows.some((row) => row.table === 'messages' && (!row.conversationId || row.conversationId === selectedConvId))) void refreshMessages();
+				}
+				clearInboxListCache();
+				void invalidate(`app:view:${data.org.slug}:inbox`);
 			}
 		});
 	});
 
 	$effect(() => {
-		if (data.denied || typeof window === 'undefined' || typeof document === 'undefined') return;
-		const userId = data.user.id;
-		const orgSlug = data.org.slug;
-		const loadNonce = data.loadNonce;
+		if (!inboxOrgSlug || typeof window === 'undefined') return;
+		const slug = inboxOrgSlug;
 		const timer = window.setInterval(() => {
-			if (document.visibilityState === 'visible' && !realtimeConnected) {
-				void revalidateWorkspaceViewNow(userId, orgSlug, 'inbox', loadNonce);
+			if (document.visibilityState !== 'visible' || !navigator.onLine || realtimeConnected || data.denied) return;
+			void revalidateInboxPage(data.user.id, slug);
+			if (activeStream === 'messages' && selectedConvId) {
+				if (Date.now() - threadState.lastRefresh > 60_000) void refreshThread(slug, selectedConvId);
+				else void refreshMessages();
 			}
 		}, 15_000);
 		return () => window.clearInterval(timer);
 	});
 
-	let contactsById = $derived(new Map(data.denied ? [] : data.contacts.map((c) => [c.id, c])));
-	let stagesById = $derived(new Map(data.denied ? [] : data.stages.map((s) => [s.id, s])));
+	let lastListQuery = '';
+	$effect(() => {
+		if (data.denied || data.listQuery === lastListQuery) return;
+		lastListQuery = data.listQuery;
+		searchQuery = data.initialSearch;
+		viewFilter = data.initialFilter as InboxViewFilter;
+		channelFilter = data.initialPlatform as 'all' | Platform;
+	});
+
+	function navigateList(offset = 0) {
+		if (data.denied) return;
+		const query = new URLSearchParams(data.listQuery);
+		query.set('view', activeStream); query.set('offset', String(offset)); query.delete('chat');
+		query.set('q', searchQuery.trim().slice(0, 120)); query.set('filter', viewFilter); query.set('platform', channelFilter);
+		void goto(`/${data.org.slug}/crm/inbox?${query}`, { replaceState: true, noScroll: true, keepFocus: true });
+	}
+
+	$effect(() => {
+		if (data.denied || activeStream !== 'messages') return;
+		if (searchQuery.trim() === data.initialSearch.trim() && viewFilter === data.initialFilter && channelFilter === data.initialPlatform) return;
+		const timer = setTimeout(() => navigateList(), 300);
+		return () => clearTimeout(timer);
+	});
+
+	let contactsById = $derived(new Map(data.denied ? [] : [...data.contacts, ...(thread ? [thread.contact] : [])].map((c) => [c.id, c])));
+	let stagesById = $derived(new Map(data.denied ? [] : threadView.stages.map((s) => [s.id, s])));
 	let membersById = $derived(new Map(data.denied ? [] : data.members.map((m) => [m.user_id, m])));
-	let postsById = $derived(new Map(data.denied ? [] : data.posts.map((p) => [p.id, p])));
-	let campaignsById = $derived(new Map(data.denied ? [] : data.campaigns.map((c) => [c.id, c])));
+	let postsById = $derived(new Map(data.denied ? [] : [...data.posts, ...(thread?.posts ?? [])].map((p) => [p.id, p])));
+	let campaignsById = $derived(new Map(data.denied ? [] : [...data.campaigns, ...(thread?.campaigns ?? [])].map((c) => [c.id, c])));
 
 	$effect(() => {
 		if (data.denied) return;
-		const persistedMsgs = data.messages;
-		const persistedNotes = data.notes;
+		const persistedMsgs = threadView.messages;
+		const persistedNotes = threadView.notes;
 		untrack(() => {
 			if (optimisticMessages.length > 0) {
 				const remaining = optimisticMessages.filter((om) => {
@@ -254,8 +338,8 @@
 			orgSlug: data.org.slug,
 			activeChannelsCount: data.channels.filter((c) => c.status === 'active').length,
 			knowledgeDocsCount: data.knowledgeDocsCount ?? 0,
-			postsCount: data.posts.length,
-			conversationsCount: effectiveConversations.length,
+			postsCount: data.postsCount,
+			conversationsCount: data.conversationsCount,
 			canManage,
 			canAct
 		});
@@ -273,7 +357,7 @@
 
 			if (q) {
 				const contact = contactsById.get(conv.contact_id);
-				const hay = `${contact?.name ?? ''} ${contact?.company ?? ''} ${conv.last_message_preview}`.toLowerCase();
+				const hay = `${contact?.name ?? ''} ${contact?.company ?? ''} ${contact?.email ?? ''} ${contact?.phone ?? ''} ${conv.last_message_preview}`.toLowerCase();
 				if (!hay.includes(q)) return false;
 			}
 			return true;
@@ -284,6 +368,7 @@
 		if (data.denied) return null;
 		return (
 			effectiveConversations.find((c) => c.id === selectedConvId) ??
+			thread?.conversation ??
 			filteredConversations[0] ??
 			effectiveConversations[0] ??
 			null
@@ -322,11 +407,11 @@
 		if (data.denied || !activeConv) return [];
 		const convId = activeConv.id;
 		const byId = new Map<number, Message>();
-		for (const m of data.messages) {
+		for (const m of threadView.messages) {
 			if (m.conversation_id === convId) byId.set(m.id, m);
 		}
 		for (const m of extraMessagesByConv[convId] ?? []) {
-			if (!byId.has(m.id)) byId.set(m.id, m);
+			byId.set(m.id, m);
 		}
 		const persisted = Array.from(byId.values());
 		const combined = [...persisted];
@@ -354,7 +439,7 @@
 		if (activeHistoryMeta?.hasMore && activeHistoryMeta.nextBeforeId) {
 			return activeHistoryMeta.nextBeforeId;
 		}
-		if (!activeHistoryMeta?.loaded && !data.denied && data.messages.length >= 100) {
+		if (!activeHistoryMeta?.loaded && !data.denied && threadView.messages.length >= 100) {
 			const firstPersisted = activeMessages.find((m) => m.id > 0);
 			return firstPersisted?.id ?? null;
 		}
@@ -364,7 +449,7 @@
 	let activeNotes = $derived.by(() => {
 		if (data.denied || !activeContact) return [];
 		const contactId = activeContact.id;
-		const persisted = data.notes.filter((n) => n.contact_id === contactId);
+		const persisted = threadView.notes.filter((n) => n.contact_id === contactId);
 		const pending = optimisticNotes.filter((on) => {
 			if (on.contact_id !== contactId) return false;
 			const onTs = Date.parse(on.created_at);
@@ -377,24 +462,24 @@
 
 	let activeIdentities = $derived.by(() => {
 		if (data.denied || !activeContact) return [];
-		return data.identities.filter((i) => i.contact_id === activeContact.id);
+		return threadView.identities.filter((i) => i.contact_id === activeContact.id);
 	});
 
 	let activeDeal = $derived.by(() => {
 		if (data.denied || !activeContact) return null;
 		return (
-			data.deals.find((d) => {
+			threadView.deals.find((d) => {
 				const stage = stagesById.get(d.stage_id);
 				return d.contact_id === activeContact.id && !stage?.is_terminal;
 			}) ??
-			data.deals.find((d) => d.contact_id === activeContact.id) ??
+			threadView.deals.find((d) => d.contact_id === activeContact.id) ??
 			null
 		);
 	});
 
 	let activeTimeline = $derived.by(() => {
 		if (data.denied || !activeContact) return [];
-		return data.timelineEvents.filter((e) => e.contact_id === activeContact.id);
+		return threadView.timelineEvents.filter((e) => e.contact_id === activeContact.id);
 	});
 
 	let assignedMember = $derived.by(() => {
@@ -402,16 +487,6 @@
 		return membersById.get(activeConv.assigned_to) ?? null;
 	});
 
-	$effect(() => {
-		if (data.denied || activeStream !== 'messages' || !activeConv) return;
-		const convId = activeConv.id;
-		const meta = historyMetaByConv[convId];
-		if (meta?.loaded || meta?.loading) return;
-		const localCount = data.messages.filter((m) => m.conversation_id === convId).length;
-		if (localCount === 0 || localCount >= 40) {
-			void loadConversationMessages(convId);
-		}
-	});
 
 	function switchStream(next: InboxStreamTab) {
 		if (data.denied) return;
@@ -460,7 +535,9 @@
 		retryingMessageId = null;
 		pendingAttachment = null;
 		pendingAttachmentPreview = null;
-		goto(`/${data.org?.slug}/crm/inbox?view=messages&chat=${id}`, {
+		const query = new URLSearchParams(data.denied ? '' : data.listQuery);
+		query.set('view', 'messages'); query.set('chat', id);
+		goto(`/${data.org?.slug}/crm/inbox?${query}`, {
 			replaceState: true,
 			noScroll: true,
 			keepFocus: true
@@ -839,6 +916,9 @@
 	<div class="mx-auto flex min-h-0 w-full min-w-0 max-w-[1440px] flex-1 overflow-hidden px-3 pt-1 pb-3 sm:px-6 sm:pt-2 sm:pb-4">
 		{#if activeStream === 'comments'}
 			<InboxCommentsView
+					offset={data.offset}
+					hasMore={data.hasMore}
+					onPageChange={navigateList}
 				orgId={data.org.id}
 				orgSlug={data.org.slug}
 				userId={data.user.id}
@@ -851,6 +931,9 @@
 			/>
 		{:else if activeStream === 'reviews'}
 			<InboxReviewsView
+					offset={data.offset}
+					hasMore={data.hasMore}
+					onPageChange={navigateList}
 				orgId={data.org.id}
 				orgSlug={data.org.slug}
 				userId={data.user.id}
@@ -862,6 +945,9 @@
 		{:else}
 			<div class="flex min-h-0 min-w-0 flex-1 gap-4 lg:gap-6">
 				<InboxConversationList
+					offset={data.offset}
+					hasMore={data.hasMore}
+					onPageChange={navigateList}
 					orgSlug={data.org.slug}
 					{canManage}
 					{mobileThreadOpen}
@@ -888,7 +974,11 @@
 						? 'flex'
 						: 'hidden lg:flex'}"
 				>
-					{#if activeConv && activeContact}
+					{#if threadError}
+						<p role="alert" class="p-6 text-sm text-ink-secondary">{threadError} <button type="button" class="underline" onclick={() => threadRetry += 1}>Reintentar</button></p>
+					{:else if threadLoading}
+						<p role="status" class="p-6 text-sm text-ink-muted">Cargando conversación…</p>
+					{:else if activeConv && activeContact}
 						<InboxThreadHeader
 							{activeConv}
 							{activeContact}
@@ -989,7 +1079,7 @@
 					{/if}
 				</section>
 
-				{#if activeContact}
+				{#if activeContact && threadPayload?.conversation.id === activeConv?.id && !threadLoading}
 					<InboxContactPanel
 						bind:open={clientPanelOpen}
 						orgId={data.org.id}
@@ -1002,7 +1092,10 @@
 						{activeTimeline}
 						members={data.members}
 						{membersById}
-						stages={data.stages}
+						stages={threadView.stages}
+						hasMoreContext={threadPayload?.hasMoreContext}
+						loadingMoreContext={threadState.contextLoading}
+						onLoadMoreContext={() => { if (activeConv) void threadState.loadMoreContext(data.org.slug, activeConv.id); }}
 						onOpenCreateDeal={() => (createDealOpen = true)}
 					/>
 				{/if}
@@ -1020,7 +1113,7 @@
 			loadNonce={data.loadNonce}
 			{activeConv}
 			{activeContact}
-			stages={data.stages}
+			stages={threadView.stages}
 			originBadgeLabel={activeConvOrigin.badgeLabel}
 			hasOrigin={activeConvOrigin.hasOrigin}
 		/>

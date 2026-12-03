@@ -138,7 +138,7 @@ Ve a **Inbox** y cambia la pestaña superior de **Mensajes** a **Comentarios** y
 Ve a **Contenido** (`/[orgSlug]/content`):
 
 - [ ] **Subida de media y Borrador:**
-  1. Crea una publicación nueva, sube una imagen (usa `/api/content/media-upload` → presigned URL de Zernio) y guárdala como **Borrador**.
+  1. Crea una publicación nueva, sube una imagen (usa `/api/content/media-upload` → bucket privado `content-media` de Supabase; acceso autorizado y URL temporal al publicar) y guárdala como **Borrador**.
   - **Esperado:** la publicación aparece en *Sin programar*; el paso 3 del Checklist queda en **Listo**.
 - [ ] **Programar publicación (`scheduled`):**
   1. Edita o crea una publicación programada para **+15 minutos en el futuro** en Instagram o Facebook.

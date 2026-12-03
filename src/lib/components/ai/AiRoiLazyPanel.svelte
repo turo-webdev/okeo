@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { AiRoiMetrics } from '$lib/types/domain';
 	import AiRoiDashboardPanel from './AiRoiDashboardPanel.svelte';
-	let { orgSlug }: { orgSlug: string } = $props();
+	let { orgSlug, revision = '' }: { orgSlug: string; revision?: string } = $props();
 	let element: HTMLDivElement;
 	let metrics = $state<AiRoiMetrics | null>(null);
 	let error = $state('');
@@ -19,6 +19,7 @@
 	$effect(() => {
 		if (!visible) return;
 		retry;
+		revision;
 		const controller = new AbortController();
 		metrics = null;
 		error = '';
@@ -36,6 +37,7 @@
 	{#if metrics}
 		<AiRoiDashboardPanel {metrics} />
 		<p class="mt-2 text-xs text-ink-muted">Conversaciones y ventas: histórico. Consumo por agente: período actual.</p>
+		<button type="button" class="mt-2 text-xs text-ink-secondary underline" onclick={() => retry += 1}>Actualizar rendimiento</button>
 	{:else if error}
 		<p role="alert" class="mt-8 text-xs text-ink-secondary">{error} <button type="button" class="underline" onclick={() => retry += 1}>Reintentar</button></p>
 	{:else if visible}

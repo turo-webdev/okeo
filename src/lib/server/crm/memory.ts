@@ -1,3 +1,4 @@
+import { INCLUDED_AI_REPLIES_PER_CHANNEL } from '$lib/constants/plans';
 import { buildOnboardingAiSeed, type OnboardingPayload } from '$lib/constants/onboarding';
 import type { KnowledgeUploadedFile } from '$lib/server/ai/knowledge-ingest';
 import { getUsageSummary, TRIAL_DAYS, TRIAL_INCLUDED_AI_REPLIES, TRIAL_KB_DOCUMENT_LIMIT } from '$lib/server/billing/plans';
@@ -251,7 +252,7 @@ export async function createWorkspace(params: {
 		stripe_channel_item_id: null,
 		stripe_ai_overage_item_id: null,
 		channel_slots: initialSlots,
-		included_ai_replies_per_channel: 1000,
+		included_ai_replies_per_channel: INCLUDED_AI_REPLIES_PER_CHANNEL,
 		ai_overage_enabled: false,
 		kb_document_limit: TRIAL_KB_DOCUMENT_LIMIT,
 		trial_ends_at: trialEnd,
@@ -2041,8 +2042,8 @@ export function getChannelById(organizationId: string, channelId: string): Conne
 export function getConversationMessagesPage(
 	organizationId: string,
 	conversationId: string,
-	opts: { beforeId?: number; limit?: number } = {}
-): { messages: Message[]; hasMore: boolean; nextBeforeId: number | null } {
+	opts: { beforeId?: number; afterId?: number; limit?: number } = {}
+): { messages: Message[]; hasMore: boolean; nextBeforeId: number | null; nextAfterId?: number | null } {
 	const limit = Math.min(100, Math.max(1, opts.limit ?? 40));
 	const s = getState();
 	const filtered = s.messages
@@ -2050,17 +2051,18 @@ export function getConversationMessagesPage(
 			(m) =>
 				m.organization_id === organizationId &&
 				m.conversation_id === conversationId &&
-				(opts.beforeId === undefined || m.id < opts.beforeId)
+				(opts.beforeId === undefined || m.id < opts.beforeId) && (opts.afterId === undefined || m.id > opts.afterId)
 		)
-		.sort((a, b) => b.id - a.id);
+		.sort((a, b) => opts.afterId !== undefined ? a.id - b.id : b.id - a.id);
 
 	const hasMore = filtered.length > limit;
 	const sliced = hasMore ? filtered.slice(0, limit) : filtered;
-	const messages = [...sliced].reverse();
+	const messages = opts.afterId !== undefined ? sliced : [...sliced].reverse();
 	return {
 		messages,
 		hasMore,
-		nextBeforeId: hasMore ? (messages[0]?.id ?? null) : null
+		nextBeforeId: opts.afterId === undefined && hasMore ? (messages[0]?.id ?? null) : null,
+		...(opts.afterId !== undefined ? { nextAfterId: hasMore ? (messages.at(-1)?.id ?? null) : null } : {})
 	};
 }
 

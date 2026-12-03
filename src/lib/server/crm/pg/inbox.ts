@@ -206,8 +206,8 @@ export async function pgGetConversationMessagesPage(
 	supabase: DbClient,
 	organizationId: string,
 	conversationId: string,
-	opts: { beforeId?: number; limit?: number } = {}
-): Promise<{ messages: Message[]; hasMore: boolean; nextBeforeId: number | null }> {
+	opts: { beforeId?: number; afterId?: number; limit?: number } = {}
+): Promise<{ messages: Message[]; hasMore: boolean; nextBeforeId: number | null; nextAfterId?: number | null }> {
 	const limit = Math.min(100, Math.max(1, opts.limit ?? 40));
 	if (!isUuid(organizationId) || !isUuid(conversationId)) {
 		return { messages: [], hasMore: false, nextBeforeId: null };
@@ -221,15 +221,18 @@ export async function pgGetConversationMessagesPage(
 	if (opts.beforeId !== undefined) {
 		q = q.lt('id', opts.beforeId);
 	}
-	const { data } = await q.order('id', { ascending: false }).limit(limit + 1);
+	if (opts.afterId !== undefined) q = q.gt('id', opts.afterId);
+	const { data, error } = await q.order('id', { ascending: opts.afterId !== undefined }).limit(limit + 1);
+	if (error) throw new Error('No se pudo cargar el historial. Intenta nuevamente.');
 	const rows = data ?? [];
 	const hasMore = rows.length > limit;
 	const sliced = hasMore ? rows.slice(0, limit) : rows;
-	const messages = sliced.reverse().map(mapMessage);
+	const messages = (opts.afterId !== undefined ? sliced : sliced.reverse()).map(mapMessage);
 	return {
 		messages,
 		hasMore,
-		nextBeforeId: hasMore ? (messages[0]?.id ?? null) : null
+		nextBeforeId: opts.afterId === undefined && hasMore ? (messages[0]?.id ?? null) : null,
+		...(opts.afterId !== undefined ? { nextAfterId: hasMore ? (messages.at(-1)?.id ?? null) : null } : {})
 	};
 }
 

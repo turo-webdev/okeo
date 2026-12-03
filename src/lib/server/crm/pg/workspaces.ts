@@ -1,3 +1,4 @@
+import { INCLUDED_AI_REPLIES_PER_CHANNEL } from '$lib/constants/plans';
 import { buildOnboardingAiSeed, type OnboardingPayload } from '$lib/constants/onboarding';
 import {
 	syncUsagePeriodQuota,
@@ -562,7 +563,7 @@ export async function pgCreateWorkspace(params: {
 				subscription_status: 'trialing',
 				billing_mode: 'trial',
 				channel_slots: initialSlots,
-				included_ai_replies_per_channel: 1000,
+				included_ai_replies_per_channel: INCLUDED_AI_REPLIES_PER_CHANNEL,
 				ai_overage_enabled: false,
 				kb_document_limit: TRIAL_KB_DOCUMENT_LIMIT,
 				trial_ends_at: trialEnd,

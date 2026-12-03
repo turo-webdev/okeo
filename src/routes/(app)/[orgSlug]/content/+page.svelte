@@ -106,7 +106,7 @@
 				height: asset.height
 			});
 		}
-		for (const post of data.posts) {
+		for (const post of [...data.posts, ...data.legacyPostMedia]) {
 			for (const url of post.media_urls) {
 				if (!items.has(url)) {
 					items.set(url, {
@@ -620,6 +620,15 @@
 					orgSlug={data.org.slug}
 					timezone={data.org.timezone}
 					posts={data.posts}
+                    draftCount={data.draftCount}
+                    anchorDay={data.calendarWindow.anchor}
+                    initialMode={data.calendarWindow.mode}
+                    onNavigate={(anchor, mode) => {
+                        const target = new URL(window.location.href);
+                        if (anchor === data.calendarWindow.anchor && mode === data.calendarWindow.mode) return;
+                        target.searchParams.set('anchor', anchor); target.searchParams.set('calendarView', mode);
+                        void goto(target, { noScroll: true, keepFocus: true });
+                    }}
 					connectedChannels={data.zernioLive ? data.connectedSocialChannels : data.channels}
 					{canAct}
 					initialDay={data.initialDay}

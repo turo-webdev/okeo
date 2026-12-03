@@ -1,3 +1,5 @@
+import { adsSyncLease, type AdsSyncLease } from './sync-lease';
+import { mapWithConcurrency } from '$lib/server/concurrency';
 import { isLiveAdsChannel } from '$lib/utils/channel-capabilities';
 export { isLiveAdsChannel } from '$lib/utils/channel-capabilities';
 import type { ChannelProvider, ExternalAdCampaignSummary } from '$lib/server/channels/provider';
@@ -15,6 +17,7 @@ export interface SyncOrgAdCampaignsResult {
 	syncedCount: number;
 	channelsScanned: number;
 	errors: string[];
+	skipped?: 'busy' | 'fresh';
 }
 
 export interface AdsSyncTargetOrg {
@@ -32,6 +35,7 @@ export interface AdsMetricsSyncSummary {
 }
 
 export interface AdsMetricsSyncDeps {
+	lease: AdsSyncLease;
 	isZernioConfigured: () => boolean;
 	getProvider: () => Pick<ChannelProvider, 'listAdCampaigns'>;
 	listTargetOrgChannels: (maxOrgs: number) => Promise<AdsSyncTargetOrg[]>;
@@ -48,12 +52,40 @@ const DEFAULT_CONCURRENCY = 3;
 /**
  * Sincroniza campañas y métricas de Ads desde Zernio para los canales de Ads activos de un workspace.
  */
-export async function syncOrgAdCampaigns(params: {
+interface OrgSyncParams {
+	organizationId: string;
+	force?: boolean;
+	lease?: AdsSyncLease;
 	channels: LiveMetaChannelRef[];
 	provider?: Pick<ChannelProvider, 'listAdCampaigns'>;
 	upsertCampaigns: (campaigns: ExternalAdCampaignSummary[]) => Promise<number>;
 	nowIso?: string;
-}): Promise<SyncOrgAdCampaignsResult> {
+}
+
+export async function syncOrgAdCampaigns(params: OrgSyncParams): Promise<SyncOrgAdCampaignsResult> {
+	if (!params.channels.some(isLiveAdsChannel)) return { syncedCount: 0, channelsScanned: 0, errors: [] };
+	const lease = params.lease ?? adsSyncLease;
+	const claimed = await lease.claim(params.organizationId, params.force ?? false);
+	if (!claimed.acquired || !claimed.leaseId) return { syncedCount: 0, channelsScanned: 0, errors: [], skipped: claimed.reason ?? 'busy' };
+	const token = claimed.leaseId;
+	let success = false;
+	let leaseLost = false;
+	const heartbeat = setInterval(() => {
+		void lease.renew(params.organizationId, token).then((valid) => { if (!valid) leaseLost = true; }, () => { leaseLost = true; });
+	}, 45_000);
+	try {
+		const result = await runOrgSync(params, async () => {
+			if (leaseLost || !await lease.renew(params.organizationId, token)) throw new Error('La sincronización caducó. Intenta nuevamente.');
+		});
+		success = result.errors.length === 0;
+		return result;
+	} finally {
+		clearInterval(heartbeat);
+		await lease.finish(params.organizationId, token, success);
+	}
+}
+
+async function runOrgSync(params: OrgSyncParams, beforePersist: () => Promise<void>): Promise<SyncOrgAdCampaignsResult> {
 	const liveChannels = params.channels.filter(isLiveAdsChannel);
 	if (liveChannels.length === 0) {
 		return { syncedCount: 0, channelsScanned: 0, errors: [] };
@@ -61,14 +93,11 @@ export async function syncOrgAdCampaigns(params: {
 
 	const provider = params.provider ?? getChannelProvider();
 	const syncTimestamp = params.nowIso ?? new Date().toISOString();
-	const settled = await Promise.allSettled(
-		liveChannels.map((ch) =>
-			provider.listAdCampaigns({
-				externalAccountId: ch.external_account_id,
-				liveStatus: true
-			})
-		)
-	);
+	const settled = await mapWithConcurrency(liveChannels, 3, async (channel) => {
+		try {
+			return { status: 'fulfilled' as const, value: await provider.listAdCampaigns({ externalAccountId: channel.external_account_id, liveStatus: true }) };
+		} catch (reason) { return { status: 'rejected' as const, reason }; }
+	});
 
 	const deduped = new Map<string, ExternalAdCampaignSummary>();
 	const errors: string[] = [];
@@ -101,6 +130,7 @@ export async function syncOrgAdCampaigns(params: {
 		};
 	}
 
+	await beforePersist();
 	const syncedCount = await params.upsertCampaigns(Array.from(deduped.values()));
 	return {
 		syncedCount,
@@ -111,6 +141,7 @@ export async function syncOrgAdCampaigns(params: {
 
 function createDefaultAdsSyncDeps(): AdsMetricsSyncDeps {
 	return {
+		lease: adsSyncLease,
 		isZernioConfigured,
 		getProvider: () => getChannelProvider(),
 		nowIso: () => new Date().toISOString(),
@@ -119,41 +150,9 @@ function createDefaultAdsSyncDeps(): AdsMetricsSyncDeps {
 			const admin = getSupabaseAdminClient();
 			if (!admin) return [];
 
-			const { data: campaignRows, error: campError } = await admin
-				.from('ad_campaigns')
-				.select('organization_id, updated_at')
-				.not('external_campaign_id', 'is', null)
-				.in('status', ['active', 'paused'])
-				.eq('is_demo', false)
-				.order('updated_at', { ascending: true })
-				.limit(200);
-
-			if (campError || !campaignRows || campaignRows.length === 0) {
-				return [];
-			}
-
-			const orderedOrgIds: string[] = [];
-			const seenOrgIds = new Set<string>();
-			for (const row of campaignRows) {
-				if (!seenOrgIds.has(row.organization_id)) {
-					seenOrgIds.add(row.organization_id);
-					orderedOrgIds.push(row.organization_id);
-					if (orderedOrgIds.length >= maxOrgs * 2) break;
-				}
-			}
-
-			const { data: orgRows, error: orgError } = await admin
-				.from('organizations')
-				.select('id')
-				.in('id', orderedOrgIds)
-				.in('subscription_status', ['trialing', 'active', 'past_due']);
-
-			if (orgError || !orgRows || orgRows.length === 0) {
-				return [];
-			}
-
-			const eligibleIds = new Set(orgRows.map((o) => o.id));
-			const targetIds = orderedOrgIds.filter((id) => eligibleIds.has(id)).slice(0, maxOrgs);
+			const { data: orgRows, error: orgError } = await admin.rpc('list_ads_sync_targets_rpc', { p_limit: maxOrgs });
+			if (orgError) throw new Error('No se pudieron cargar los workspaces pendientes de sincronización.');
+			const targetIds = (orgRows ?? []).map((row) => row.organization_id);
 			if (targetIds.length === 0) return [];
 
 			const { data: channelRows, error: chError } = await admin
@@ -243,6 +242,7 @@ export async function runAdsMetricsSyncSweep(
 			batch.map(async (target) => {
 				try {
 					const res = await syncOrgAdCampaigns({
+						organizationId: target.organizationId, lease: deps.lease,
 						channels: target.channels,
 						provider,
 						nowIso,

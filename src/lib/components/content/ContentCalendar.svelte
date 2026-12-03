@@ -21,6 +21,10 @@
 	} from 'lucide-svelte';
 
 	interface Props {
+        draftCount?: number;
+        anchorDay?: string;
+        initialMode?: 'month' | 'week';
+        onNavigate?: (anchor: string, mode: 'month' | 'week') => void;
 		orgSlug: string;
 		timezone: string;
 		posts: ContentPost[];
@@ -35,6 +39,7 @@
 	}
 
 	let {
+        draftCount: suppliedDraftCount, anchorDay, initialMode = 'month', onNavigate,
 		orgSlug,
 		timezone,
 		posts,
@@ -49,6 +54,16 @@
 	}: Props = $props();
 
 	let viewMode = $state<'month' | 'week'>('month');
+    let loadedAnchor = '';
+    $effect(() => {
+        if (!anchorDay) return;
+        const key = `${anchorDay}:${initialMode}`;
+        if (loadedAnchor === key) return;
+        loadedAnchor = key;
+        const [y,m,d] = anchorDay.split('-').map(Number);
+        anchorDate = new Date(y,m-1,d); viewMode = initialMode;
+    });
+    $effect(() => { if (loadedAnchor && onNavigate) onNavigate(formatLocalDayKey(anchorDate), viewMode); });
 	let platformFilter = $state<'all' | ContentPost['platform']>('all');
 	let statusFilter = $state<'all' | 'scheduled' | 'published' | 'failed'>('all');
 	let anchorDate = $state<Date>(new Date());
@@ -112,7 +127,7 @@
 		}
 	}
 
-	let draftCount = $derived(posts.filter((p) => p.status === 'draft').length);
+	let draftCount = $derived(suppliedDraftCount ?? posts.filter((p) => p.status === 'draft').length);
 	let filterPlatformOptions = $derived(
 		getCalendarFilterPlatformOptions({ connectedChannels, posts })
 	);

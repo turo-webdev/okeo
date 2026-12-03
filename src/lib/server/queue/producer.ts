@@ -1,6 +1,7 @@
 import { processCommentAiJob, processReviewAiJob } from '$lib/server/ai/community';
 import { processAiDebounceJob, type AiDebounceJob } from '$lib/server/ai/processor';
 import { logEvent } from '$lib/server/observability';
+import { AI_DEBOUNCE_MS } from '$lib/server/ai/job-policy';
 
 export type { AiDebounceJob } from '$lib/server/ai/processor';
 
@@ -37,9 +38,10 @@ export async function enqueueAiDebounceJob(
 	delaySeconds: number;
 	mode: 'cloudflare_queue' | 'local_debounce' | 'local_test';
 }> {
+	job = { ...job, queuedAt: new Date().toISOString() };
 	const queue = options?.platform?.env?.AI_JOBS;
 	if (queue) {
-		await queue.send(job, { delaySeconds: 4 });
+		await queue.send(job, { delaySeconds: AI_DEBOUNCE_MS / 1000 });
 		return { enqueued: true, delaySeconds: 4, mode: 'cloudflare_queue' };
 	}
 
@@ -61,7 +63,7 @@ export async function enqueueAiDebounceJob(
 				error: err
 			});
 		});
-	}, 4000);
+	}, AI_DEBOUNCE_MS);
 
 	pendingLocalTimers.set(job.conversationId, timer);
 	return { enqueued: true, delaySeconds: 4, mode: 'local_debounce' };

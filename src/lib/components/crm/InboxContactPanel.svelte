@@ -26,6 +26,9 @@
 		membersById: Map<string, OrganizationMember>;
 		stages: PipelineStage[];
 		onOpenCreateDeal: () => void;
+		hasMoreContext?: boolean;
+		loadingMoreContext?: boolean;
+		onLoadMoreContext?: () => void;
 	}
 
 	let {
@@ -42,6 +45,7 @@
 		membersById,
 		stages,
 		onOpenCreateDeal
+		, hasMoreContext = false, loadingMoreContext = false, onLoadMoreContext
 	}: Props = $props();
 
 	let editingNextStep = $state(false);
@@ -314,4 +318,10 @@
 	>
 		Ver perfil completo
 	</a>
+	{#if hasMoreContext}
+		<button type="button" class="mt-4 text-xs text-ink-secondary underline disabled:opacity-50"
+			disabled={loadingMoreContext} onclick={onLoadMoreContext}>
+			{loadingMoreContext ? 'Cargando…' : 'Cargar notas e historial anteriores'}
+		</button>
+	{/if}
 </aside>

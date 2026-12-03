@@ -1,4 +1,6 @@
 <script lang="ts">
+import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
+
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import { markWorkspaceViewsStale } from '$lib/client/workspace-cache';
@@ -78,7 +80,7 @@
 	function mapChannelErrorMessage(code: string): string {
 		switch (code) {
 			case 'subscription_required':
-				return 'Activa tu plan ($9 USD/canal/mes) en Configuración → Plan para conectar canales reales.';
+				return CHANNEL_ACTIVATION_REQUIRED;
 			case 'account_in_other_org':
 				return 'Esa cuenta social ya está conectada en otro workspace de Okeo.';
 			case 'channel_slots_full':

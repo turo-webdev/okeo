@@ -1,59 +1,32 @@
 import type { PageLoad } from './$types';
-import { loadWorkspaceView } from '$lib/client/workspace-cache';
+import { loadInboxList } from '$lib/client/inbox-data';
+import type { InboxViewPayload } from '$lib/types/workspace-views';
 
 export const load: PageLoad = async ({ url, params, parent, fetch, depends }) => {
 	depends(`app:view:${params.orgSlug}:inbox`);
 	const parentData = await parent();
-	if (parentData.accessDenied) {
-		return { denied: true as const };
-	}
-
-	const inboxData = await loadWorkspaceView({
-		fetch,
-		userId: parentData.user.id,
-		orgSlug: params.orgSlug,
-		view: 'inbox',
-		loadNonce: parentData.loadNonce,
-		maxFreshMs: 2_000
-	});
-
-	const rawView = url.searchParams.get('view');
-	const viewMode: 'messages' | 'comments' | 'reviews' =
-		rawView === 'comments' || rawView === 'reviews' ? rawView : 'messages';
-
+	if (parentData.accessDenied) return { denied: true as const };
+	const viewMode = url.searchParams.get('view') === 'comments' ? 'comments' as const
+		: url.searchParams.get('view') === 'reviews' ? 'reviews' as const : 'messages' as const;
+	const query = new URLSearchParams(url.searchParams);
+	query.set('view', viewMode);
+	query.delete('chat');
+	const inboxData = await loadInboxList({ fetch, userId: parentData.user.id,
+		orgSlug: params.orgSlug, loadNonce: parentData.loadNonce, query });
 	const requestedChatId = url.searchParams.get('chat');
-	const adFilterId = url.searchParams.get('ad') || null;
-	const activeConv =
-		inboxData.conversations.find((c) => c.id === requestedChatId) ??
-		(adFilterId
-			? inboxData.conversations.find((c) => c.source_ad_id === adFilterId)
-			: null) ??
-		inboxData.conversations[0] ??
-		null;
-
+	const empty: Pick<InboxViewPayload, 'identities' | 'messages' | 'notes' | 'deals' | 'stages' | 'timelineEvents' | 'campaigns'> = {
+		identities: [], messages: [], notes: [], deals: [], stages: [], timelineEvents: [], campaigns: []
+	};
 	return {
-		denied: false as const,
-		loadNonce: parentData.loadNonce,
-		org: parentData.org,
-		effectiveRole: parentData.effectiveRole,
-		viewMode,
-		adFilterId,
-		conversations: inboxData.conversations,
-		activeConversationId: activeConv?.id ?? null,
-		contacts: inboxData.contacts,
-		identities: inboxData.identities,
-		messages: inboxData.messages,
-		notes: inboxData.notes,
-		deals: inboxData.deals,
-		stages: inboxData.stages,
-		timelineEvents: inboxData.timelineEvents,
-		channels: inboxData.channels,
-		members: inboxData.members,
-		comments: inboxData.comments ?? [],
-		reviews: inboxData.reviews ?? [],
-		posts: inboxData.posts ?? [],
-		campaigns: inboxData.campaigns ?? [],
-		knowledgeDocsCount: inboxData.knowledgeDocsCount ?? 0,
-		hasExplicitChatParam: Boolean(requestedChatId)
+		...empty, ...inboxData,
+		denied: false as const, loadNonce: parentData.loadNonce, org: parentData.org,
+		effectiveRole: parentData.effectiveRole, viewMode,
+		adFilterId: url.searchParams.get('ad') || null,
+		activeConversationId: requestedChatId || inboxData.conversations[0]?.id || null,
+		channels: parentData.channels, members: parentData.members,
+		hasExplicitChatParam: Boolean(requestedChatId),
+		listQuery: query.toString(), initialSearch: query.get('q') || '',
+		initialFilter: query.get('filter') || 'pending', initialPlatform: query.get('platform') || 'all',
+		offset: Number(query.get('offset') || 0)
 	};
 };

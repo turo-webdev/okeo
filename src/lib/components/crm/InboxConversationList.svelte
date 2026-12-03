@@ -1,4 +1,5 @@
 <script lang="ts">
+	import InboxPager from './InboxPager.svelte';
 	import type { Snippet } from 'svelte';
 	import ChannelIcon from '$lib/components/shared/ChannelIcon.svelte';
 	import EmptyState from '$lib/components/shared/EmptyState.svelte';
@@ -10,6 +11,9 @@
 	import type { InboxViewFilter } from './inbox-types';
 
 	interface Props {
+		offset?: number;
+		hasMore?: boolean;
+		onPageChange?: (offset: number) => void;
 		orgSlug: string;
 		canManage: boolean;
 		mobileThreadOpen: boolean;
@@ -31,6 +35,7 @@
 	}
 
 	let {
+		offset = 0, hasMore = false, onPageChange = () => {},
 		orgSlug,
 		canManage,
 		mobileThreadOpen,
@@ -97,6 +102,7 @@
 				<label for="inbox-search" class="visually-hidden">Buscar conversación</label>
 				<input
 					id="inbox-search"
+					maxlength="120"
 					type="search"
 					bind:value={searchQuery}
 					placeholder="Buscar por nombre o mensaje..."
@@ -264,4 +270,5 @@
 			</ul>
 		{/if}
 	</div>
+<InboxPager {offset} {hasMore} onChange={onPageChange} />
 </section>

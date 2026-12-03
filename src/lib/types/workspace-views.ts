@@ -64,6 +64,24 @@ export interface InboxViewPayload {
 	knowledgeDocsCount?: number;
 }
 
+export interface InboxListPayload extends Pick<InboxViewPayload, 'conversations' | 'contacts' | 'comments' | 'reviews' | 'posts'> {
+	hasMore: boolean;
+	openCommentsCount: number;
+	unansweredReviewsCount: number;
+	knowledgeDocsCount: number;
+	postsCount: number;
+	conversationsCount: number;
+}
+
+export interface InboxThreadPayload extends Omit<ContactDetailViewPayload, 'conversation'> {
+	conversation: InboxConversationItem;
+	messages: Message[];
+	hasMoreMessages: boolean;
+	nextBeforeId: number | null;
+	posts: ContentPost[];
+	campaigns: AdCampaign[];
+}
+
 export interface PipelineViewPayload {
 	stages: PipelineStage[];
 	deals: Deal[];
@@ -83,6 +101,8 @@ export interface ContactsViewPayload {
 }
 
 export interface ContactDetailViewPayload {
+    hasMoreContext?: boolean;
+    nextContextOffset?: number;
 	contact: Contact;
 	identities: ContactIdentity[];
 	deals: Deal[];

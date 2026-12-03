@@ -486,7 +486,7 @@
 				</section>
 
 				<!-- Rendimiento IA & ROI -->
-				<AiRoiLazyPanel orgSlug={data.org.slug} />
+				<AiRoiLazyPanel orgSlug={data.org.slug} revision={data.loadNonce} />
 
 				<!-- Automatizaciones Comentario a DM -->
 				<div class="mt-8">

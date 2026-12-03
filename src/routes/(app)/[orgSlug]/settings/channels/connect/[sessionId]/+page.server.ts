@@ -1,3 +1,4 @@
+import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
 import { fail, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import { z } from 'zod';
@@ -65,7 +66,7 @@ async function completePendingSelection(params: {
 
 	if (!canOrganizationConnectRealChannels(params.org)) {
 		return fail(402, {
-			error: 'Activa tu plan ($9 USD/canal/mes) en Configuración → Plan para conectar canales reales.'
+			error: CHANNEL_ACTIVATION_REQUIRED
 		});
 	}
 

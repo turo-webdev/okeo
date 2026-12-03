@@ -6,13 +6,15 @@ import { getConversationMessagesPage, resolveWorkspaceAccess } from '$lib/server
 
 const messagesQuerySchema = z.object({
 	conversationId: z.string().min(1),
+	afterId: z.coerce.number().int().nonnegative().optional(),
 	beforeId: z.coerce.number().int().positive().optional(),
 	limit: z.coerce.number().int().min(1).max(100).optional().default(40)
-});
+}).refine((query) => query.beforeId === undefined || query.afterId === undefined, 'Usa un solo cursor');
 
 export const GET: RequestHandler = async ({ url, params, locals }) => {
 	const parsed = messagesQuerySchema.safeParse({
 		conversationId: url.searchParams.get('conversationId'),
+		afterId: url.searchParams.get('afterId') ?? undefined,
 		beforeId: url.searchParams.get('beforeId') || undefined,
 		limit: url.searchParams.get('limit') || undefined
 	});
@@ -30,6 +32,7 @@ export const GET: RequestHandler = async ({ url, params, locals }) => {
 		parsed.data.conversationId,
 		{
 			beforeId: parsed.data.beforeId,
+			afterId: parsed.data.afterId,
 			limit: parsed.data.limit
 		},
 		locals

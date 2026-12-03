@@ -3,6 +3,8 @@ export const TRIAL_INCLUDED_AI_REPLIES = 100;
 export const TRIAL_KB_DOCUMENT_LIMIT = 5;
 
 export const CHANNEL_PRICE_USD = 9;
+export const CHANNEL_PLAN_LABEL = `$${CHANNEL_PRICE_USD} USD/canal/mes`;
+export const CHANNEL_ACTIVATION_REQUIRED = `Activa tu plan (${CHANNEL_PLAN_LABEL}) en Configuración → Plan para conectar canales reales.`;
 export const MXN_EXCHANGE_RATE = 21;
 export const CHANNEL_PRICE_MXN = CHANNEL_PRICE_USD * MXN_EXCHANGE_RATE;
 export const INCLUDED_AI_REPLIES_PER_CHANNEL = 1000;

@@ -30,8 +30,10 @@ import {
 export async function pgGetAdsPageData(
 	supabase: DbClient,
 	organizationId: string,
-	tab: AdsPageTab = 'results'
+	tab: AdsPageTab = 'results',
+	lazy = false
 ): Promise<{
+	activeCapiDestinationCount: number;
 	campaigns: AdCampaign[];
 	posts: ContentPost[];
 	conversations: Conversation[];
@@ -43,7 +45,7 @@ export async function pgGetAdsPageData(
 	trackingSites: AdTrackingSite[];
 	salesSources: AdSalesSource[];
 }> {
-	const includeResults = tab === 'results';
+	const includeResults = !lazy && tab === 'results';
 	const [
 		campaignsRes,
 		postsRes,
@@ -74,7 +76,7 @@ export async function pgGetAdsPageData(
 			.eq('organization_id', organizationId)
 			.order('last_message_at', { ascending: false })
 			.limit(150),
-		supabase
+		lazy ? { data: [] } : supabase
 			.from('contacts')
 			.select('*')
 			.eq('organization_id', organizationId)
@@ -86,18 +88,24 @@ export async function pgGetAdsPageData(
 			.eq('organization_id', organizationId)
 			.order('position', { ascending: true })
 			.limit(200),
-		supabase
+		lazy ? { data: [] } : supabase
 			.from('pipeline_stages')
 			.select('*')
 			.eq('organization_id', organizationId)
 			.order('position', { ascending: true }),
-		pgListAdCapiDestinations(supabase, organizationId),
+		lazy ? [] : pgListAdCapiDestinations(supabase, organizationId),
 		includeResults ? pgListAdConversionEvents(supabase, organizationId, 20) : [],
 		includeResults ? pgListAdTrackingSites(supabase, organizationId) : [],
 		includeResults ? pgListAdSalesSources(supabase, organizationId) : []
 	]);
 
+	const countResult = lazy ? await supabase.from('ad_capi_destinations').select('id', { count: 'exact', head: true }).eq('organization_id', organizationId).eq('is_active', true) : null;
+	if (countResult?.error) throw new Error('No se pudieron cargar los destinos CAPI.');
+	for (const response of [campaignsRes, postsRes, convsRes, contactsRes, dealsRes, stagesRes]) {
+		if ('error' in response && response.error) throw new Error('No se pudo cargar Ads.');
+	}
 	return {
+		activeCapiDestinationCount: countResult?.count ?? capiDestinations.filter((item) => item.is_active).length,
 		campaigns: (campaignsRes.data ?? []).map(mapAdCampaign),
 		posts: (postsRes.data ?? []).map(mapContentPost),
 		conversations: (convsRes.data ?? []).map(mapConversation),

@@ -6,6 +6,8 @@ import {
 } from '$lib/server/ads/sync';
 import type { ExternalAdCampaignSummary } from '$lib/server/channels/provider';
 
+const lease = { claim: async () => ({ acquired: true, leaseId: 'lease-test' }), renew: async () => true, finish: async () => {} };
+
 describe('Ads metrics sync service', () => {
 	it('isLiveAdsChannel filters active IG, FB, Meta Ads, Google Ads, TikTok Ads and exclude mocks/whatsapp', () => {
 		expect(
@@ -94,6 +96,7 @@ describe('Ads metrics sync service', () => {
 		const upsertCampaigns = vi.fn().mockResolvedValue(1);
 
 		const result = await syncOrgAdCampaigns({
+			organizationId: 'org-test', lease,
 			channels: [
 				{ status: 'active', platform: 'instagram', external_account_id: 'acc_live_ig_1' },
 				{ status: 'active', platform: 'facebook', external_account_id: 'acc_live_fb_1' },
@@ -122,6 +125,7 @@ describe('Ads metrics sync service', () => {
 
 	it('runAdsMetricsSyncSweep skips when Zernio is not configured and isolates per-org errors', async () => {
 		const skipped = await runAdsMetricsSyncSweep({
+			lease,
 			isZernioConfigured: () => false
 		});
 		expect(skipped).toEqual({
@@ -155,6 +159,7 @@ describe('Ads metrics sync service', () => {
 
 		const summary = await runAdsMetricsSyncSweep(
 			{
+				lease,
 				isZernioConfigured: () => true,
 				nowIso: () => '2026-12-01T12:00:00.000Z',
 				getProvider: () => ({ listAdCampaigns }),
@@ -185,5 +190,39 @@ describe('Ads metrics sync service', () => {
 			errors: [{ organizationId: 'org_2', error: 'Zernio 502' }]
 		});
 		expect(upsertCampaigns).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(['busy', 'fresh'] as const)('does not call the provider when the distributed lease is %s', async (reason) => {
+		const provider = { listAdCampaigns: vi.fn() };
+		const finish = vi.fn();
+		const result = await syncOrgAdCampaigns({ organizationId: 'org-test',
+			channels: [{ status: 'active', platform: 'instagram', external_account_id: 'acc_live_1' }], provider,
+			upsertCampaigns: vi.fn(), lease: { ...lease, claim: async () => ({ acquired: false, reason }), finish } });
+		expect(result.skipped).toBe(reason);
+		expect(provider.listAdCampaigns).not.toHaveBeenCalled();
+		expect(finish).not.toHaveBeenCalled();
+	});
+
+	it('never persists after losing its lease and releases failed ownership', async () => {
+		const upsertCampaigns = vi.fn();
+		const finish = vi.fn();
+		await expect(syncOrgAdCampaigns({ organizationId: 'org-test',
+			channels: [{ status: 'active', platform: 'instagram', external_account_id: 'acc_live_1' }],
+			provider: { listAdCampaigns: vi.fn().mockResolvedValue([{ externalCampaignId: 'one', metrics: {} }]) },
+			upsertCampaigns, lease: { ...lease, renew: async () => false, finish }
+		})).rejects.toThrow('caducó');
+		expect(upsertCampaigns).not.toHaveBeenCalled();
+		expect(finish).toHaveBeenCalledWith('org-test', 'lease-test', false);
+	});
+
+	it('keeps failed provider syncs eligible for retry', async () => {
+		const finish = vi.fn();
+		const result = await syncOrgAdCampaigns({ organizationId: 'org-test', force: true,
+			channels: [{ status: 'active', platform: 'instagram', external_account_id: 'acc_live_1' }],
+			provider: { listAdCampaigns: vi.fn().mockRejectedValue(new Error('Provider unavailable')) },
+			upsertCampaigns: vi.fn(), lease: { ...lease, finish }
+		});
+		expect(result.errors).toEqual(['Provider unavailable']);
+		expect(finish).toHaveBeenCalledWith('org-test', 'lease-test', false);
 	});
 });

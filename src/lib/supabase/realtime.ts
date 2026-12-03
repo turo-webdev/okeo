@@ -1,9 +1,16 @@
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export interface OrgRealtimeRow {
+	table: string;
+	id?: string | number;
+	conversationId?: string;
+	contactId?: string;
+}
+export interface OrgRealtimeChange { tables: string[]; rows: OrgRealtimeRow[]; }
 export interface SubscribeOrgRealtimeOptions {
 	organizationId: string;
 	tables: string[];
-	onChange: () => void;
+	onChange: (change: OrgRealtimeChange) => void;
 	onStatusChange?: (connected: boolean) => void;
 	debounceMs?: number;
 }
@@ -29,13 +36,19 @@ export function subscribeOrgRealtime({
 	let cleanupChannel: (() => void) | null = null;
 	let cleanupListeners: (() => void) | null = null;
 	let cleanupAuth: (() => void) | null = null;
+	let pendingRows: OrgRealtimeRow[] = [];
+	let catchup = false;
 
-	const trigger = () => {
+	const trigger = (row?: OrgRealtimeRow) => {
 		if (disposed) return;
+		if (row) pendingRows.push(row); else catchup = true;
 		if (timer) clearTimeout(timer);
 		timer = setTimeout(() => {
 			timer = null;
-			if (!disposed) onChange();
+			const change = { tables: catchup ? [] : [...new Set(pendingRows.map((row) => row.table))], rows: pendingRows };
+			pendingRows = [];
+			catchup = false;
+			if (!disposed) onChange(change);
 		}, debounceMs);
 	};
 
@@ -92,7 +105,12 @@ export function subscribeOrgRealtime({
 					table,
 					filter: `organization_id=eq.${organizationId}`
 				},
-				trigger
+				(payload) => {
+					const row = { ...payload.old, ...payload.new } as Record<string, unknown>;
+					trigger({ table, id: typeof row.id === 'string' || typeof row.id === 'number' ? row.id : undefined,
+						conversationId: typeof row.conversation_id === 'string' ? row.conversation_id : undefined,
+						contactId: typeof row.contact_id === 'string' ? row.contact_id : undefined });
+				}
 			);
 		}
 
@@ -102,7 +120,7 @@ export function subscribeOrgRealtime({
 			if (disposed) return;
 			if (status === 'SUBSCRIBED') {
 				onStatusChange?.(true);
-				if (hadSubscribed && needsCatchup) {
+				if (!hadSubscribed || needsCatchup) {
 					needsCatchup = false;
 					trigger();
 				}

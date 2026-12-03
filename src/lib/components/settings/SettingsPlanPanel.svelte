@@ -337,10 +337,9 @@
 								disabled={billingBusy !== null}
 								class="h-9 rounded-lg border border-border bg-card px-2 text-xs text-ink"
 							>
-								<option value={1}>1 (+1,000 resp.)</option>
-								<option value={2}>2 (+2,000 resp.)</option>
-								<option value={5}>5 (+5,000 resp.)</option>
-								<option value={10}>10 (+10,000 resp.)</option>
+                                {#each [1, 2, 5, 10] as packs}
+                                    <option value={packs}>{packs} (+{(packs * AI_CREDIT_PACK_REPLIES).toLocaleString('es-MX')} resp.)</option>
+                                {/each}
 							</select>
 							<button
 								type="button"

@@ -1,3 +1,4 @@
+import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { assertApiOrgMember, parseValidatedBody, requireApiSession } from '$lib/server/auth';
@@ -23,7 +24,7 @@ export const POST: RequestHandler = async (event) => {
 	if (!canOrganizationConnectRealChannels(org)) {
 		return json(
 			{
-				error: 'Activa tu plan ($9 USD/canal/mes) en Configuración → Plan para conectar canales reales.',
+				error: CHANNEL_ACTIVATION_REQUIRED,
 				code: 'SUBSCRIPTION_REQUIRED'
 			},
 			{ status: 402 }

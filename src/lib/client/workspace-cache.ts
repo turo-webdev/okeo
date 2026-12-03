@@ -1,4 +1,5 @@
 import { browser } from '$app/environment';
+import { clearInboxListCache } from './inbox-data';
 import { invalidate } from '$app/navigation';
 import { error } from '@sveltejs/kit';
 import type {
@@ -238,6 +239,7 @@ function deriveContactDetailFromCache(
 }
 
 export function clearWorkspaceCache(): void {
+	clearInboxListCache();
 	cacheGeneration += 1;
 	inFlightLoads.clear();
 	viewCache.clear();

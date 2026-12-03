@@ -17,6 +17,7 @@ export const load: PageLoad = async ({ url, params, parent, fetch, depends }) =>
 	return {
 		denied: false as const,
 		org: parentData.org,
+		loadNonce: parentData.loadNonce,
 		effectiveRole: parentData.effectiveRole,
 		initialPanel: url.searchParams.get('panel') ?? '',
 		geminiConfigured: aiData.geminiConfigured,
