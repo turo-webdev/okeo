@@ -261,4 +261,10 @@ El commit posterior que registra esta confirmación modifica documentación, sin
 
 ## Validación autenticada — avance posterior
 
-Sesión existente comprobada en Safari y API autenticada HTTP200. Se verificaron 90 lecturas sin errores (tres casos de 30 muestras). Los percentiles recuperados son provisionales por visibilidad mixta de la pestaña y no constituyen p95 definitivo de UX. El control del navegador dejó de responder antes de recuperar la corrida completa y completar el walkthrough. Detalles, límites y punto de continuación en [authenticated-validation.md](/Users/turom1/Developer/okeo/docs/authenticated-validation.md); evidencia sin datos de clientes en [authenticated-read-results.partial.json](/Users/turom1/Developer/okeo/docs/authenticated-read-results.partial.json). No hubo cambios de datos ni nuevos despliegues en esta validación.
+Sesión existente comprobada en Safari y API autenticada HTTP200. El reintento recuperó la corrida completa: **330 muestras en once casos, 329 exitosas y un fallo en medios**. Los percentiles siguen provisionales por visibilidad mixta y volumen pequeño. El walkthrough continúa pendiente: Safari permite leer pero no operar; el navegador integrado funciona y necesita su propio login. Detalles y tabla de tiempos en [authenticated-validation.md](/Users/turom1/Developer/okeo/docs/authenticated-validation.md); evidencia sin datos de clientes en [authenticated-read-results.recovered.json](/Users/turom1/Developer/okeo/docs/authenticated-read-results.recovered.json). No hubo mutaciones ni nuevos despliegues.
+
+| Validación posterior | Estado | Beneficio para el usuario / expectativa |
+| --- | --- | --- |
+| Recuperar corrida autenticada | ✅ | Se conservan once casos y se identifica un fallo de medios para investigar |
+| p50/p95 controlado y volumen representativo | ⬜ | Distinguir latencia real de red/servidor de pausas del navegador |
+| Walkthrough completo y persistencia QA | ⬜ | Confirmar navegación y guardado en la interfaz antes de cerrar la validación |
