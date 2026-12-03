@@ -1,6 +1,10 @@
 import { isWithinMeta24hWindow } from '$lib/server/ai/processor';
 import { getChannelProvider } from '$lib/server/channels/zernio';
-import { getConversationAndChannel, sendManualMessage } from '$lib/server/crm/repository';
+import {
+	getConversationAndChannel,
+	sendManualMessage,
+	updateConversationState
+} from '$lib/server/crm/repository';
 import { createSignedStorageUrl, isPathOwnedByOrganization } from '$lib/server/storage';
 import type { Message, MessageAttachment } from '$lib/types/domain';
 
@@ -12,6 +16,23 @@ export class OutboundDeliveryError extends Error {
 	) {
 		super(message);
 		this.name = 'OutboundDeliveryError';
+	}
+}
+
+async function pauseAiForHumanReply(
+	organizationId: string,
+	conversationId: string,
+	locals: App.Locals
+): Promise<void> {
+	try {
+		// Persistir antes del envío: el estado optimista del navegador no protege al worker.
+		await updateConversationState({ organizationId, conversationId, aiPaused: true }, locals);
+	} catch {
+		throw new OutboundDeliveryError(
+			503,
+			'AI_PAUSE_FAILED',
+			'No se pudo pausar la IA. El mensaje no se envió; intenta nuevamente.'
+		);
 	}
 }
 
@@ -77,6 +98,8 @@ export async function deliverManualMessage(
 		}
 		signedAttachmentUrl = signed.signedUrl;
 	}
+
+	await pauseAiForHumanReply(params.organizationId, params.conversationId, locals);
 
 	let externalMessageId: string;
 	try {
@@ -155,6 +178,8 @@ export async function deliverWhatsAppTemplateMessage(
 			'El canal de WhatsApp está desconectado o pausado. Revísalo en Ajustes > Canales.'
 		);
 	}
+
+	await pauseAiForHumanReply(params.organizationId, params.conversationId, locals);
 
 	let externalMessageId: string;
 	try {

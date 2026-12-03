@@ -259,6 +259,16 @@ describe('processAiDebounceJob guardrails & end-to-end orchestration', () => {
 		expect(locked.deps.releaseLease).not.toHaveBeenCalled();
 	});
 
+	it('skips an already processed inbound replay without consuming quota or sending', async () => {
+		const h = createHarness(createBaseContext(), {
+			acquireLease: vi.fn(async () => ({ acquired: false, reason: 'already_processed' }))
+		});
+		await expect(processAiDebounceJob(h.job, h.deps)).resolves.toEqual({ status: 'skipped', reason: 'already_processed' });
+		expect(h.deps.loadContext).not.toHaveBeenCalled();
+		expect(h.deps.consumeQuota).not.toHaveBeenCalled();
+		expect(h.deps.sendMessage).not.toHaveBeenCalled();
+	});
+
 	it('aborts send and avoids burning reply quota when pre-send check detects human or burst message', async () => {
 		const h = createHarness(createBaseContext(), {
 			verifyReadyForSend: vi.fn(async () => ({ ready: false, reason: 'ai_paused' }))

@@ -111,7 +111,10 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 				body: event.body ?? ''
 			});
 
-			if (ingested && !ingested.deduplicated) {
+			// Un mensaje existente puede venir de un intento que falló al encolar.
+			// Reencolar es seguro: el lease y last_processed_inbound_message_id
+			// del procesador impiden responder otra vez a un mensaje ya procesado.
+			if (ingested) {
 				await enqueueAiDebounceJob(
 					{
 						organizationId: ingested.organizationId,

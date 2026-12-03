@@ -74,3 +74,10 @@ Antes de abrir tráfico público:
    Verificar HTTP `200`, `status: "ok"`, y todas las banderas esperadas en `checks: { ...: true }`, además de las cabeceras de seguridad (`X-Request-Id`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Strict-Transport-Security`, `X-Robots-Tag: noindex, nofollow`).
 2. **Prueba de webhook Zernio:** disparar `POST /v1/webhooks/test` hacia `https://app.okeo.ai/api/webhooks/zernio` y confirmar `{"received":true,"ok":true,"type":"webhook.test"}`.
 3. **Logs estructurados:** observar `webhook.zernio.*`, `webhook.stripe.*`, `cron.billing_lifecycle.*`, `cron.ads_metrics_sync.*` y `http.unhandled_error` en Cloudflare Workers Logs (correlacionados por `requestId` / `cf-ray`, sin secretos ni firmas expuestas).
+
+## 6. Intervención humana y recuperación de mensajes
+
+- Inbox persiste `ai_paused = true` antes de solicitar el envío manual o de una plantilla de WhatsApp. Si falla la pausa, devuelve `AI_PAUSE_FAILED` sin contactar al proveedor. Si falla el envío posterior, conserva la pausa para que el equipo pueda reintentar; no reactiva automáticamente a la IA.
+- Si un webhook guardó el mensaje pero falló al encolarlo, libera el reclamo del evento y responde `500`. El reintento vuelve a encolar el mismo `messageId` y los adjuntos del evento, aunque el mensaje ya exista. El lease y `last_processed_inbound_message_id` del procesador descartan trabajos ya completados. Los eventos entregados con éxito siguen deduplicados.
+- Estas correcciones no requieren migraciones. No cancelan una solicitud al proveedor que ya estuviera en vuelo antes de la intervención humana, ni sustituyen un outbox durable para recuperar trabajos tras agotar los reintentos externos.
+- Regresión local sin llamadas a Gemini: `GEMINI_API_KEY='' npm test`. Las pruebas de `crm/__tests__/outbound.test.ts` y `channels/__tests__/webhook-recovery.test.ts` cubren pausa pendiente/fallida, fallo del proveedor, recuperación de adjuntos y replay completado.
