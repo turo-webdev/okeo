@@ -1,0 +1,164 @@
+# Assessment de optimización de Okeo
+
+Revisión del 3 de diciembre de 2026 sobre el commit `430062c`, después de publicar las correcciones de intervención humana y recuperación del encolado. Objetivo: reducir trabajo innecesario, tener una fuente de verdad por regla y preparar módulos que puedan crecer sin concentrarlo todo en archivos grandes.
+
+**Conclusión:** la prioridad es separar las cargas de datos según la acción y la vista, corregir diferencias entre implementaciones de un mismo contrato y después dividir los módulos por responsabilidad. La evidencia disponible no justifica eliminar ninguna tabla completa. DRY aplica a reglas, contratos, consultas y construcción de respuestas; no exige una abstracción común para funcionalidades que solo se parecen.
+
+## Estado publicado y alcance
+
+- GitHub contiene `430062c`. Cloudflare sirve la versión `2da43bd4-c92d-4843-b291-260e286c3eaa`, etiquetada `430062c`, al 100 % del tráfico. Despliegue del 3 de diciembre a las 10:37, Ciudad de México.
+- Tipos/Svelte/Worker: aprobados sin errores ni advertencias. Pruebas: **212 aprobadas en 33 archivos**, con Gemini desactivado para evitar llamadas externas. Build de producción aprobado.
+- Landing y healthcheck respondieron HTTP 200 después del deploy; las nueve banderas del healthcheck están en `true`. Son verificaciones de publicación/configuración, no pruebas de entrega real a un cliente. El webhook firmado no se probó: el secreto local no tiene un valor disponible para esa comprobación.
+- La respuesta humana espera ahora a que se persista la pausa. Si falla esa escritura, no envía; si falla el proveedor después, mantiene el control humano. El webhook reencola mensajes ya guardados tras un fallo y conserva sus adjuntos; el procesador descarta trabajos completados. No se modificó el esquema. Una petición al proveedor que ya esté en vuelo no se puede cancelar con esta pausa; un outbox durable sigue siendo una oportunidad posterior.
+- Supabase se inspeccionó mediante **metadata OpenAPI con acceso de servidor y solo lectura**, sin consultar filas de clientes. Hay **34 tablas públicas**: sus nombres coinciden con los `CREATE TABLE` de las 25 migraciones y sus nombres de columnas coinciden con los tipos generados. Esta comparación no valida índices, políticas, triggers, tipos SQL, valores por defecto ni que toda migración figure aplicada en el historial.
+- Los recorridos se contaron a partir de controles y rutas del código. No se hizo una sesión autenticada de usuario ni una medición p50/p95; los conteos son estructurales y las mejoras de tiempo están pendientes de medición.
+
+## Base de datos y llamadas internas
+
+### Cargas que hacen más trabajo del necesario
+
+| ID | Prioridad | Hallazgo y evidencia | Cambio propuesto | Criterio de aceptación |
+| --- | --- | --- | --- | --- |
+| D01 | Alta | Inbox ejecuta 12 consultas directas más miembros/canales; trae contactos, identidades, notas, deals, comentarios, reviews, posts y campañas aunque se vea un solo hilo. [Loader](/Users/turom1/Developer/okeo/src/lib/server/crm/pg/inbox.ts:40). | Separar lista, hilo/contexto seleccionado y streams de comentarios/reviews. Paginar contactos/notas/deals en vez de traer todo el workspace. | Abrir Mensajes no consulta reviews/comentarios; cambiar de hilo solo carga su detalle. Buscar/filtrar encuentra registros fuera de la primera página. |
+| D02 | Alta | Nook y sugerencias de comunidad cargan las vistas completas de IA e Inbox para obtener ajustes, fuentes y unos comentarios. Son aproximadamente 25–26 lecturas de dominio combinadas antes de cuota/RAG/generación, según exista el demo. [Nook](/Users/turom1/Developer/okeo/src/routes/api/ai/copywriter/+server.ts), [IA](/Users/turom1/Developer/okeo/src/lib/server/crm/pg/ai.ts:42). | Crear selectores de contexto por caso de uso: ajustes mínimos, disponibilidad KB, eventos aplicables y últimas preguntas. Usar `getAiDraftContext` como precedente de carga enfocada. | Generar texto no consulta miembros, reviews, todas las conversaciones, deals ni el ledger de ROI. Mantener contexto, cuota y autorización. |
+| D03 | Alta | La carga de IA incluye todas las conversaciones/deals y hasta 1,000 filas de consumo para calcular ROI; el consumo no se filtra al período en esa consulta. [IA](/Users/turom1/Developer/okeo/src/lib/server/crm/pg/ai.ts:42). | Cargar el panel de ROI a demanda y agregar métricas en SQL/RPC por workspace y período; diferenciar indicadores históricos y actuales. | Ajustar preferencias no calcula ROI. Métricas correctas con más de 1,000 filas y después de renovar período. |
+| D04 | Alta | `pgGetAdsPageData` ejecuta 10 lecturas para campañas y resultados indistintamente, incluyendo sitios, fuentes y conversiones. [Ads](/Users/turom1/Developer/okeo/src/lib/server/crm/pg/content-ads.ts:1203). | Selectores separados para listado, detalle, resultados y conexiones; traer solo IDs/etiquetas necesarios para atribución y detalle a demanda. | Campañas no lee sitios/fuentes/registro de conversiones; una actualización de métricas no recarga configuración. |
+| D05 | Media | Content hace cinco lecturas para cualquier pestaña, incluyendo media, campañas, conversaciones y deals. [Content](/Users/turom1/Developer/okeo/src/lib/server/crm/pg/content-ads.ts:922). | Separar calendario por rango, borradores, medios y relaciones de una publicación. | Medios no consulta deals/conversaciones; el calendario consulta su ventana visible y mantiene navegación histórica. |
+| D06 | Media | El envío manual vuelve a leer conversación/canal, luego pausa con retorno completo y vuelve a leer conversación/perfil para persistir el mensaje. [Outbound](/Users/turom1/Developer/okeo/src/lib/server/crm/outbound.ts), [Inbox PG](/Users/turom1/Developer/okeo/src/lib/server/crm/pg/inbox.ts:161). | Diseñar una preparación de envío con proyección mínima y reutilizar contexto validado dentro de la petición. La pausa confirmada sigue siendo una barrera obligatoria. | Reducir lecturas redundantes sin usar la caché como autorización ni eliminar el recheck de IA. |
+| D07 | Media | Hay 107 apariciones de `select('*')` en cuatro módulos PG principales. Varias respuestas incluyen campos que solo necesita un editor. | Definir proyecciones por contrato de vista. Conservar retorno completo donde sea una decisión justificada. | Comparar bytes y campos antes/después por endpoint; no se trata de sustituir mecánicamente todos los `*`. |
+| D08 | Media | Sincronización de posts/campañas ya agrupa lecturas e inserciones, pero actualiza cada registro existente aunque no cambie y algunas escrituras no inspeccionan `error`. [Sync PG](/Users/turom1/Developer/okeo/src/lib/server/crm/pg/content-ads.ts:311). | Detectar cambios, acotar lotes/concurrencia, evaluar upsert por lote con la clave única adecuada y hacer explícitos errores parciales. | Sincronizar datos idénticos evita escrituras innecesarias; el total sincronizado no cuenta operaciones fallidas. |
+
+Los números anteriores cuentan operaciones del código, no una traza de red observada. Las consultas ya se paralelizan en varios loaders. La siguiente mejora es **evitar consultas**, no lanzar indiscriminadamente más en paralelo. Las cifras excluyen autenticación/layout, RPCs internos y llamadas externas salvo indicación expresa.
+
+### Caché y actualizaciones
+
+| ID | Prioridad | Hallazgo | Acción propuesta |
+| --- | --- | --- | --- |
+| D09 | Alta | El warmup descarga un snapshot de 18 lecturas y luego organizaciones/eventos/automatizaciones, aunque el usuario permanezca en Inbox. El mismo contenido se repite en varios payloads del bootstrap. [Bootstrap](</Users/turom1/Developer/okeo/src/routes/api/workspace/[orgSlug]/bootstrap/+server.ts>), [snapshot](/Users/turom1/Developer/okeo/src/lib/server/crm/pg/workspaces.ts:332). | Warmup selectivo por intención de navegación o módulos frecuentes. Medir visitas a otras vistas frente a consultas/bytes anticipados; conservarlo solo donde aporte valor. |
+| D10 | Alta | Los eventos Realtime de cinco tablas invalidan la vista completa de Inbox; el fallback repite esa carga cada 15 s cuando no hay conexión. [Inbox UI](</Users/turom1/Developer/okeo/src/routes/(app)/[orgSlug]/crm/inbox/+page.svelte:163>). | Separar invalidación de lista, hilo, contadores y contexto; aplicar cambios por entidad o refetch enfocado, con recuperación al reconectar. Conservar debounce y filtros por organización. |
+| D11 | Media | `loadNonce` cambia con cada ejecución del layout y la caché guarda copias/fingerprints JSON de payloads grandes. [Caché](/Users/turom1/Developer/okeo/src/lib/client/workspace-cache.ts), [layout](</Users/turom1/Developer/okeo/src/routes/(app)/[orgSlug]/+layout.server.ts>). | Revisar cuándo una acción realmente invalida otras vistas; separar identidad/autorización de frescura de datos. Normalizar entidades solo si la reducción de copias lo justifica. |
+| D12 | Media | El cliente admin de Supabase se construye cada vez que se solicita. [Cliente](/Users/turom1/Developer/okeo/src/lib/server/supabase-admin.ts). | Medir coste y evaluar reutilización sin sesión, vinculada a configuración del entorno. Mantener el cliente SSR por petición y evitar caches de datos entre tenants. |
+
+**Conservar:** memoización por petición, claves de caché por usuario/workspace, deduplicación de peticiones en vuelo, invalidación tras mutaciones, filtros de Realtime, historial paginado por conversación y paralelismo de consultas independientes. Una caché de permisos prolongada puede invalidar estas garantías; no es una optimización aceptable.
+
+## APIs externas y latencia
+
+| ID | Prioridad | Hallazgo y evidencia | Propuesta verificable |
+| --- | --- | --- | --- |
+| E01 | Alta | Ads llama a `listAdAccounts` por canal incluso al abrir Resultados o consultar campañas sin crear nada. [Loader Ads](</Users/turom1/Developer/okeo/src/routes/(app)/[orgSlug]/ads/+page.server.ts:62>). | Cargar cuentas al abrir el wizard/conexiones. Definir caché corta por workspace/canal y renovar tras reconexión. Abrir Resultados debe generar cero llamadas de descubrimiento de cuentas. |
+| E02 | Media | Cada consulta RAG puede generar un embedding nuevo; existen llamadas repetidas para texto equivalente. [RAG](/Users/turom1/Developer/okeo/src/lib/server/ai/rag.ts:335). | Medir frecuencia y coste; evaluar caché de embedding por modelo/texto normalizado. La búsqueda y sus resultados siguen aislados por workspace y versión de KB. |
+| E03 | Media | Ingestión y backfill repiten límites de embeddings y llamadas individuales, hasta 12 en paralelo. [KB PG](/Users/turom1/Developer/okeo/src/lib/server/crm/pg/ai.ts:474). | Una política compartida de chunking/embedding y concurrencia acotada; reutilizar embeddings de contenido sin cambios. Evaluar batch solo después de confirmar soporte del proveedor. |
+| E04 | Media | Estados/métricas pueden obtenerse por webhook, sincronización manual y cron; sin distinguir frescura se repite trabajo. [Sync](/Users/turom1/Developer/okeo/src/lib/server/ads/sync.ts), [webhook](/Users/turom1/Developer/okeo/src/routes/api/webhooks/zernio/+server.ts). | Webhooks actualizan estados; refrescar métricas según necesidad y edad, deduplicar sync en vuelo por workspace/cuenta y conservar botón de actualización explícita. |
+| E05 | Media | El processor tiene varias fases con DB/Storage/Gemini/envío, pero no una medición uniforme por fase. El debounce de 4 s es intencional. | Separar tiempo de cola/debounce, carga, RAG, modelo, envío y persistencia. Optimizar dependencias independientes sin adelantar envíos, cuotas o autorizaciones. |
+
+Las políticas de timeout/reintento deben distinguir lectura, escritura idempotente y escritura con resultado incierto. Un timeout no demuestra que el proveedor no recibió un mensaje. Reintentar con otra clave puede duplicarlo. Evaluar esta política de forma compartida en el adaptador, con pruebas de resultados inciertos; no agregar retries genéricos a todo `fetch`.
+
+## DRY y consistencia
+
+| ID | Prioridad | Duplicación o diferencia observada | Decisión propuesta |
+| --- | --- | --- | --- |
+| R01 | Alta | Bootstrap y loaders por vista construyen el mismo contrato por caminos distintos. Bootstrap calcula ROI sin `usageByAgent`, mientras el loader de IA sí lo incluye. | Una fuente de verdad para construir cada payload; compartir transformaciones puras o cargar por vista. Probar paridad de campos/valores y evitar reutilizar el snapshot enorme como solución DRY. |
+| R02 | Alta | La solicitud de rol se simula en PostgreSQL: se devuelve un objeto sin persistir, la resolución retorna sin hacer nada y settings devuelve una lista vacía. [Repositorio](/Users/turom1/Developer/okeo/src/lib/server/crm/repository.ts:1188). | Persistir y autorizar el flujo real o deshabilitarlo explícitamente hasta que exista. Evitar comunicar éxito de una operación ficticia. El checklist C07 quedó corregido a parcial. |
+| R03 | Media | Reglas de plataforma/canal elegible se repiten en composer, rutas, sync y validaciones. Variantes legítimas: DM, orgánico, Ads y capacidad concreta. | Centralizar capacidades y políticas, dejando explícitos sus contextos. No usar una única condición genérica de «canal activo» para todos los productos. |
+| R04 | Media | Múltiples acciones repiten parseo de formularios, comparación de organización y traducción de errores aunque ya existen `requireOrgApiRequest`, `requireMemberForAction` y `parseOrgFormData`. | Adoptar los helpers existentes gradualmente. Mantener los checks de tenant/rol en cada frontera de entrada. |
+| R05 | Media | El servidor PG mezcla chunking, embeddings y persistencia de KB; los límites aparecen en más de un lugar. | Mover la orquestación de conocimiento al dominio IA, dejar consultas/escrituras PG en su repositorio y usar políticas compartidas. |
+| R06 | Media | Precios/modelos/límites tienen constantes compartidas pero también copias en textos, documentos y ramas de fallback. | Una política ejecutable para valores del producto, textos derivados cuando corresponda y pruebas de límites. Distinguir ejemplos del roadmap de precios contratados. |
+| R07 | Media | Los backends memoria y PostgreSQL implementan numerosas reglas en paralelo y no siempre coinciden. | Compartir reglas puras y probar contratos esenciales con casos equivalentes. Mantener fixtures/backend de pruebas hasta reemplazar su cobertura, sin llevarlos al runtime. |
+
+DRY no significa combinar todas las pantallas en un componente configurable gigante, meter todas las consultas en una RPC universal, reemplazar operaciones pequeñas por un snapshot global ni quitar validaciones repetidas que protegen fronteras distintas.
+
+## Refactor por responsabilidad
+
+Las longitudes son una señal de concentración, no una meta de líneas por archivo. Los tipos generados no se dividen manualmente.
+
+| Módulo | Tamaño aproximado | División propuesta | Primer bloque seguro |
+| --- | ---: | --- | --- |
+| `ai/client.ts` | 2,307 líneas | Cliente/transporte y política de modelos; prompts y parseo por Kindred, Pebble, Nook y Reach; documentos/embeddings. | Extraer un caso de uso con sus pruebas y mantener exportaciones compatibles. |
+| `crm/repository.ts` | 2,068 | Fachadas por Inbox, Pipeline/Contacts, Content, Ads, AI y Workspaces; contexto y memoización compartidos. PG ya está parcialmente separado. | Contextos específicos de IA sin mover a la vez todo el repositorio. |
+| `channels/zernio.ts` | 2,020 | OAuth/cuentas, mensajes, contenido, comunidad, Ads/conversiones y tracking. | Extraer operaciones de contenido detrás del `ChannelProvider` existente. |
+| Ads `+page.svelte` | 1,537 | Campañas, resultados, CAPI, sitios y fuentes; estados y efectos locales a cada sección. | Separar tracking/fuentes junto con sus loaders. |
+| `ai/processor.ts` | 1,390 | Carga/contexto, media, decisión, envío protegido y persistencia; orquestador legible. | Extraer media/contexto, conservando lease y orden de guardrails. |
+| `pg/content-ads.ts` | 1,283 | Repositorios de contenido, campañas, conversiones, tracking y fuentes. | Separar consultas de lectura por vista y luego mutaciones. |
+| Inbox `+page.svelte` | 1,050 | Ya usa subcomponentes; separar coordinación del hilo, optimismo y sincronización del resto. | Modelo de hilo seleccionado y carga de historial/contexto. |
+| `memory.ts` / `seed.ts` | 3,376 / 2,242 | Backend de pruebas y fixtures por dominio. | Separar fixtures cuando cambie la cobertura de un dominio; no borrarlos por su tamaño. |
+
+Cada extracción debe conservar contratos públicos y aislamiento de proveedores, tener un diff pequeño y reducir las razones de cambio del archivo original. Evitar un refactor transversal antes de medir cargas y corregir las diferencias de contrato.
+
+## Limpieza de base de datos y código
+
+### Qué se puede concluir ahora
+
+- No apareció una tabla pública ausente de las migraciones ni una columna de la API ausente de los tipos generados. No hay una tabla completa aprobada para borrado.
+- `ai_credit_purchases` no tiene consultas directas `.from(...)` en el servidor, pero la usa `credit_ai_bonus_replies_rpc`. **Se conserva:** protege la idempotencia de compras.
+- `private.consume_ai_reply` es candidata a revisar: la app utiliza `consume_ai_quota_rpc` y no se encontró referencia en el código de aplicación. Su eliminación necesita verificar dependencias SQL, consumidores externos y la definición final desplegada.
+- `public.rls_auto_enable` aparece en la metadata; la migración `20261123171800` ya trata sus permisos. No se debe confundir con una función de producto sin uso ni llamarla desde la app.
+- `stripe_ai_overage_item_id` y otras reservas del diseño no justifican borrado por ausencia de UI: necesitan una decisión de roadmap y revisión de consumidores.
+- Se conservan ledgers de uso, deduplicación de webhooks, compras y conversiones. Son datos operativos con funciones distintas. Definir retención/archivo con las ventanas de replay y soporte antes de purgar.
+- Revisar sesiones OAuth vencidas y payloads cifrados, documentos/medios desvinculados y archivos de storage huérfanos. Una eliminación requiere referencias verificadas, período de gracia, ejecución repetible y reporte previo; los buckets privados siguen privados.
+- Las migraciones aplicadas son historia reproducible: agregar migraciones correctivas en vez de borrar/reordenar archivos antiguos para «limpiar».
+
+### Candidatos de limpieza del código
+
+- Las páginas `/dashboard` y `/assistant` redirigen a Inbox/configuración IA. Revisar sus componentes inaccesibles para retirarlos o reubicarlos; conservar las rutas de compatibilidad y sus redirects mientras existan enlaces antiguos.
+- Retirar imports/exports sin consumidores y utilidades realmente repetidas después de trazar sus usos en runtime y pruebas. Un adaptador mock o fixture usado por Vitest no es código muerto.
+- Actualizar documentos que siguen describiendo subida de medios por Zernio: el código actual utiliza storage privado de Supabase. Alinear runbook, QA y contratos con la implementación elegida.
+- Separar casos solo de demo de funcionalidades prometidas en producción. Los stubs deben ser explícitos; R02 es el primer candidato.
+- Mantener los assets del producto y el sistema visual de Sketch. La ausencia de una referencia textual no demuestra que una imagen sea inútil: puede venir de CSS, contenido persistido o URLs públicas existentes.
+
+### Evidencia SQL todavía necesaria
+
+OpenAPI no expone el catálogo completo ni estadísticas de consultas. No se midieron planes de ejecución, índices duplicados/sin uso, tamaños reales de tablas/buckets ni historial de migraciones aplicado. Está preparado [optimization-catalog-audit.sql](/Users/turom1/Developer/okeo/docs/optimization-catalog-audit.sql), exclusivamente de lectura, para una conexión SQL autorizada.
+
+Antes de proponer un índice: fijar la consulta objetivo, capturar `EXPLAIN (ANALYZE, BUFFERS)` con datos representativos y comparar. Un índice con pocas lecturas tras un reset puede seguir siendo esencial para una FK, unicidad o una tarea poco frecuente. Antes de un `DROP`: dependencias, consumidor de app/proveedor, respaldo y migración con recuperación comprobada.
+
+## Recorridos de usuario
+
+Unidad: **pasos funcionales**, excluyendo tecleo de campos y navegación interna del proveedor. Los conteos parten del estado indicado; una selección puede implicar más de un clic físico. Son recorridos estructurales del código y deben validarse con usuarios en escritorio/móvil.
+
+| Acción y punto de partida | Recorrido actual | Pasos observables | Oportunidad |
+| --- | --- | --- | --- |
+| Responder desde Inbox con otro hilo abierto | Seleccionar conversación → enviar respuesta | 2; 1 si ya está seleccionada | Conservarlo. Mostrar estado pendiente/fallo y pausa humana sin pantallas extra. |
+| Usar Copilot con hilo abierto | Pedir borrador → revisar/editar → enviar | 3 fases; la revisión puede no requerir un clic | Mantener revisión humana; no autoenviar para ahorrar pasos. |
+| Crear oportunidad desde una conversación con panel visible | Abrir «Crear oportunidad» → completar y guardar | 2 acciones de control más campos | Contacto, conversación y origen ya se precargan. Evitar volver a pedirlos; enlazar directamente el resultado. |
+| Cambiar etapa desde Pipeline | Abrir tarjeta → seleccionar etapa | 2 decisiones; drag-and-drop permite 1 movimiento | Al ganar, la tarjeta sale del tablero. Añadir confirmación del importe real y acceso al resultado; no optimizar eliminando esa confirmación. |
+| Conectar un canal desde Inbox sin enlace contextual | Menú → Ajustes → Canales → conectar plataforma → proveedor/selección → regreso | 4 pasos internos antes del proveedor, más pasos externos variables | Enlaces directos desde guía/recovery a Canales y plataforma. Medir reconexión por separado. |
+| Añadir FAQ desde Inbox | Menú → Asistente IA → añadir conocimiento → guardar FAQ | 4 acciones más contenido | Entrada contextual desde corrección de respuesta ya existe; conservar origen y evitar navegar por ajustes generales. |
+| Crear publicación desde Inbox | Content → crear publicación → guardar/programar | 3 acciones más campos/media | Canal y fecha precargados cuando se inicia desde calendario; abrir media a demanda. |
+| Lanzar anuncio desde publicación abierta | Crear anuncio → revisar campaña → publicar | 3 acciones más campos/proveedor | Conservar post y canal; cargar cuentas publicitarias al entrar al wizard, no antes. |
+| Comprar créditos desde Inbox | Menú → Ajustes → Plan → comprar → Checkout → retorno | 4 acciones internas y un tramo externo | CTA desde límite abre Plan directamente; distinguir pago recibido de saldo acreditado. |
+| Nueva cuenta a primer canal conectado | Magic link/Google → cinco pasos de onboarding → Checkout → conexión del canal | 5 pantallas propias más autenticación, pago y OAuth externos | Diseñar y probar la ruta demo/primer valor. La cantidad total varía por proveedor y estado de cuenta; no hay un total de clics verificado. |
+
+Fuentes: [shell](/Users/turom1/Developer/okeo/src/lib/components/shared/WorkspaceShell.svelte), [composer](/Users/turom1/Developer/okeo/src/lib/components/crm/InboxComposer.svelte), [crear oportunidad](/Users/turom1/Developer/okeo/src/lib/components/crm/InboxCreateDealModal.svelte), [Pipeline](</Users/turom1/Developer/okeo/src/routes/(app)/[orgSlug]/crm/pipeline/+page.svelte>), [onboarding](</Users/turom1/Developer/okeo/src/routes/(app)/onboarding/+page.svelte>), [wizard Ads](/Users/turom1/Developer/okeo/src/lib/components/ads/AdCampaignWizard.svelte).
+
+En móvil, abrir el contexto del contacto puede añadir un paso y la vuelta de OAuth/Checkout puede cambiar la pantalla activa. Registrar esos casos durante el walkthrough, junto con estados vacíos, teclado y permisos de viewer/agent/admin. Menos pasos no compensa perder el origen o mostrar una acción sin permiso.
+
+## Línea base y criterios de éxito
+
+### Mediciones disponibles
+
+| Medición | Resultado | Límite |
+| --- | --- | --- |
+| Tipos y chequeo Svelte | 0 errores, 0 warnings | No valida integraciones reales |
+| Suite de pruebas | 212/212; 33 archivos | Principalmente unidades y backend de memoria/mocks |
+| Build | Aprobado | No es una medición de UX |
+| Upload Worker | 5,697.06 KiB; gzip 903.94 KiB | Métrica reportada por Wrangler, no tamaño del JS descargado por una pantalla |
+| Startup Worker | 12 ms | Reportado por Cloudflare en ese deploy, no p95 de peticiones |
+| Metadata live | 34 tablas, 7 RPCs visibles, columnas alineadas por nombre | No valida RLS ni estadísticas/planes |
+| Inbox / snapshot / Content / Ads | 14 / 18 / 5 / 10 lecturas estructurales de dominio | Excluyen auth/layout y operaciones internas de RPC; no equivalen a latencia observada |
+
+### Instrumentación propuesta para el siguiente bloque
+
+Por acción y vista: número de requests internos/externos, consultas DB, filas/bytes devueltos, cache hit/miss, duración por fase, errores y reintentos. Medir carga fría y navegación caliente con volúmenes pequeños y representativos, conservando el `requestId` actual y sin registrar cuerpos de mensajes o secretos.
+
+Comparar p50/p95 y bytes con el mismo escenario antes/después. Separar debounce intencional, esperas de OAuth/Checkout y tiempo humano de la latencia evitable. Primero fijar la línea base; no prometer un porcentaje de mejora sin medir.
+
+## Orden recomendado de ejecución
+
+1. **Contratos y veracidad:** resolver R01/R02 y establecer mediciones por endpoint; pruebas de paridad bootstrap/vista y persistencia real de acciones críticas.
+2. **Cargas mínimas:** D01/D02/D04 y E01. Reducir llamadas/datos antes de cachear más. Cambios acotados por pantalla/caso de uso.
+3. **Actualización y agregación:** D03/D09/D10/D11. Métricas correctas por período, actualización de hilo enfocada y warmup basado en necesidad.
+4. **Extracciones DRY:** separar módulos al tocar cada caso de uso; compartir políticas, validaciones y transformaciones, mantener contratos y adaptadores.
+5. **Sync y costes:** D08, E02–E05. Evitar escrituras/embeddings repetidos, medir reintentos y resultados parciales.
+6. **Limpieza comprobada:** catálogo SQL, referencias y retención; migraciones pequeñas y limpieza de código/assets con evidencia de desuso.
+
+Cada bloque termina con pruebas de comportamiento/tenant/rol, comparación de llamadas y payloads, build, commit revisable y una verificación del recorrido afectado. La fase de assessment no elimina datos ni implementa automáticamente todas estas oportunidades.
