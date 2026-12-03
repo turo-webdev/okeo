@@ -1,7 +1,5 @@
 import { browser } from '$app/environment';
-import { clearInboxListCache } from './inbox-data';
 import { invalidate } from '$app/navigation';
-import { error } from '@sveltejs/kit';
 import type {
 	AiViewPayload,
 	ContactDetailViewPayload,
@@ -12,10 +10,12 @@ import type {
 	WorkspaceViewMap,
 	WorkspaceViewName
 } from '$lib/types/workspace-views';
+import { equalJson } from '$lib/utils/json-equal';
+import { error } from '@sveltejs/kit';
+import { clearInboxListCache } from './inbox-data';
 
 interface CacheEntry<T = unknown> {
 	data: T;
-	fingerprint: string;
 	fetchedAt: number;
 	loadNonce: string;
 	stale: boolean;
@@ -38,12 +38,10 @@ function contactKey(userId: string, orgSlug: string, contactId: string): string 
 	return `${userId}:${orgSlug}:${contactId}`;
 }
 
-function fingerprintOf(value: unknown): string {
-	try {
-		return JSON.stringify(value) ?? '';
-	} catch {
-		return String(Date.now());
-	}
+function cacheValue<T>(cache: Map<string, T>, key: string, value: T, capacity: number) {
+	cache.delete(key);
+	while (cache.size >= capacity) cache.delete(cache.keys().next().value!);
+	cache.set(key, value);
 }
 
 function bumpOtherViewsStale(
@@ -71,10 +69,7 @@ function bumpOtherViewsStale(
 	}
 }
 
-async function fetchJson<T>(
-	fetchFn: typeof globalThis.fetch,
-	url: string
-): Promise<T> {
+async function fetchJson<T>(fetchFn: typeof globalThis.fetch, url: string): Promise<T> {
 	const res = await fetchFn(url, { credentials: 'same-origin' });
 	let payload: { data?: T; error?: string } | null = null;
 	try {
@@ -111,15 +106,19 @@ function revalidateViewInBackground<K extends WorkspaceViewName>(
 			const current = viewCache.get(k);
 			if (current && current.loadNonce !== loadNonce) return;
 
-			const nextFp = fingerprintOf(payload.data);
-			const changed = !current || current.fingerprint !== nextFp;
-			viewCache.set(k, {
-				data: payload.data,
-				fingerprint: nextFp,
-				fetchedAt: Date.now(),
-				loadNonce,
-				stale: false
-			});
+			const changed = !current || !equalJson(current.data, payload.data);
+			cacheValue(
+				viewCache,
+				k,
+				{
+					data: payload.data,
+
+					fetchedAt: Date.now(),
+					loadNonce,
+					stale: false
+				},
+				24
+			);
 			if (changed) {
 				await invalidate(`app:view:${orgSlug}:${view}`);
 			}
@@ -158,15 +157,19 @@ function revalidateContactInBackground(
 			const current = contactCache.get(ck);
 			if (current && current.loadNonce !== loadNonce) return;
 
-			const nextFp = fingerprintOf(payload.data);
-			const changed = !current || current.fingerprint !== nextFp;
-			contactCache.set(ck, {
-				data: payload.data,
-				fingerprint: nextFp,
-				fetchedAt: Date.now(),
-				loadNonce,
-				stale: false
-			});
+			const changed = !current || !equalJson(current.data, payload.data);
+			cacheValue(
+				contactCache,
+				ck,
+				{
+					data: payload.data,
+
+					fetchedAt: Date.now(),
+					loadNonce,
+					stale: false
+				},
+				64
+			);
 			if (changed) {
 				await invalidate(`app:view:${orgSlug}:contact:${contactId}`);
 			}
@@ -274,7 +277,10 @@ export function revalidateWorkspaceViewNow(
 	return revalidateViewInBackground(userId, orgSlug, view, loadNonce);
 }
 
-export function patchWorkspaceAiMode(orgSlug: string, modeOrAutoReply: 'copilot' | 'auto' | 'paused' | boolean): void {
+export function patchWorkspaceAiMode(
+	orgSlug: string,
+	modeOrAutoReply: 'copilot' | 'auto' | 'paused' | boolean
+): void {
 	if (!browser) return;
 	const patch =
 		typeof modeOrAutoReply === 'boolean'
@@ -297,7 +303,6 @@ export function patchWorkspaceAiMode(orgSlug: string, modeOrAutoReply: 'copilot'
 			}
 		};
 		entry.data = nextPayload;
-		entry.fingerprint = fingerprintOf(nextPayload);
 	}
 }
 
@@ -329,7 +334,6 @@ export function patchWorkspaceConversation(
 			conversations: nextConversations
 		};
 		entry.data = nextPayload;
-		entry.fingerprint = fingerprintOf(nextPayload);
 	}
 }
 
@@ -346,7 +350,6 @@ export function patchWorkspaceDealStage(orgSlug: string, dealId: string, stageId
 			);
 			const nextPayload: PipelineViewPayload = { ...payload, deals };
 			entry.data = nextPayload;
-			entry.fingerprint = fingerprintOf(nextPayload);
 		} else if (viewName === 'inbox') {
 			const payload = entry.data as InboxViewPayload;
 			const deals = payload.deals.map((d) =>
@@ -354,7 +357,6 @@ export function patchWorkspaceDealStage(orgSlug: string, dealId: string, stageId
 			);
 			const nextPayload: InboxViewPayload = { ...payload, deals };
 			entry.data = nextPayload;
-			entry.fingerprint = fingerprintOf(nextPayload);
 		} else if (viewName === 'contacts' || viewName === 'ai') {
 			entry.stale = true;
 		}
@@ -368,7 +370,6 @@ export function patchWorkspaceDealStage(orgSlug: string, dealId: string, stageId
 			);
 			const nextPayload: ContactDetailViewPayload = { ...entry.data, deals: nextDeals };
 			entry.data = nextPayload;
-			entry.fingerprint = fingerprintOf(nextPayload);
 		}
 		entry.stale = true;
 	}
@@ -395,8 +396,7 @@ export async function loadWorkspaceView<K extends WorkspaceViewName>(params: {
 
 	if (!params.forceFresh && cached && cached.loadNonce === params.loadNonce) {
 		const isEmptyInboxCache =
-			params.view === 'inbox' &&
-			(cached.data as InboxViewPayload).conversations.length === 0;
+			params.view === 'inbox' && (cached.data as InboxViewPayload).conversations.length === 0;
 		if (cached.stale || isEmptyInboxCache || Date.now() - cached.fetchedAt > freshWindowMs) {
 			void revalidateViewInBackground(params.userId, params.orgSlug, params.view, params.loadNonce);
 		}
@@ -409,20 +409,31 @@ export async function loadWorkspaceView<K extends WorkspaceViewName>(params: {
 	const generation = cacheGeneration;
 	const pending = (async () => {
 		const fresh = await fetchJson<WorkspaceViewMap[K]>(params.fetch, viewUrl);
-		if (generation !== cacheGeneration || (viewCache.get(k) !== cached && viewCache.get(k)?.loadNonce !== params.loadNonce)) return fresh;
+		if (
+			generation !== cacheGeneration ||
+			(viewCache.get(k) !== cached && viewCache.get(k)?.loadNonce !== params.loadNonce)
+		)
+			return fresh;
 		const hadPreviousNonce = Boolean(cached && cached.loadNonce !== params.loadNonce);
-		viewCache.set(k, {
-			data: fresh,
-			fingerprint: fingerprintOf(fresh),
-			fetchedAt: Date.now(),
-			loadNonce: params.loadNonce,
-			stale: false
-		});
+		cacheValue(
+			viewCache,
+			k,
+			{
+				data: fresh,
+
+				fetchedAt: Date.now(),
+				loadNonce: params.loadNonce,
+				stale: false
+			},
+			24
+		);
 		if (hadPreviousNonce) {
 			bumpOtherViewsStale(params.userId, params.orgSlug, params.view, params.loadNonce);
 		}
 		return fresh;
-	})().finally(() => { if (inFlightLoads.get(requestKey) === pending) inFlightLoads.delete(requestKey); });
+	})().finally(() => {
+		if (inFlightLoads.get(requestKey) === pending) inFlightLoads.delete(requestKey);
+	});
 	inFlightLoads.set(requestKey, pending);
 	return pending;
 }
@@ -442,7 +453,10 @@ export async function loadContactDetailView(params: {
 		if (res.status === 404) return null;
 		const payload = (await res.json()) as { data?: ContactDetailViewPayload; error?: string };
 		if (!res.ok || !payload?.data) {
-			throw error(res.status >= 400 ? res.status : 500, payload?.error ?? 'Error al cargar contacto');
+			throw error(
+				res.status >= 400 ? res.status : 500,
+				payload?.error ?? 'Error al cargar contacto'
+			);
 		}
 		return payload.data;
 	}
@@ -468,13 +482,18 @@ export async function loadContactDetailView(params: {
 		params.loadNonce
 	);
 	if (derived) {
-		contactCache.set(ck, {
-			data: derived,
-			fingerprint: fingerprintOf(derived),
-			fetchedAt: Date.now(),
-			loadNonce: params.loadNonce,
-			stale: true
-		});
+		cacheValue(
+			contactCache,
+			ck,
+			{
+				data: derived,
+
+				fetchedAt: Date.now(),
+				loadNonce: params.loadNonce,
+				stale: true
+			},
+			64
+		);
 		revalidateContactInBackground(
 			params.userId,
 			params.orgSlug,
@@ -492,13 +511,18 @@ export async function loadContactDetailView(params: {
 	}
 	if (generation !== cacheGeneration) return payload.data;
 	const hadPreviousNonce = Boolean(cached && cached.loadNonce !== params.loadNonce);
-	contactCache.set(ck, {
-		data: payload.data,
-		fingerprint: fingerprintOf(payload.data),
-		fetchedAt: Date.now(),
-		loadNonce: params.loadNonce,
-		stale: false
-	});
+	cacheValue(
+		contactCache,
+		ck,
+		{
+			data: payload.data,
+
+			fetchedAt: Date.now(),
+			loadNonce: params.loadNonce,
+			stale: false
+		},
+		64
+	);
 	if (hadPreviousNonce) {
 		bumpOtherViewsStale(params.userId, params.orgSlug, null, params.loadNonce);
 	}

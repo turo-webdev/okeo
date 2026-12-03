@@ -1,19 +1,19 @@
 import Zernio from '@zernio/node';
 import {
-type CreateTrackingSiteInput,
-type ExternalTrackingSite,
-type GetStripeSalesConnectUrlInput,
-type SendConversionEventsInput,
-type SendConversionEventsResult,
-type UpdateTrackingSiteInput
+	type CreateTrackingSiteInput,
+	type ExternalTrackingSite,
+	type GetStripeSalesConnectUrlInput,
+	type SendConversionEventsInput,
+	type SendConversionEventsResult,
+	type UpdateTrackingSiteInput
 } from '../provider';
 
-
-
-import { formatZernioError,mapZernioTrackingSite } from './mappers';
+import { formatZernioError, mapZernioTrackingSite } from './mappers';
 export class ZernioAttribution {
 	constructor(private client: Zernio) {}
-	async sendConversionEvents(input: SendConversionEventsInput): Promise<SendConversionEventsResult> {
+	async sendConversionEvents(
+		input: SendConversionEventsInput
+	): Promise<SendConversionEventsResult> {
 		try {
 			const res = await this.client.conversions.sendEvents({
 				body: {

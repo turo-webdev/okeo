@@ -1,6 +1,10 @@
 <script lang="ts">
 	import ModalDialog from '$lib/components/ui/ModalDialog.svelte';
-	interface Props { open: boolean; orgId: string; orgName: string; }
+	interface Props {
+		open: boolean;
+		orgId: string;
+		orgName: string;
+	}
 	let { open = $bindable(false), orgName }: Props = $props();
 </script>
 
@@ -12,7 +16,11 @@
 		El envío de solicitudes desde esta pantalla todavía no está disponible.
 	</p>
 	<div class="mt-5 flex justify-end">
-		<button type="button" onclick={() => (open = false)} class="h-10 rounded-full bg-cta px-4 text-sm font-medium text-white">
+		<button
+			type="button"
+			onclick={() => (open = false)}
+			class="h-10 rounded-full bg-cta px-4 text-sm font-medium text-white"
+		>
 			Entendido
 		</button>
 	</div>

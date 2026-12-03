@@ -1,11 +1,11 @@
-import { createServerClient } from '@supabase/ssr';
 import { env as publicEnv } from '$env/dynamic/public';
-import type { Handle, HandleServerError } from '@sveltejs/kit';
 import { resolveDomainContext, resolveDomainRedirect } from '$lib/server/domains';
 import { getRequestId, logEvent } from '$lib/server/observability';
 import { rotateWorkspaceRevision } from '$lib/server/workspace-revision';
 import type { Database } from '$lib/types/database.types';
 import type { Profile } from '$lib/types/domain';
+import { createServerClient } from '@supabase/ssr';
+import type { Handle, HandleServerError } from '@sveltejs/kit';
 
 function computeInitials(name: string): string {
 	const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -62,7 +62,11 @@ export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.sessionUser = null;
 	event.locals.requestCache = new Map();
 
-	let authPromise: Promise<{ userId: string; email: string; authMode: 'supabase' | 'none' }> | null = null;
+	let authPromise: Promise<{
+		userId: string;
+		email: string;
+		authMode: 'supabase' | 'none';
+	}> | null = null;
 	let sessionPromise: Promise<{ user: Profile | null }> | null = null;
 
 	event.locals.safeGetAuth = async () => {
@@ -103,8 +107,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 					.maybeSingle();
 
 				const fallbackEmail = auth.email;
-				const fullName =
-					profileRow?.full_name?.trim() || fallbackEmail.split('@')[0] || 'Usuario';
+				const fullName = profileRow?.full_name?.trim() || fallbackEmail.split('@')[0] || 'Usuario';
 				const nowIso = new Date().toISOString();
 
 				const profile: Profile = {
@@ -181,9 +184,7 @@ export const handleError: HandleServerError = ({ error, event, status, message }
 
 	return {
 		message:
-			status >= 500
-				? 'Ocurrió un error inesperado. Intenta nuevamente en unos momentos.'
-				: message,
+			status >= 500 ? 'Ocurrió un error inesperado. Intenta nuevamente en unos momentos.' : message,
 		errorId: requestId
 	};
 };

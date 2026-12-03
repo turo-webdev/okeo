@@ -44,7 +44,9 @@ export function computeAiRoiMetrics(params: {
 	usageByAgent?: { kindred: number; pebble: number; nook: number; reach: number };
 }): AiRoiMetrics {
 	const stageById = new Map(params.stages.map((s) => [s.id, s]));
-	const aiConversations = params.conversations.filter((c) => (c.ai_reply_count ?? 0) > 0).sort((a,b) => a.id.localeCompare(b.id));
+	const aiConversations = params.conversations
+		.filter((c) => (c.ai_reply_count ?? 0) > 0)
+		.sort((a, b) => a.id.localeCompare(b.id));
 	const aiConvIds = new Set(aiConversations.map((c) => c.id));
 	const aiContactIds = new Set(aiConversations.map((c) => c.contact_id));
 

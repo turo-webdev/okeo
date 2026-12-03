@@ -21,23 +21,39 @@ export function createInboxThreadState(options: {
 	let contextLoading = $state(false);
 
 	function clear() {
-		sequence += 1; activeKey = ''; payload = null; loading = false; error = '';
-		messageAbort?.abort(); messageRefresh = null; contextLoading = false;
+		sequence += 1;
+		activeKey = '';
+		payload = null;
+		loading = false;
+		error = '';
+		messageAbort?.abort();
+		messageRefresh = null;
+		contextLoading = false;
 	}
 
 	async function load(slug: string, id: string, signal?: AbortSignal) {
 		const request = ++sequence;
 		contextLoading = false;
 		const key = `${slug}:${id}`;
-		if (activeKey !== key) { messageAbort?.abort(); messageRefresh = null; }
-		activeKey = key; loading = true; error = '';
+		if (activeKey !== key) {
+			messageAbort?.abort();
+			messageRefresh = null;
+		}
+		activeKey = key;
+		loading = true;
+		error = '';
 		try {
 			const next = await (options.loadThread ?? loadInboxThread)(slug, id, signal);
 			if (signal?.aborted || request !== sequence) return;
-			payload = next; lastRefresh = Date.now(); options.onLoaded(next);
+			payload = next;
+			lastRefresh = Date.now();
+			options.onLoaded(next);
 		} catch (cause) {
-			if (!signal?.aborted && request === sequence) error = cause instanceof Error ? cause.message : 'No se pudo cargar la conversación.';
-		} finally { if (!signal?.aborted && request === sequence) loading = false; }
+			if (!signal?.aborted && request === sequence)
+				error = cause instanceof Error ? cause.message : 'No se pudo cargar la conversación.';
+		} finally {
+			if (!signal?.aborted && request === sequence) loading = false;
+		}
 	}
 
 	async function refreshMessages(slug: string, id: string, afterId: number) {
@@ -48,12 +64,22 @@ export function createInboxThreadState(options: {
 		messageAbort = controller;
 		const pending = (async () => {
 			try {
-				const messages = await (options.loadMessages ?? loadInboxMessagesSince)(slug, id, afterId, controller.signal);
+				const messages = await (options.loadMessages ?? loadInboxMessagesSince)(
+					slug,
+					id,
+					afterId,
+					controller.signal
+				);
 				if (!controller.signal.aborted && activeKey === key) options.onMessages(id, messages);
 			} catch {
-				if (!controller.signal.aborted && activeKey === key) options.onMessageError('No se pudo actualizar el historial. Usa Actualizar para reintentar.');
+				if (!controller.signal.aborted && activeKey === key)
+					options.onMessageError(
+						'No se pudo actualizar el historial. Usa Actualizar para reintentar.'
+					);
 			}
-		})().finally(() => { if (messageRefresh === pending) messageRefresh = null; });
+		})().finally(() => {
+			if (messageRefresh === pending) messageRefresh = null;
+		});
 		messageRefresh = pending;
 		return pending;
 	}
@@ -63,19 +89,56 @@ export function createInboxThreadState(options: {
 		const request = sequence;
 		contextLoading = true;
 		try {
-			const response = await fetch(`/api/workspace/${encodeURIComponent(slug)}/view?name=inbox-contact-page&id=${encodeURIComponent(id)}&offset=${payload.nextContextOffset ?? 50}`);
+			const response = await fetch(
+				`/api/workspace/${encodeURIComponent(slug)}/view?name=inbox-contact-page&id=${encodeURIComponent(id)}&offset=${payload.nextContextOffset ?? 50}`
+			);
 			if (!response.ok) throw new Error('No se pudo cargar el contexto anterior.');
-			const result = await response.json() as { data: ContactDetailViewPayload };
+			const result = (await response.json()) as { data: ContactDetailViewPayload };
 			if (request !== sequence || !payload) return;
 			const page = result.data;
-			payload = { ...payload, notes: [...new Map([...payload.notes, ...page.notes].map(item => [item.id, item])).values()],
-				deals: [...new Map([...payload.deals, ...page.deals].map(item => [item.id, item])).values()],
-				timelineEvents: [...new Map([...payload.timelineEvents, ...page.timelineEvents].map(item => [item.id, item])).values()],
-				hasMoreContext: page.hasMoreContext, nextContextOffset: page.nextContextOffset };
-		} catch { if (request === sequence) options.onMessageError('No se pudo cargar el contexto anterior. Intenta nuevamente.'); }
-		finally { if (request === sequence) contextLoading = false; }
+			payload = {
+				...payload,
+				notes: [
+					...new Map([...payload.notes, ...page.notes].map((item) => [item.id, item])).values()
+				],
+				deals: [
+					...new Map([...payload.deals, ...page.deals].map((item) => [item.id, item])).values()
+				],
+				timelineEvents: [
+					...new Map(
+						[...payload.timelineEvents, ...page.timelineEvents].map((item) => [item.id, item])
+					).values()
+				],
+				hasMoreContext: page.hasMoreContext,
+				nextContextOffset: page.nextContextOffset
+			};
+		} catch {
+			if (request === sequence)
+				options.onMessageError('No se pudo cargar el contexto anterior. Intenta nuevamente.');
+		} finally {
+			if (request === sequence) contextLoading = false;
+		}
 	}
 
-	return { get payload() { return payload; }, get loading() { return loading; }, get error() { return error; },
-		get contextLoading() { return contextLoading; }, get lastRefresh() { return lastRefresh; }, load, clear, refreshMessages, loadMoreContext };
+	return {
+		get payload() {
+			return payload;
+		},
+		get loading() {
+			return loading;
+		},
+		get error() {
+			return error;
+		},
+		get contextLoading() {
+			return contextLoading;
+		},
+		get lastRefresh() {
+			return lastRefresh;
+		},
+		load,
+		clear,
+		refreshMessages,
+		loadMoreContext
+	};
 }

@@ -1,12 +1,12 @@
-import { adsSyncLease, type AdsSyncLease } from './sync-lease';
-import { mapWithConcurrency } from '$lib/server/concurrency';
-import { isLiveAdsChannel } from '$lib/utils/channel-capabilities';
-export { isLiveAdsChannel } from '$lib/utils/channel-capabilities';
 import type { ChannelProvider, ExternalAdCampaignSummary } from '$lib/server/channels/provider';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
+import { mapWithConcurrency } from '$lib/server/concurrency';
 import { pgUpsertSyncedAdCampaigns } from '$lib/server/crm/postgres';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { ConnectedChannel } from '$lib/types/domain';
+import { isLiveAdsChannel } from '$lib/utils/channel-capabilities';
+import { adsSyncLease, type AdsSyncLease } from './sync-lease';
+export { isLiveAdsChannel } from '$lib/utils/channel-capabilities';
 
 export type LiveMetaChannelRef = Pick<
 	ConnectedChannel,
@@ -63,19 +63,29 @@ interface OrgSyncParams {
 }
 
 export async function syncOrgAdCampaigns(params: OrgSyncParams): Promise<SyncOrgAdCampaignsResult> {
-	if (!params.channels.some(isLiveAdsChannel)) return { syncedCount: 0, channelsScanned: 0, errors: [] };
+	if (!params.channels.some(isLiveAdsChannel))
+		return { syncedCount: 0, channelsScanned: 0, errors: [] };
 	const lease = params.lease ?? adsSyncLease;
 	const claimed = await lease.claim(params.organizationId, params.force ?? false);
-	if (!claimed.acquired || !claimed.leaseId) return { syncedCount: 0, channelsScanned: 0, errors: [], skipped: claimed.reason ?? 'busy' };
+	if (!claimed.acquired || !claimed.leaseId)
+		return { syncedCount: 0, channelsScanned: 0, errors: [], skipped: claimed.reason ?? 'busy' };
 	const token = claimed.leaseId;
 	let success = false;
 	let leaseLost = false;
 	const heartbeat = setInterval(() => {
-		void lease.renew(params.organizationId, token).then((valid) => { if (!valid) leaseLost = true; }, () => { leaseLost = true; });
+		void lease.renew(params.organizationId, token).then(
+			(valid) => {
+				if (!valid) leaseLost = true;
+			},
+			() => {
+				leaseLost = true;
+			}
+		);
 	}, 45_000);
 	try {
 		const result = await runOrgSync(params, async () => {
-			if (leaseLost || !await lease.renew(params.organizationId, token)) throw new Error('La sincronización caducó. Intenta nuevamente.');
+			if (leaseLost || !(await lease.renew(params.organizationId, token)))
+				throw new Error('La sincronización caducó. Intenta nuevamente.');
 		});
 		success = result.errors.length === 0;
 		return result;
@@ -85,7 +95,10 @@ export async function syncOrgAdCampaigns(params: OrgSyncParams): Promise<SyncOrg
 	}
 }
 
-async function runOrgSync(params: OrgSyncParams, beforePersist: () => Promise<void>): Promise<SyncOrgAdCampaignsResult> {
+async function runOrgSync(
+	params: OrgSyncParams,
+	beforePersist: () => Promise<void>
+): Promise<SyncOrgAdCampaignsResult> {
 	const liveChannels = params.channels.filter(isLiveAdsChannel);
 	if (liveChannels.length === 0) {
 		return { syncedCount: 0, channelsScanned: 0, errors: [] };
@@ -95,8 +108,16 @@ async function runOrgSync(params: OrgSyncParams, beforePersist: () => Promise<vo
 	const syncTimestamp = params.nowIso ?? new Date().toISOString();
 	const settled = await mapWithConcurrency(liveChannels, 3, async (channel) => {
 		try {
-			return { status: 'fulfilled' as const, value: await provider.listAdCampaigns({ externalAccountId: channel.external_account_id, liveStatus: true }) };
-		} catch (reason) { return { status: 'rejected' as const, reason }; }
+			return {
+				status: 'fulfilled' as const,
+				value: await provider.listAdCampaigns({
+					externalAccountId: channel.external_account_id,
+					liveStatus: true
+				})
+			};
+		} catch (reason) {
+			return { status: 'rejected' as const, reason };
+		}
 	});
 
 	const deduped = new Map<string, ExternalAdCampaignSummary>();
@@ -150,8 +171,11 @@ function createDefaultAdsSyncDeps(): AdsMetricsSyncDeps {
 			const admin = getSupabaseAdminClient();
 			if (!admin) return [];
 
-			const { data: orgRows, error: orgError } = await admin.rpc('list_ads_sync_targets_rpc', { p_limit: maxOrgs });
-			if (orgError) throw new Error('No se pudieron cargar los workspaces pendientes de sincronización.');
+			const { data: orgRows, error: orgError } = await admin.rpc('list_ads_sync_targets_rpc', {
+				p_limit: maxOrgs
+			});
+			if (orgError)
+				throw new Error('No se pudieron cargar los workspaces pendientes de sincronización.');
 			const targetIds = (orgRows ?? []).map((row) => row.organization_id);
 			if (targetIds.length === 0) return [];
 
@@ -242,12 +266,12 @@ export async function runAdsMetricsSyncSweep(
 			batch.map(async (target) => {
 				try {
 					const res = await syncOrgAdCampaigns({
-						organizationId: target.organizationId, lease: deps.lease,
+						organizationId: target.organizationId,
+						lease: deps.lease,
 						channels: target.channels,
 						provider,
 						nowIso,
-						upsertCampaigns: (campaigns) =>
-							deps.upsertCampaigns(target.organizationId, campaigns)
+						upsertCampaigns: (campaigns) => deps.upsertCampaigns(target.organizationId, campaigns)
 					});
 					orgsProcessed++;
 					channelsScanned += res.channelsScanned;

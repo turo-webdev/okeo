@@ -1,4 +1,3 @@
-import { createContentCommunityFixtures } from './fixtures/content-community';
 import { INCLUDED_AI_REPLIES_PER_CHANNEL } from '$lib/constants/plans';
 import type {
 	AdCampaign,
@@ -31,6 +30,7 @@ import type {
 	TimelineEvent,
 	WorkspaceEvent
 } from '$lib/types/domain';
+import { createContentCommunityFixtures } from './fixtures/content-community';
 
 export interface SeedState {
 	profiles: Profile[];
@@ -197,12 +197,48 @@ export function createInitialSeedState(): SeedState {
 	};
 
 	const members: OrganizationMember[] = [
-		{ organization_id: orgWunderside.id, user_id: arturo.id, role: 'owner', profile: arturo, created_at: hoursAgo(700) },
-		{ organization_id: orgWunderside.id, user_id: maria.id, role: 'admin', profile: maria, created_at: hoursAgo(600) },
-		{ organization_id: orgWunderside.id, user_id: diegoMember.id, role: 'agent', profile: diegoMember, created_at: hoursAgo(400) },
-		{ organization_id: orgWunderside.id, user_id: sofiaMember.id, role: 'viewer', profile: sofiaMember, created_at: hoursAgo(200) },
-		{ organization_id: orgCafeTerral.id, user_id: arturo.id, role: 'owner', profile: arturo, created_at: hoursAgo(72) },
-		{ organization_id: orgCafeTerral.id, user_id: maria.id, role: 'agent', profile: maria, created_at: hoursAgo(70) }
+		{
+			organization_id: orgWunderside.id,
+			user_id: arturo.id,
+			role: 'owner',
+			profile: arturo,
+			created_at: hoursAgo(700)
+		},
+		{
+			organization_id: orgWunderside.id,
+			user_id: maria.id,
+			role: 'admin',
+			profile: maria,
+			created_at: hoursAgo(600)
+		},
+		{
+			organization_id: orgWunderside.id,
+			user_id: diegoMember.id,
+			role: 'agent',
+			profile: diegoMember,
+			created_at: hoursAgo(400)
+		},
+		{
+			organization_id: orgWunderside.id,
+			user_id: sofiaMember.id,
+			role: 'viewer',
+			profile: sofiaMember,
+			created_at: hoursAgo(200)
+		},
+		{
+			organization_id: orgCafeTerral.id,
+			user_id: arturo.id,
+			role: 'owner',
+			profile: arturo,
+			created_at: hoursAgo(72)
+		},
+		{
+			organization_id: orgCafeTerral.id,
+			user_id: maria.id,
+			role: 'agent',
+			profile: maria,
+			created_at: hoursAgo(70)
+		}
 	];
 
 	const invitations: OrganizationInvitation[] = [
@@ -496,7 +532,8 @@ export function createInitialSeedState(): SeedState {
 			owner_user_id: arturo.id,
 			tags: ['Desde anuncio', 'Datos de ejemplo'],
 			lead_score: 90,
-			lead_summary: 'Respondió desde el anuncio de catálogo de temporada buscando paquete de identidad y sitio.',
+			lead_summary:
+				'Respondió desde el anuncio de catálogo de temporada buscando paquete de identidad y sitio.',
 			ai_intent_label: 'Alta intención',
 			next_step_title: 'Enviar propuesta con tiempos',
 			next_step_at_label: 'Hoy, 18:00',
@@ -1298,8 +1335,20 @@ export function createInitialSeedState(): SeedState {
 	];
 
 	const pipelines: Pipeline[] = [
-		{ id: 'pip_wunderside', organization_id: orgWunderside.id, name: 'Pipeline principal', is_default: true, created_at: hoursAgo(720) },
-		{ id: 'pip_cafe_terral', organization_id: orgCafeTerral.id, name: 'Ventas B2B', is_default: true, created_at: hoursAgo(72) }
+		{
+			id: 'pip_wunderside',
+			organization_id: orgWunderside.id,
+			name: 'Pipeline principal',
+			is_default: true,
+			created_at: hoursAgo(720)
+		},
+		{
+			id: 'pip_cafe_terral',
+			organization_id: orgCafeTerral.id,
+			name: 'Ventas B2B',
+			is_default: true,
+			created_at: hoursAgo(72)
+		}
 	];
 
 	const stages: PipelineStage[] = [
@@ -1770,7 +1819,8 @@ export function createInitialSeedState(): SeedState {
 			source_type: 'file',
 			source_url: null,
 			storage_path: 'org_wunderside/kb_ws_1/servicios-y-formas-de-pago.pdf',
-			content_preview: 'Estrategia, identidad visual, manual de marca y sitio web. Pago en 2 partes: 50% al iniciar y 50% al entregar.',
+			content_preview:
+				'Estrategia, identidad visual, manual de marca y sitio web. Pago en 2 partes: 50% al iniciar y 50% al entregar.',
 			embedding_model: 'gemini-embedding-001',
 			status: 'ready',
 			error_detail: null,
@@ -1947,7 +1997,11 @@ export function createInitialSeedState(): SeedState {
 		}
 	];
 
-	const { contentPosts, adCampaigns, publicComments, reviews } = createContentCommunityFixtures({ arturo, maria, orgWunderside }, hoursAgo, daysFromNow);
+	const { contentPosts, adCampaigns, publicComments, reviews } = createContentCommunityFixtures(
+		{ arturo, maria, orgWunderside },
+		hoursAgo,
+		daysFromNow
+	);
 
 	return {
 		profiles: [arturo, maria, diegoMember, sofiaMember],

@@ -1,11 +1,9 @@
-import { isMockExternalAccountId } from '$lib/server/channels/config';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type { OnboardingPayload } from '$lib/constants/onboarding';
 import type { KnowledgeUploadedFile } from '$lib/server/ai/knowledge-ingest';
-import { computeAiRoiMetrics } from '$lib/server/ai/roi';
 import { getUsageSummary } from '$lib/server/billing/plans';
+import { isMockExternalAccountId } from '$lib/server/channels/config';
 import { deletePrivateStorageFile } from '$lib/server/storage';
-import { getSupabaseAdminClient, isSupabaseAdminConfigured } from '$lib/server/supabase-admin';
+import { isSupabaseAdminConfigured } from '$lib/server/supabase-admin';
 import type { Database } from '$lib/types/database.types';
 import {
 	DEMO_SIM_CONTACT_EMAIL,
@@ -15,9 +13,8 @@ import {
 	type AdCapiDestination,
 	type AdConversionEvent,
 	type AdSalesSource,
-	type AdTrackingSite,
 	type AdsPlatform,
-	type AdsPageTab,
+	type AdTrackingSite,
 	type AiMode,
 	type AiSettings,
 	type BotGoal,
@@ -57,17 +54,23 @@ import {
 	type Review,
 	type RoleChangeRequest,
 	type SalesSourceType,
-	type TimelineEvent,
 	type TrackingSiteMode
 } from '$lib/types/domain';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { extractOrgPublicId } from './org-slug';
 import * as pg from './postgres';
 
-export { hashTokenSha256, isUuid } from './postgres';
-
-import { memoizeRequest, requireMem, resolveDbForOrg, usePgContext, type RepoContext } from './context';
 export { registerTestMemoryBackend } from './context';
 export type { RepoContext } from './context';
+export { hashTokenSha256, isUuid } from './postgres';
+
+import {
+	memoizeRequest,
+	requireMem,
+	resolveDbForOrg,
+	usePgContext,
+	type RepoContext
+} from './context';
 
 export async function getOrganizationBySlug(
 	slug: string,
@@ -207,7 +210,9 @@ export async function getLayoutWorkspaceData(org: Organization, ctx?: RepoContex
 			pg.pgCountOpenConversations(db, org.id)
 		]);
 		const activeChannelsCount = channels.filter((c) => c.status === 'active').length;
-		const usageSummary = usagePeriod ? getUsageSummary(org, usagePeriod, activeChannelsCount) : null;
+		const usageSummary = usagePeriod
+			? getUsageSummary(org, usagePeriod, activeChannelsCount)
+			: null;
 		return { members, channels, usageSummary, unreadBadge };
 	}
 
@@ -300,7 +305,7 @@ export async function getContactDetailPageData(
 	organizationId: string,
 	contactId: string,
 	ctx?: RepoContext,
-    page?: { offset: number; limit: number }
+	page?: { offset: number; limit: number }
 ) {
 	const db = resolveDbForOrg(organizationId, ctx);
 	if (db) {
@@ -308,22 +313,35 @@ export async function getContactDetailPageData(
 			db,
 			organizationId,
 			contactId,
-			getWorkspaceMembersCached(db, organizationId, ctx), page
+			getWorkspaceMembersCached(db, organizationId, ctx),
+			page
 		);
 	}
 	const snapshot = requireMem().getWorkspaceSnapshot(organizationId);
 	if (!snapshot) return null;
 	const contact = snapshot.contacts.find((c) => c.id === contactId);
 	if (!contact) return null;
-    const offset = page?.offset ?? 0; const limit = page?.limit ?? 1000;
-    const allNotes = snapshot.notes.filter(n => n.contact_id === contact.id).sort((a,b) => b.created_at.localeCompare(a.created_at) || b.id-a.id);
-    const allDeals = snapshot.deals.filter(d => d.contact_id === contact.id).sort((a,b) => a.position-b.position || a.id.localeCompare(b.id));
+	const offset = page?.offset ?? 0;
+	const limit = page?.limit ?? 1000;
+	const allNotes = snapshot.notes
+		.filter((n) => n.contact_id === contact.id)
+		.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id);
+	const allDeals = snapshot.deals
+		.filter((d) => d.contact_id === contact.id)
+		.sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
+	const deals = allDeals.slice(offset, offset + limit);
+	const activeDeal = page
+		? allDeals.find((deal) =>
+				snapshot.stages.some((stage) => stage.id === deal.stage_id && !stage.is_terminal)
+			)
+		: null;
+	if (activeDeal && !deals.some((deal) => deal.id === activeDeal.id)) deals.push(activeDeal);
 	return {
-        hasMoreContext: Math.max(allNotes.length, allDeals.length) > offset + limit,
-        nextContextOffset: offset + limit,
+		hasMoreContext: Math.max(allNotes.length, allDeals.length) > offset + limit,
+		nextContextOffset: offset + limit,
 		contact,
 		identities: snapshot.identities.filter((i) => i.contact_id === contact.id),
-		deals: allDeals.slice(offset, offset + limit),
+		deals,
 		stages: snapshot.stages,
 		notes: allNotes.slice(offset, offset + limit),
 		conversation: snapshot.conversations.find((c) => c.contact_id === contact.id) ?? null,
@@ -472,48 +490,6 @@ export async function incrementCommentAutomationTrigger(
 		item.trigger_count = (item.trigger_count ?? 0) + 1;
 		item.last_triggered_at = new Date().toISOString();
 	}
-}
-
-export async function getContentPageData(organizationId: string, ctx?: RepoContext) {
-	const db = resolveDbForOrg(organizationId, ctx);
-	if (db) {
-		return pg.pgGetContentPageData(db, organizationId);
-	}
-	const snapshot = requireMem().getWorkspaceSnapshot(organizationId);
-	return {
-		posts: snapshot?.contentPosts ?? [],
-		mediaAssets: requireMem().listMediaAssets(organizationId),
-		campaigns: snapshot?.adCampaigns ?? [],
-		conversations: snapshot?.conversations ?? [],
-		deals: snapshot?.deals ?? []
-	};
-}
-
-export async function getAdsPageData(
-	organizationId: string,
-	ctx?: RepoContext,
-	tab: AdsPageTab = 'results',
-	lazy = false
-) {
-	const db = resolveDbForOrg(organizationId, ctx);
-	if (db) {
-		return pg.pgGetAdsPageData(db, organizationId, tab, lazy);
-	}
-	const includeResults = !lazy && tab === 'results';
-	const snapshot = requireMem().getWorkspaceSnapshot(organizationId);
-	return {
-		activeCapiDestinationCount: requireMem().listAdCapiDestinations(organizationId).filter((item) => item.is_active).length,
-		campaigns: snapshot?.adCampaigns ?? [],
-		posts: snapshot?.contentPosts ?? [],
-		conversations: snapshot?.conversations ?? [],
-		contacts: lazy ? [] : snapshot?.contacts ?? [],
-		deals: snapshot?.deals ?? [],
-		stages: lazy ? [] : snapshot?.stages ?? [],
-		capiDestinations: lazy ? [] : requireMem().listAdCapiDestinations(organizationId),
-		conversionEvents: includeResults ? requireMem().listAdConversionEvents(organizationId, 20) : [],
-		trackingSites: includeResults ? requireMem().listAdTrackingSites(organizationId) : [],
-		salesSources: includeResults ? requireMem().listAdSalesSources(organizationId) : []
-	};
 }
 
 export async function getSettingsPageData(org: Organization, ctx?: RepoContext) {
@@ -710,7 +686,11 @@ export async function sendManualMessage(
 ): Promise<Message> {
 	const db = resolveDbForOrg(params.organizationId, ctx);
 	if (db) {
-		return pg.pgSendManualMessage(db, params, ctx?.sessionUser?.id === params.userId ? ctx.sessionUser.full_name : undefined);
+		return pg.pgSendManualMessage(
+			db,
+			params,
+			ctx?.sessionUser?.id === params.userId ? ctx.sessionUser.full_name : undefined
+		);
 	}
 	return requireMem().sendManualMessage(params);
 }
@@ -1109,9 +1089,7 @@ export async function refreshInvitationToken(
 	return requireMem().refreshInvitationToken(params);
 }
 
-export async function getInvitationByToken(
-	token: string
-): Promise<OrganizationInvitation | null> {
+export async function getInvitationByToken(token: string): Promise<OrganizationInvitation | null> {
 	if (isSupabaseAdminConfigured()) {
 		return pg.pgGetInvitationByToken(token);
 	}
@@ -1152,7 +1130,9 @@ export async function createRoleChangeRequest(
 	ctx?: RepoContext
 ): Promise<RoleChangeRequest> {
 	if (usePgContext(ctx)) {
-		throw new Error('Las solicitudes de acceso no están disponibles. Pide a un administrador que cambie tu rol en Ajustes → Equipo.');
+		throw new Error(
+			'Las solicitudes de acceso no están disponibles. Pide a un administrador que cambie tu rol en Ajustes → Equipo.'
+		);
 	}
 	return requireMem().createRoleChangeRequest(params);
 }
@@ -1163,7 +1143,10 @@ export async function resolveRoleChangeRequest(
 	approve: boolean,
 	ctx?: RepoContext
 ): Promise<void> {
-	if (usePgContext(ctx)) throw new Error('Las solicitudes de acceso no están disponibles. Cambia el rol desde Ajustes → Equipo.');
+	if (usePgContext(ctx))
+		throw new Error(
+			'Las solicitudes de acceso no están disponibles. Cambia el rol desde Ajustes → Equipo.'
+		);
 	return requireMem().resolveRoleChangeRequest(organizationId, requestId, approve);
 }
 

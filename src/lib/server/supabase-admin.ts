@@ -1,14 +1,13 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { env as privateEnv } from '$env/dynamic/private';
 import { env as publicEnv } from '$env/dynamic/public';
 import type { Database } from '$lib/types/database.types';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 let cachedAdmin: { url: string; key: string; client: SupabaseClient<Database> } | null = null;
 
 export function isSupabaseConfigured(): boolean {
 	return Boolean(
-		publicEnv.PUBLIC_SUPABASE_URL?.trim() &&
-			publicEnv.PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim()
+		publicEnv.PUBLIC_SUPABASE_URL?.trim() && publicEnv.PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim()
 	);
 }
 

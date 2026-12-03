@@ -1,79 +1,75 @@
 import { isOrganizationSubscriptionBlocked } from '$lib/server/billing/plans';
 import type {
-NormalizedInboundAttachment,
-OutboundCtaUrl,
-OutboundMessageButton
+	NormalizedInboundAttachment,
+	OutboundCtaUrl,
+	OutboundMessageButton
 } from '$lib/server/channels/provider';
 import { getChannelProvider } from '$lib/server/channels/zernio';
 import { UUID_REGEX } from '$lib/server/ids';
 import { logEvent } from '$lib/server/observability';
 import {
-downloadPrivateMediaAsBase64,
-mirrorExternalMediaToPrivateStorage
+	downloadPrivateMediaAsBase64,
+	mirrorExternalMediaToPrivateStorage
 } from '$lib/server/storage';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
-import type { Database,Json } from '$lib/types/database.types';
+import type { Database, Json } from '$lib/types/database.types';
 import type {
-AiConversationPhase,
-AiPauseSource,
-AiSettings,
-BotGoal,
-ConnectedChannel,
-Contact,
-Conversation,
-ConversationOriginType,
-KnowledgeDocument,
-MessageAttachment,
-OfferType,
-Organization,
-OrgUsagePeriod,
-PipelineStage,
-Platform
+	AiConversationPhase,
+	AiPauseSource,
+	AiSettings,
+	BotGoal,
+	ConnectedChannel,
+	Contact,
+	Conversation,
+	ConversationOriginType,
+	KnowledgeDocument,
+	MessageAttachment,
+	OfferType,
+	Organization,
+	OrgUsagePeriod,
+	PipelineStage,
+	Platform
 } from '$lib/types/domain';
 import {
-buildOutboundInteractiveOptions,
-generateInboundAutoReplyTurn,
-generateMockAiTurn,
-type AiActiveEvent,
-type AiContactContext,
-type AiHistoryTurn,
-type AiUsageTokens,
-type InboundAiTurnResult,
-type InboundMediaPart
+	buildOutboundInteractiveOptions,
+	generateInboundAutoReplyTurn,
+	generateMockAiTurn,
+	type AiActiveEvent,
+	type AiContactContext,
+	type AiHistoryTurn,
+	type AiUsageTokens,
+	type InboundAiTurnResult,
+	type InboundMediaPart
 } from './client';
 import { loadAiProcessorContext } from './processor-context';
 import { prepareInboundMedia } from './processor-media';
 import { timeProcessorDeps } from './processor-timing';
 import {
-DEFAULT_HANDOFF_MESSAGE,
-deriveContactLifecycle,
-evaluateFrictionEscalation,
-extractSafeFirstName,
-isStageWonOutcome,
-isWithinMeta24hWindow,
-mergeTrailingInboundBurst,
-resolveQualificationPlan,
-shouldAutoResumeConversation,
-type QualificationPlan
+	DEFAULT_HANDOFF_MESSAGE,
+	deriveContactLifecycle,
+	evaluateFrictionEscalation,
+	extractSafeFirstName,
+	isStageWonOutcome,
+	isWithinMeta24hWindow,
+	mergeTrailingInboundBurst,
+	resolveQualificationPlan,
+	shouldAutoResumeConversation,
+	type QualificationPlan
 } from './qualification';
-import { searchWorkspaceKnowledge,selectRelevantKnowledge } from './rag';
-import {
-consumeAiQuota,
-recordAiUsageLedger,
-type ConsumeAiQuotaResult
-} from './usage';
+import { searchWorkspaceKnowledge, selectRelevantKnowledge } from './rag';
+import { consumeAiQuota, recordAiUsageLedger, type ConsumeAiQuotaResult } from './usage';
 
 export {
-DEFAULT_HANDOFF_MESSAGE,
-deriveContactLifecycle,
-evaluateFrictionEscalation,
-extractSafeFirstName,
-isStageWonOutcome,
-isWithinMeta24hWindow,
-mergeTrailingInboundBurst,
-resolveQualificationPlan,
-shouldAutoResumeConversation,
-type QualificationPlan
+	DEFAULT_HANDOFF_MESSAGE,
+	deriveContactLifecycle,
+	evaluateFrictionEscalation,
+	extractSafeFirstName,
+	isStageWonOutcome,
+	isWithinMeta24hWindow,
+	mergeTrailingInboundBurst,
+	resolveQualificationPlan,
+	shouldAutoResumeConversation,
+	type QualificationPlan
 };
 
 export interface AiDebounceJob {
@@ -85,12 +81,7 @@ export interface AiDebounceJob {
 }
 
 export interface AiJobResult {
-	status:
-		| 'replied'
-		| 'qualified_only'
-		| 'handoff'
-		| 'aborted_pre_send'
-		| 'skipped';
+	status: 'replied' | 'qualified_only' | 'handoff' | 'aborted_pre_send' | 'skipped';
 	reason?: string;
 	externalMessageId?: string;
 	usagePeriodId?: number | null;
@@ -150,11 +141,13 @@ export interface AiProcessorContext {
 		disclose_ai_identity?: boolean;
 		interactive_buttons_enabled?: boolean;
 	};
-	contact: (Pick<Contact, 'id' | 'name' | 'email' | 'phone'> & {
-		tags?: string[];
-		lead_score?: number;
-		lead_summary?: string | null;
-	}) | null;
+	contact:
+		| (Pick<Contact, 'id' | 'name' | 'email' | 'phone'> & {
+				tags?: string[];
+				lead_score?: number;
+				lead_summary?: string | null;
+		  })
+		| null;
 	recentMessages: Array<{
 		id: number;
 		direction: 'inbound' | 'outbound';
@@ -167,7 +160,14 @@ export interface AiProcessorContext {
 	stages: Array<
 		Pick<
 			PipelineStage,
-			'id' | 'pipeline_id' | 'name' | 'slug' | 'position' | 'is_terminal' | 'terminal_outcome' | 'ai_qualification_hint'
+			| 'id'
+			| 'pipeline_id'
+			| 'name'
+			| 'slug'
+			| 'position'
+			| 'is_terminal'
+			| 'terminal_outcome'
+			| 'ai_qualification_hint'
 		>
 	>;
 	latestDeal: {
@@ -327,7 +327,6 @@ export async function processInboundAiPreview(
 
 	return { skipped: false as const, turn };
 }
-
 
 function createDefaultProcessorDeps(platform?: App.Platform): AiProcessorDeps {
 	return {
@@ -491,9 +490,7 @@ function createDefaultProcessorDeps(platform?: App.Platform): AiProcessorDeps {
 							last_moved_by: dealUpdate.lastMovedBy,
 							ai_last_reason: dealUpdate.aiLastReason,
 							qualification_data: (dealUpdate.qualificationData ?? {}) as NonNullable<Json>,
-							...(dealUpdate.valueCents !== undefined
-								? { value_cents: dealUpdate.valueCents }
-								: {})
+							...(dealUpdate.valueCents !== undefined ? { value_cents: dealUpdate.valueCents } : {})
 						})
 						.eq('id', dealUpdate.dealId)
 						.eq('organization_id', orgId);
@@ -644,14 +641,12 @@ export async function processAiDebounceJob(
 	overrides?: Partial<AiProcessorDeps>,
 	options?: { platform?: App.Platform }
 ): Promise<AiJobResult> {
-	const deps = timeProcessorDeps({ ...createDefaultProcessorDeps(options?.platform), ...overrides }, job);
-
-	const lease = await deps.acquireLease(
-		job.organizationId,
-		job.conversationId,
-		job.messageId,
-		35
+	const deps = timeProcessorDeps(
+		{ ...createDefaultProcessorDeps(options?.platform), ...overrides },
+		job
 	);
+
+	const lease = await deps.acquireLease(job.organizationId, job.conversationId, job.messageId, 35);
 	if (!lease.acquired) {
 		return { status: 'skipped', reason: lease.reason };
 	}
@@ -705,9 +700,7 @@ export async function processAiDebounceJob(
 		}
 
 		const inboundMsg =
-			ctx.recentMessages.find((m) => m.id === job.messageId) ??
-			ctx.recentMessages.at(-1) ??
-			null;
+			ctx.recentMessages.find((m) => m.id === job.messageId) ?? ctx.recentMessages.at(-1) ?? null;
 
 		const { hasInboundAudio, mediaParts } = await prepareInboundMedia(job, ctx, inboundMsg, deps);
 
@@ -726,8 +719,7 @@ export async function processAiDebounceJob(
 			ctx.aiSettings.auto_reply_enabled &&
 			ctx.conv.ai_reply_count >= ctx.aiSettings.max_ai_replies_per_thread
 		) {
-			const handoffBody =
-				ctx.aiSettings.handoff_message?.trim() || DEFAULT_HANDOFF_MESSAGE;
+			const handoffBody = ctx.aiSettings.handoff_message?.trim() || DEFAULT_HANDOFF_MESSAGE;
 			try {
 				const preSend = await deps.verifyReadyForSend(ctx.org.id, ctx.conv.id, job.messageId);
 				if (preSend.ready) {
@@ -861,7 +853,11 @@ export async function processAiDebounceJob(
 					}
 				: undefined;
 
-		const { result: turn, model, usage } = await deps.generateReply({
+		const {
+			result: turn,
+			model,
+			usage
+		} = await deps.generateReply({
 			organizationName: ctx.org.name,
 			businessContext: ctx.aiSettings.business_context,
 			handoffRules: ctx.aiSettings.handoff_rules,
@@ -1019,10 +1015,7 @@ export async function processAiDebounceJob(
 			action: 'auto_reply'
 		});
 		if (!quota.allowed) {
-			await Promise.all([
-				runQualificationIfNeeded(),
-				recordQualifyOnlyLedger(quota.usagePeriodId)
-			]);
+			await Promise.all([runQualificationIfNeeded(), recordQualifyOnlyLedger(quota.usagePeriodId)]);
 			processedMessageId = job.messageId;
 			return { status: 'skipped', reason: quota.reason };
 		}

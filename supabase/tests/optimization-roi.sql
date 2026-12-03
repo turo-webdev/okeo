@@ -2,9 +2,9 @@
 \set ON_ERROR_STOP on
 DO $$ BEGIN IF to_regclass('public.organizations') IS NOT NULL THEN
   RAISE EXCEPTION 'Use an empty disposable database'; END IF; END $$;
-CREATE ROLE authenticated;
-CREATE ROLE anon;
-CREATE ROLE service_role;
+DO $$ DECLARE name text; BEGIN FOREACH name IN ARRAY ARRAY['authenticated','anon','service_role'] LOOP
+  IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname=name) THEN EXECUTE format('CREATE ROLE %I',name); END IF;
+END LOOP; END $$;
 CREATE SCHEMA private;
 CREATE SCHEMA auth;
 CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$
@@ -14,7 +14,9 @@ CREATE TABLE public.organizations(id uuid PRIMARY KEY, currency text);
 CREATE TABLE public.organization_members(organization_id uuid, user_id uuid, role text);
 CREATE FUNCTION private.is_org_member(target_org_id uuid, min_role text DEFAULT 'viewer')
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
-  SELECT EXISTS(SELECT 1 FROM public.organization_members WHERE organization_id=target_org_id AND user_id=(SELECT auth.uid()))
+  SELECT EXISTS(SELECT 1 FROM public.organization_members WHERE organization_id=target_org_id AND user_id=(SELECT auth.uid())
+    AND (CASE role WHEN 'owner' THEN 4 WHEN 'admin' THEN 3 WHEN 'agent' THEN 2 ELSE 1 END) >=
+      (CASE min_role WHEN 'owner' THEN 4 WHEN 'admin' THEN 3 WHEN 'agent' THEN 2 ELSE 1 END))
 $$;
 CREATE TABLE public.org_usage_periods(id bigint GENERATED ALWAYS AS IDENTITY, organization_id uuid, period_start timestamptz, period_end timestamptz);
 CREATE TABLE public.conversations(id uuid PRIMARY KEY, organization_id uuid, contact_id uuid, ai_reply_count int, ai_paused boolean, ai_pause_source text, followup_count int, followup_sent_at timestamptz, last_inbound_at timestamptz, origin_type text);

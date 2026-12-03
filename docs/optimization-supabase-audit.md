@@ -21,13 +21,13 @@ RLS permanece habilitado en 34/34 tablas públicas, 0 buckets públicos, índice
 
 - **Leaked Password Protection Disabled** (warning; 1): [remediación](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection). Configuración Auth existente pendiente de una fase de seguridad; no fue alterada por la optimización.
 - **RLS Enabled No Policy** (info; 2): [remediación](https://supabase.com/docs/guides/database/database-linter?lint=0008_rls_enabled_no_policy). Dos tablas de uso exclusivo del servidor, decisión intencional.
-- **Unused Index** (info; 35): [remediación](https://supabase.com/docs/guides/database/database-linter?lint=0005_unused_index). Sin eliminación automática por el motivo anterior.
+- **Unused Index** (info; 33): [remediación](https://supabase.com/docs/guides/database/database-linter?lint=0005_unused_index). Sin eliminación automática por el motivo anterior.
 
 Cobertura reportada: security=complete, performance=complete, health=complete.
 
 ## Historial remoto de migraciones
 
-El historial remoto contiene 30 migraciones. Los nombres de las 25 originales corresponden al repositorio, con timestamps históricos diferentes. No ejecutar un db push que intente reaplicarlas. Las cinco nuevas se aplicaron mediante MCP, después de pruebas locales; el nombre relaciona el SQL versionado con la versión remota. Se regeneraron los tipos desde Supabase.
+El historial remoto contiene 32 migraciones. Los nombres de las 25 originales corresponden al repositorio, con timestamps históricos diferentes. No ejecutar un db push que intente reaplicarlas. Las siete nuevas se aplicaron mediante MCP, después de pruebas locales; el nombre relaciona el SQL versionado con la versión remota. Se regeneraron los tipos desde Supabase.
 
 | Nombre | Versión remota |
 | --- | --- |
@@ -36,5 +36,7 @@ El historial remoto contiene 30 migraciones. Los nombres de las 25 originales co
 | remove_duplicate_and_cover_foreign_keys | 20261203182428 |
 | ads_sync_leases | 20261203183032 |
 | replace_knowledge_index_atomically | 20261203184740 |
+| ads_overview_aggregate | 20261203190326 |
+| inbox_community_filters | 20261203192416 |
 
 No se cambiaron firmas de webhooks, cuotas, pausas humanas, permisos de buckets ni datos de clientes durante esta limpieza.

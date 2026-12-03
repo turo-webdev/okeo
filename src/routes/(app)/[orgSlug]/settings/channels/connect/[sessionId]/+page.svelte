@@ -1,5 +1,5 @@
 <script lang="ts">
-import { CHANNEL_PLAN_LABEL } from '$lib/constants/plans';
+	import { CHANNEL_PLAN_LABEL } from '$lib/constants/plans';
 	import { enhance } from '$app/forms';
 	import { markWorkspaceViewsStale } from '$lib/client/workspace-cache';
 	import BrandLogo from '$lib/components/shared/BrandLogo.svelte';
@@ -17,10 +17,20 @@ import { CHANNEL_PLAN_LABEL } from '$lib/constants/plans';
 	let retryError = $state<string | null>(null);
 
 	$effect(() => {
-		if (data.state === 'ready' && data.platform === 'facebook' && data.pages.length === 1 && !selectedPageId) {
+		if (
+			data.state === 'ready' &&
+			data.platform === 'facebook' &&
+			data.pages.length === 1 &&
+			!selectedPageId
+		) {
 			selectedPageId = data.pages[0].pageId;
 		}
-		if (data.state === 'ready' && data.platform === 'whatsapp' && data.phones.length === 1 && !selectedPhoneId) {
+		if (
+			data.state === 'ready' &&
+			data.platform === 'whatsapp' &&
+			data.phones.length === 1 &&
+			!selectedPhoneId
+		) {
 			selectedPhoneId = data.phones[0].phoneNumberId;
 		}
 	});
@@ -124,13 +134,18 @@ import { CHANNEL_PLAN_LABEL } from '$lib/constants/plans';
 					</p>
 
 					{#if data.platform === 'facebook' && data.truncated}
-						<p class="mt-4 rounded-lg border border-note-border bg-note-soft px-3.5 py-2.5 text-xs text-amber-ink">
-							Meta limitó la lista visible porque administras muchas Páginas. Si no ves la que buscas, revisa tus permisos de Página e inténtalo de nuevo.
+						<p
+							class="mt-4 rounded-lg border border-note-border bg-note-soft px-3.5 py-2.5 text-xs text-amber-ink"
+						>
+							Meta limitó la lista visible porque administras muchas Páginas. Si no ves la que
+							buscas, revisa tus permisos de Página e inténtalo de nuevo.
 						</p>
 					{/if}
 
 					{#if formError}
-						<p class="mt-4 rounded-lg border border-note-border bg-note-soft px-3.5 py-2.5 text-xs text-amber-ink">
+						<p
+							class="mt-4 rounded-lg border border-note-border bg-note-soft px-3.5 py-2.5 text-xs text-amber-ink"
+						>
 							{formError}
 						</p>
 					{/if}
@@ -292,7 +307,9 @@ import { CHANNEL_PLAN_LABEL } from '$lib/constants/plans';
 					</form>
 				{:else if data.state === 'completed'}
 					<div class="flex flex-col items-start">
-						<span class="flex size-10 items-center justify-center rounded-full bg-sage-soft text-sage-ink">
+						<span
+							class="flex size-10 items-center justify-center rounded-full bg-sage-soft text-sage-ink"
+						>
 							<Check class="size-5" aria-hidden="true" />
 						</span>
 						<h1 class="mt-4 text-xl font-semibold tracking-tight text-ink">
@@ -305,7 +322,8 @@ import { CHANNEL_PLAN_LABEL } from '$lib/constants/plans';
 								({data.channelHandle})
 							{/if}
 							ya está {data.platform === 'whatsapp' ? 'activo' : 'activa'} en
-							<strong class="font-medium text-ink">{currentOrg.name}</strong> y listo para recibir mensajes en tu Inbox.
+							<strong class="font-medium text-ink">{currentOrg.name}</strong> y listo para recibir mensajes
+							en tu Inbox.
 						</p>
 
 						<div class="mt-6 flex w-full flex-col gap-2.5 sm:flex-row">
@@ -325,7 +343,9 @@ import { CHANNEL_PLAN_LABEL } from '$lib/constants/plans';
 					</div>
 				{:else if data.state === 'empty'}
 					<div class="flex flex-col items-start">
-						<span class="flex size-10 items-center justify-center rounded-full bg-note-soft text-amber-ink">
+						<span
+							class="flex size-10 items-center justify-center rounded-full bg-note-soft text-amber-ink"
+						>
 							<AlertCircle class="size-5" aria-hidden="true" />
 						</span>
 						<h1 class="mt-4 text-xl font-semibold tracking-tight text-ink">
@@ -335,15 +355,19 @@ import { CHANNEL_PLAN_LABEL } from '$lib/constants/plans';
 						</h1>
 						<p class="mt-2 text-sm leading-relaxed text-ink-secondary">
 							{#if data.platform === 'whatsapp'}
-								Tu cuenta autorizó el acceso, pero no recibimos números de WhatsApp Business disponibles.
-								En Meta, asegúrate de seleccionar o registrar al menos un número antes de continuar.
+								Tu cuenta autorizó el acceso, pero no recibimos números de WhatsApp Business
+								disponibles. En Meta, asegúrate de seleccionar o registrar al menos un número antes
+								de continuar.
 							{:else}
-								Tu cuenta autorizó el acceso, pero no recibimos Páginas de Facebook administradas con permisos de mensajería.
-								En Meta, asegúrate de marcar al menos una Página antes de continuar.
+								Tu cuenta autorizó el acceso, pero no recibimos Páginas de Facebook administradas
+								con permisos de mensajería. En Meta, asegúrate de marcar al menos una Página antes
+								de continuar.
 							{/if}
 						</p>
 						{#if formError}
-							<p class="mt-4 w-full rounded-lg border border-note-border bg-note-soft px-3.5 py-2.5 text-xs text-amber-ink">
+							<p
+								class="mt-4 w-full rounded-lg border border-note-border bg-note-soft px-3.5 py-2.5 text-xs text-amber-ink"
+							>
 								{formError}
 							</p>
 						{/if}
@@ -367,14 +391,17 @@ import { CHANNEL_PLAN_LABEL } from '$lib/constants/plans';
 					</div>
 				{:else if data.state === 'subscription_required'}
 					<div class="flex flex-col items-start">
-						<span class="flex size-10 items-center justify-center rounded-full bg-note-soft text-amber-ink">
+						<span
+							class="flex size-10 items-center justify-center rounded-full bg-note-soft text-amber-ink"
+						>
 							<AlertCircle class="size-5" aria-hidden="true" />
 						</span>
 						<h1 class="mt-4 text-xl font-semibold tracking-tight text-ink">
 							Suscripción requerida
 						</h1>
 						<p class="mt-2 text-sm leading-relaxed text-ink-secondary">
-							Activa tu plan ({CHANNEL_PLAN_LABEL}) en Configuración → Plan antes de completar la conexión de este canal.
+							Activa tu plan ({CHANNEL_PLAN_LABEL}) en Configuración → Plan antes de completar la
+							conexión de este canal.
 						</p>
 						<a
 							href="/{currentOrg.slug}/settings?panel=plan"
@@ -387,7 +414,8 @@ import { CHANNEL_PLAN_LABEL } from '$lib/constants/plans';
 					<div class="flex flex-col items-start">
 						<h1 class="text-xl font-semibold tracking-tight text-ink">Permisos insuficientes</h1>
 						<p class="mt-2 text-sm leading-relaxed text-ink-secondary">
-							Solo propietarios o administradores del workspace pueden completar la conexión de un canal.
+							Solo propietarios o administradores del workspace pueden completar la conexión de un
+							canal.
 						</p>
 						<a
 							href="/{currentOrg.slug}/settings?panel=canales"
@@ -398,7 +426,9 @@ import { CHANNEL_PLAN_LABEL } from '$lib/constants/plans';
 					</div>
 				{:else}
 					<div class="flex flex-col items-start">
-						<span class="flex size-10 items-center justify-center rounded-full bg-note-soft text-amber-ink">
+						<span
+							class="flex size-10 items-center justify-center rounded-full bg-note-soft text-amber-ink"
+						>
 							<AlertCircle class="size-5" aria-hidden="true" />
 						</span>
 						<h1 class="mt-4 text-xl font-semibold tracking-tight text-ink">
@@ -412,15 +442,20 @@ import { CHANNEL_PLAN_LABEL } from '$lib/constants/plans';
 						</h1>
 						<p class="mt-2 text-sm leading-relaxed text-ink-secondary">
 							{#if data.state === 'expired'}
-								Por seguridad, las sesiones de conexión caducan después de 10 minutos. Inicia nuevamente desde Ajustes → Canales.
+								Por seguridad, las sesiones de conexión caducan después de 10 minutos. Inicia
+								nuevamente desde Ajustes → Canales.
 							{:else if data.state === 'completing'}
-								Recibimos tu selección y estamos guardando el canal. Recarga en unos segundos si aún no ves la confirmación.
+								Recibimos tu selección y estamos guardando el canal. Recarga en unos segundos si aún
+								no ves la confirmación.
 							{:else}
-								Esta sesión ya se utilizó, fue cancelada o pertenece a otro usuario. Inicia la conexión de nuevo desde Canales.
+								Esta sesión ya se utilizó, fue cancelada o pertenece a otro usuario. Inicia la
+								conexión de nuevo desde Canales.
 							{/if}
 						</p>
 						{#if formError}
-							<p class="mt-4 w-full rounded-lg border border-note-border bg-note-soft px-3.5 py-2.5 text-xs text-amber-ink">
+							<p
+								class="mt-4 w-full rounded-lg border border-note-border bg-note-soft px-3.5 py-2.5 text-xs text-amber-ink"
+							>
 								{formError}
 							</p>
 						{/if}

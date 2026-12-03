@@ -127,8 +127,11 @@
 						✓ Pago confirmado. Tus cupos y respuestas de IA ya están sincronizados.
 					</p>
 				{:else}
-					<p class="rounded-lg border border-note-border bg-note-soft px-3 py-2 text-xs text-amber-ink">
-						Pago recibido. Estamos sincronizando tu suscripción; recarga en unos segundos si aún no se refleja.
+					<p
+						class="rounded-lg border border-note-border bg-note-soft px-3 py-2 text-xs text-amber-ink"
+					>
+						Pago recibido. Estamos sincronizando tu suscripción; recarga en unos segundos si aún no
+						se refleja.
 					</p>
 				{/if}
 			{:else if billingFeedback === 'credits_success'}
@@ -136,7 +139,9 @@
 					✓ Créditos extra de IA acreditados a tu periodo actual.
 				</p>
 			{:else if billingFeedback === 'canceled'}
-				<p class="rounded-lg border border-note-border bg-note-soft px-3 py-2 text-xs text-amber-ink">
+				<p
+					class="rounded-lg border border-note-border bg-note-soft px-3 py-2 text-xs text-amber-ink"
+				>
 					El proceso de pago fue cancelado; no se realizó ningún cargo.
 				</p>
 			{/if}
@@ -148,7 +153,9 @@
 			{/if}
 
 			{#if billingError}
-				<p class="rounded-lg border border-note-border bg-note-soft px-3 py-2 text-xs text-amber-ink">
+				<p
+					class="rounded-lg border border-note-border bg-note-soft px-3 py-2 text-xs text-amber-ink"
+				>
 					{billingError}
 				</p>
 			{/if}
@@ -160,7 +167,9 @@
 						: `${formatCurrencyAmount(usageSummary.monthlyTotal, currency)}/mes`}
 				</p>
 				<p class="mt-0.5 text-xs text-ink-muted">
-					{formatCurrencyAmount(unitPrice, currency)}/canal · {INCLUDED_AI_REPLIES_PER_CHANNEL.toLocaleString('en-US')} respuestas IA por canal · Usuarios ilimitados
+					{formatCurrencyAmount(unitPrice, currency)}/canal · {INCLUDED_AI_REPLIES_PER_CHANNEL.toLocaleString(
+						'en-US'
+					)} respuestas IA por canal · Usuarios ilimitados
 				</p>
 			</div>
 
@@ -168,7 +177,9 @@
 				<div class="flex items-center justify-between text-xs">
 					<span class="text-ink-secondary">Respuestas de IA</span>
 					<span class="font-medium text-ink">
-						{usageSummary.usedAiReplies.toLocaleString('en-US')} / {usageSummary.includedAiReplies.toLocaleString('en-US')}
+						{usageSummary.usedAiReplies.toLocaleString('en-US')} / {usageSummary.includedAiReplies.toLocaleString(
+							'en-US'
+						)}
 					</span>
 				</div>
 				<div class="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-surface">
@@ -179,13 +190,15 @@
 				</div>
 				{#if (usageSummary.bonusAiReplies ?? 0) > 0}
 					<p class="mt-1.5 text-[11px] text-sage-ink">
-						Incluye +{usageSummary.bonusAiReplies?.toLocaleString('en-US')} respuestas extra compradas en este ciclo.
+						Incluye +{usageSummary.bonusAiReplies?.toLocaleString('en-US')} respuestas extra compradas
+						en este ciclo.
 					</p>
 				{/if}
 			</div>
 
 			<p class="text-xs text-ink-secondary">
-				Canales {usageSummary.activeChannelsCount}/{usageSummary.channelSlots} · Equipo {membersCount} (Ilimitados)
+				Canales {usageSummary.activeChannelsCount}/{usageSummary.channelSlots} · Equipo {membersCount}
+				(Ilimitados)
 			</p>
 
 			{#if canManage}
@@ -204,13 +217,18 @@
 					</div>
 
 					<p class="text-[11px] text-ink-muted">
-						Total: {formatCurrencyAmount(desiredSlots * unitPrice, currency)}/mes · {(desiredSlots * INCLUDED_AI_REPLIES_PER_CHANNEL).toLocaleString('en-US')} respuestas IA/mes incluidas
+						Total: {formatCurrencyAmount(desiredSlots * unitPrice, currency)}/mes · {(
+							desiredSlots * INCLUDED_AI_REPLIES_PER_CHANNEL
+						).toLocaleString('en-US')} respuestas IA/mes incluidas
 					</p>
 
 					{#if channelsToPauseCount > 0}
 						<div class="space-y-2.5 rounded-xl border border-note-border bg-note-soft p-3 text-xs">
 							<p class="font-medium text-amber-ink">
-								Elige qué {channelsToPauseCount === 1 ? 'canal pausar' : `${channelsToPauseCount} canales pausar`} al bajar a {desiredSlots} {desiredSlots === 1 ? 'espacio' : 'espacios'}:
+								Elige qué {channelsToPauseCount === 1
+									? 'canal pausar'
+									: `${channelsToPauseCount} canales pausar`} al bajar a {desiredSlots}
+								{desiredSlots === 1 ? 'espacio' : 'espacios'}:
 							</p>
 							<div class="space-y-1.5">
 								{#each activeChannels as ch (ch.id)}
@@ -224,7 +242,10 @@
 											: 'border-border/70 bg-canvas/60 text-ink-secondary hover:bg-canvas'}"
 									>
 										<span class="flex min-w-0 items-center gap-2">
-											<ChannelIcon platform={ch.platform} class="size-3.5 shrink-0 text-ink-muted" />
+											<ChannelIcon
+												platform={ch.platform}
+												class="size-3.5 shrink-0 text-ink-muted"
+											/>
 											<span class="truncate font-medium">{ch.display_name}</span>
 											<span class="truncate text-[11px] text-ink-muted">{ch.handle_or_phone}</span>
 										</span>
@@ -241,7 +262,9 @@
 								{/each}
 							</div>
 							<p class="text-[11px] leading-snug text-ink-secondary">
-								Seleccionados: {selectedPauseChannelIds.length}/{channelsToPauseCount}. Se pausarán sin borrar tu historial y se desconectarán de Okeo tras 3 días si no vuelves a subir tu plan.
+								Seleccionados: {selectedPauseChannelIds.length}/{channelsToPauseCount}. Se pausarán
+								sin borrar tu historial y se desconectarán de Okeo tras 3 días si no vuelves a subir
+								tu plan.
 							</p>
 						</div>
 					{/if}
@@ -308,7 +331,8 @@
 
 					{#if !stripeConfigured}
 						<p class="text-[11px] text-ink-muted">
-							La pasarela de pagos no está disponible temporalmente. Intenta más tarde o contacta a soporte.
+							La pasarela de pagos no está disponible temporalmente. Intenta más tarde o contacta a
+							soporte.
 						</p>
 					{/if}
 				</div>
@@ -322,7 +346,8 @@
 									<span>Créditos extra de IA (Top-Up)</span>
 								</p>
 								<p class="mt-0.5 text-[11px] text-ink-secondary">
-									Suma +{AI_CREDIT_PACK_REPLIES.toLocaleString('en-US')} respuestas IA al instante sin cambiar tu suscripción.
+									Suma +{AI_CREDIT_PACK_REPLIES.toLocaleString('en-US')} respuestas IA al instante sin
+									cambiar tu suscripción.
 								</p>
 							</div>
 							<span class="shrink-0 font-semibold text-ink">
@@ -337,9 +362,11 @@
 								disabled={billingBusy !== null}
 								class="h-9 rounded-lg border border-border bg-card px-2 text-xs text-ink"
 							>
-                                {#each [1, 2, 5, 10] as packs}
-                                    <option value={packs}>{packs} (+{(packs * AI_CREDIT_PACK_REPLIES).toLocaleString('es-MX')} resp.)</option>
-                                {/each}
+								{#each [1, 2, 5, 10] as packs}
+									<option value={packs}
+										>{packs} (+{(packs * AI_CREDIT_PACK_REPLIES).toLocaleString('es-MX')} resp.)</option
+									>
+								{/each}
 							</select>
 							<button
 								type="button"
@@ -357,7 +384,8 @@
 			{/if}
 
 			<p class="text-[11px] text-ink-muted">
-				Puedes seguir viendo y respondiendo mensajes manualmente aunque se pause un canal o agotes tu cuota de IA.
+				Puedes seguir viendo y respondiendo mensajes manualmente aunque se pause un canal o agotes
+				tu cuota de IA.
 			</p>
 		</div>
 	{/if}

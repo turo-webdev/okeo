@@ -1,32 +1,26 @@
 <script lang="ts">
-	import { ADS_CHANNEL_PLATFORMS } from '$lib/utils/channel-capabilities';
 	import { enhance } from '$app/forms';
 	import { invalidate } from '$app/navigation';
-	import { page } from '$app/state';
+
 	import AdCampaignWizard from '$lib/components/ads/AdCampaignWizard.svelte';
 	import AdCampaignDetailLazy from '$lib/components/ads/AdCampaignDetailLazy.svelte';
 	import AdsConnections from '$lib/components/ads/AdsConnections.svelte';
 	import { subscribeOrgRealtime } from '$lib/supabase/realtime';
-	import { hasMinRole, type AdCampaign } from '$lib/types/domain';
-	import {
-		Plus,
-		Megaphone,
-		BarChart3,
-		Image as ImageIcon,
-		RefreshCw,
-		Trash2,
-		Send,
-		Copy,
-		Check,
-		Globe,
-		CreditCard,
-		Webhook
-	} from 'lucide-svelte';
+	import { hasMinRole, type AdCampaign, type ContentPost } from '$lib/types/domain';
+	import { Plus, Megaphone, BarChart3, Image as ImageIcon, RefreshCw } from 'lucide-svelte';
 
 	let { data } = $props();
 
 	let composing = $state(false);
 	let editingDraft = $state<AdCampaign | null>(null);
+	let draftSourcePost = $state<ContentPost | null>(null);
+	let wizardPosts = $derived(
+		data.denied
+			? []
+			: draftSourcePost && !data.posts.some((post) => post.id === draftSourcePost?.id)
+				? [...data.posts, draftSourcePost]
+				: data.posts
+	);
 	let selectedCampaignId = $state<string | null>(null);
 	let statusFilter = $state<'all' | 'active' | 'draft' | 'paused'>('all');
 	let syncingAds = $state(false);
@@ -63,7 +57,6 @@
 		});
 	});
 
-
 	let filteredCampaigns = $derived.by(() => {
 		if (data.denied) return [];
 		return data.campaigns.filter((c) => {
@@ -79,12 +72,8 @@
 					.filter((c) => c.status === 'active')
 					.reduce((sum, c) => sum + c.daily_budget_cents * c.duration_days, 0)
 	);
-	let totalAttributedConversations = $derived(
-		data.denied ? 0 : data.conversations.filter((c) => Boolean(c.source_ad_id)).length
-	);
-	let totalAttributedDeals = $derived(
-		data.denied ? 0 : data.deals.filter((d) => Boolean(d.source_ad_id)).length
-	);
+	let totalAttributedConversations = $derived(data.denied ? 0 : data.totalAttributedConversations);
+	let totalAttributedDeals = $derived(data.denied ? 0 : data.totalAttributedDeals);
 	let latestAdsSyncAt = $derived.by(() => {
 		if (data.denied) return null;
 		let bestTs = 0;
@@ -124,23 +113,7 @@
 	}
 
 	let postsById = $derived(new Map(data.denied ? [] : data.posts.map((p) => [p.id, p])));
-	let statsByCampaignId = $derived.by(() => {
-		const map = new Map<string, { conversations: number; deals: number }>();
-		if (data.denied) return map;
-		for (const c of data.conversations) {
-			if (!c.source_ad_id) continue;
-			const entry = map.get(c.source_ad_id);
-			if (entry) entry.conversations += 1;
-			else map.set(c.source_ad_id, { conversations: 1, deals: 0 });
-		}
-		for (const d of data.deals) {
-			if (!d.source_ad_id) continue;
-			const entry = map.get(d.source_ad_id);
-			if (entry) entry.deals += 1;
-			else map.set(d.source_ad_id, { conversations: 0, deals: 1 });
-		}
-		return map;
-	});
+	let statsByCampaignId = $derived(new Map(Object.entries(data.denied ? {} : data.campaignStats)));
 
 	function postFor(postId: string | null) {
 		if (data.denied || !postId) return null;
@@ -171,8 +144,6 @@
 		adsFeedback = { ok: true, text: 'Borrador de campaña eliminado.' };
 		await invalidate('app:ads');
 	}
-
-
 </script>
 
 <svelte:head>
@@ -180,14 +151,16 @@
 </svelte:head>
 
 {#if !data.denied}
-	<div class="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 overflow-y-auto px-4 pt-2 pb-6 sm:px-6">
+	<div
+		class="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 overflow-y-auto px-4 pt-2 pb-6 sm:px-6"
+	>
 		<div class="w-full min-w-0">
 			{#if composing}
 				<AdCampaignWizard
 					orgId={data.org.id}
 					orgSlug={data.org.slug}
 					currency={data.org.currency}
-					posts={data.posts}
+					posts={wizardPosts}
 					initialPostId={data.initialPostId}
 					{editingDraft}
 					zernioLive={data.zernioLive}
@@ -205,7 +178,8 @@
 					{canAct}
 					onBack={() => (selectedCampaignId = null)}
 					onStatusChanged={() => void invalidate('app:ads')}
-					onEditDraft={(draft) => {
+					onEditDraft={(draft, sourcePost) => {
+						draftSourcePost = sourcePost ?? null;
 						editingDraft = draft;
 						composing = true;
 					}}
@@ -248,7 +222,12 @@
 
 					{#if data.campaigns.length > 0}
 						<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-						<div tabindex="0" role="region" aria-label="Resultados por campaña" class="table-wrapper">
+						<div
+							tabindex="0"
+							role="region"
+							aria-label="Resultados por campaña"
+							class="table-wrapper"
+						>
 							<table>
 								<thead>
 									<tr class="border-b border-border text-left text-xs font-normal text-ink-muted">
@@ -339,16 +318,19 @@
 											syncingAds = false;
 											if (result.type === 'success') {
 												const count =
-													(result.data as { syncedCount?: number } | undefined)
-														?.syncedCount ?? 0;
+													(result.data as { syncedCount?: number } | undefined)?.syncedCount ?? 0;
 												adsFeedback = {
 													ok: true,
 													text:
-														(result.data as { skipped?: string })?.skipped === 'busy' ? 'Ya hay una actualización en curso. Intenta de nuevo en unos segundos.' : (result.data as { warnings?: number })?.warnings ? `${count} campañas actualizadas. Algunos canales requieren reintento.` : count === 1
-															? '1 campaña sincronizada.'
-															: count > 1
-																? `${count} campañas sincronizadas.`
-																: 'Campañas al día.'
+														(result.data as { skipped?: string })?.skipped === 'busy'
+															? 'Ya hay una actualización en curso. Intenta de nuevo en unos segundos.'
+															: (result.data as { warnings?: number })?.warnings
+																? `${count} campañas actualizadas. Algunos canales requieren reintento.`
+																: count === 1
+																	? '1 campaña sincronizada.'
+																	: count > 1
+																		? `${count} campañas sincronizadas.`
+																		: 'Campañas al día.'
 												};
 												await invalidate('app:ads');
 											} else if (result.type === 'failure') {
@@ -432,12 +414,7 @@
 
 					<!-- Filter chips -->
 					<div class="flex flex-wrap items-center gap-2 text-xs">
-						{#each [
-							{ id: 'all', label: 'Todas las campañas' },
-							{ id: 'active', label: 'Activas' },
-							{ id: 'draft', label: 'Borradores' },
-							{ id: 'paused', label: 'Pausadas' }
-						] as opt (opt.id)}
+						{#each [{ id: 'all', label: 'Todas las campañas' }, { id: 'active', label: 'Activas' }, { id: 'draft', label: 'Borradores' }, { id: 'paused', label: 'Pausadas' }] as opt (opt.id)}
 							<button
 								type="button"
 								onclick={() => (statusFilter = opt.id as 'all' | 'active' | 'draft' | 'paused')}
@@ -456,7 +433,9 @@
 							{@const post = postFor(campaign.source_post_id)}
 							{@const st = statusBadge(campaign.status)}
 							{@const stats = statsForCampaign(campaign.id)}
-							<article class="flex flex-col justify-between rounded-[24px] border border-border bg-card p-5">
+							<article
+								class="flex flex-col justify-between rounded-[24px] border border-border bg-card p-5"
+							>
 								<div>
 									<div class="flex items-start gap-3.5">
 										{#if post?.media_urls[0]}
@@ -468,7 +447,9 @@
 												class="size-20 shrink-0 rounded-2xl object-cover"
 											/>
 										{:else}
-											<div class="flex size-20 shrink-0 items-center justify-center rounded-2xl bg-surface text-ink-muted">
+											<div
+												class="flex size-20 shrink-0 items-center justify-center rounded-2xl bg-surface text-ink-muted"
+											>
 												<ImageIcon class="size-5" aria-hidden="true" />
 											</div>
 										{/if}
@@ -516,11 +497,14 @@
 								</div>
 							</article>
 						{:else}
-							<div class="col-span-full rounded-[24px] border border-dashed border-border bg-card p-10 text-center">
+							<div
+								class="col-span-full rounded-[24px] border border-dashed border-border bg-card p-10 text-center"
+							>
 								<Megaphone class="mx-auto size-6 text-ink-muted" aria-hidden="true" />
 								<p class="mt-2 text-sm font-medium text-ink">Sin campañas con este filtro</p>
 								<p class="mt-1 text-xs text-ink-secondary">
-									Crea una campaña desde cualquier publicación para medir conversaciones reales en CRM.
+									Crea una campaña desde cualquier publicación para medir conversaciones reales en
+									CRM.
 								</p>
 							</div>
 						{/each}

@@ -1,4 +1,17 @@
-import type { AdCampaign, AdCapiDestination, AdConversionEvent, AdSalesSource, AdTrackingSite, ConnectedChannel, Contact, ContentPost, Conversation, Deal, Organization, PipelineStage } from './domain';
+import type {
+	AdCampaign,
+	AdCapiDestination,
+	AdConversionEvent,
+	AdSalesSource,
+	AdTrackingSite,
+	ConnectedChannel,
+	Contact,
+	ContentPost,
+	Conversation,
+	Deal,
+	Organization,
+	PipelineStage
+} from './domain';
 
 export interface AdsConnectionsData {
 	org: Organization;
@@ -18,4 +31,13 @@ export interface AdDetailData {
 	contacts: Contact[];
 	deals: Deal[];
 	stages: PipelineStage[];
+}
+
+export interface AdsOverviewData {
+	campaigns: AdCampaign[];
+	posts: ContentPost[];
+	activeCapiDestinationCount: number;
+	totalAttributedConversations: number;
+	totalAttributedDeals: number;
+	campaignStats: Record<string, { conversations: number; deals: number }>;
 }

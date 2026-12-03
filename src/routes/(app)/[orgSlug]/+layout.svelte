@@ -18,7 +18,6 @@
 			clearWorkspaceCache();
 		}
 		lastAuthIdentity = identity;
-
 	});
 
 	$effect(() => {
@@ -82,7 +81,10 @@
 		{#if isOffline}
 			<RecoveryBanner variant="offline" onAction={() => location.reload()} />
 		{:else if data.billingInactive}
-			<RecoveryBanner variant="billing_inactive" actionHref="/{data.org.slug}/settings?panel=plan" />
+			<RecoveryBanner
+				variant="billing_inactive"
+				actionHref="/{data.org.slug}/settings?panel=plan"
+			/>
 		{:else if data.quotaExhausted}
 			<RecoveryBanner variant="quota_exhausted" actionHref="/{data.org.slug}/settings?panel=plan" />
 		{:else if data.disconnectedChannel && !bannerDismissed}

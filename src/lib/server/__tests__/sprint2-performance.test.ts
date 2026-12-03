@@ -1,11 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
 import { runBillingLifecycleSweep } from '$lib/server/billing/lifecycle';
 import { mapWithConcurrency } from '$lib/server/concurrency';
-import {
-	getAdsPageData,
-	getContentPageData,
-	getOrganizationBySlug
-} from '$lib/server/crm/repository';
+import { getOrganizationBySlug } from '$lib/server/crm/repository';
+import { contentWindow } from '$lib/utils/content-window';
+import { describe, expect, it, vi } from 'vitest';
+import { getAdsOverviewData } from '../crm/ads-context';
+import { getContentViewData } from '../crm/content-context';
 
 describe('Sprint 2 performance: mapWithConcurrency', () => {
 	it('handles empty arrays and preserves output order under bounded concurrency', async () => {
@@ -35,24 +34,24 @@ describe('Sprint 2 performance: focused content & ads loaders', () => {
 		expect(org).toBeTruthy();
 
 		const [contentData, adsData] = await Promise.all([
-			getContentPageData(org!.id),
-			getAdsPageData(org!.id)
+			getContentViewData(org!.id, {
+				tab: 'calendar',
+				...contentWindow(null, 'month', org!.timezone)
+			}),
+			getAdsOverviewData(org!.id)
 		]);
 
 		expect(Array.isArray(contentData.posts)).toBe(true);
 		expect(Array.isArray(contentData.mediaAssets)).toBe(true);
-		expect(Array.isArray(contentData.campaigns)).toBe(true);
-		expect(Array.isArray(contentData.conversations)).toBe(true);
-		expect(Array.isArray(contentData.deals)).toBe(true);
+		expect('campaigns' in contentData).toBe(false);
+		expect('conversations' in contentData).toBe(false);
+		expect('deals' in contentData).toBe(false);
 
 		expect(Array.isArray(adsData.campaigns)).toBe(true);
 		expect(Array.isArray(adsData.posts)).toBe(true);
-		expect(Array.isArray(adsData.conversations)).toBe(true);
-		expect(Array.isArray(adsData.contacts)).toBe(true);
-		expect(Array.isArray(adsData.deals)).toBe(true);
-		expect(Array.isArray(adsData.stages)).toBe(true);
-		expect(Array.isArray(adsData.capiDestinations)).toBe(true);
-		expect(Array.isArray(adsData.conversionEvents)).toBe(true);
+		expect(adsData.totalAttributedConversations).toBeGreaterThanOrEqual(0);
+		expect(adsData.campaignStats).toBeTruthy();
+		expect('contacts' in adsData).toBe(false);
 	});
 });
 

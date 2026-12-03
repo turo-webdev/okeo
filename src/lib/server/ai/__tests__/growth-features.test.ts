@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { matchCommentAutomationKeyword } from '../../crm/pg/comment-automations';
 import { buildOutboundInteractiveOptions, sanitizeSuggestedReplies } from '../client';
 import { isConversationEligibleForFollowup, renderFollowupMessage } from '../followups';
 import { computeAiRoiMetrics } from '../roi';
-import { matchCommentAutomationKeyword } from '../../crm/pg/comment-automations';
 
 describe('Growth Features: Interactive buttons, Comment-to-DM, Follow-ups, ROI', () => {
 	it('sanitizes suggested replies and builds safe interactive payloads per channel', () => {
@@ -21,10 +21,7 @@ describe('Growth Features: Interactive buttons, Comment-to-DM, Follow-ups, ROI',
 		expect(sanitized[1].kind).toBe('cta_url');
 
 		// Drops cta_url kind when no HTTPS primaryCtaUrl is configured
-		const withoutCta = sanitizeSuggestedReplies(
-			[{ title: 'Ir a web', kind: 'cta_url' }],
-			''
-		);
+		const withoutCta = sanitizeSuggestedReplies([{ title: 'Ir a web', kind: 'cta_url' }], '');
 		expect(withoutCta).toEqual([{ title: 'Ir a web', kind: 'reply' }]);
 
 		// WhatsApp uses native interactive.cta_url when cta_url is present
@@ -195,9 +192,21 @@ describe('Growth Features: Interactive buttons, Comment-to-DM, Follow-ups, ROI',
 		const metrics = computeAiRoiMetrics({
 			currency: 'MXN',
 			stages: [
-				{ id: 'st_open', name: 'Calificado', slug: 'qualified', is_terminal: false, terminal_outcome: null },
+				{
+					id: 'st_open',
+					name: 'Calificado',
+					slug: 'qualified',
+					is_terminal: false,
+					terminal_outcome: null
+				},
 				{ id: 'st_won', name: 'Ganado', slug: 'won', is_terminal: true, terminal_outcome: 'won' },
-				{ id: 'st_lost', name: 'Perdido', slug: 'lost', is_terminal: true, terminal_outcome: 'lost' }
+				{
+					id: 'st_lost',
+					name: 'Perdido',
+					slug: 'lost',
+					is_terminal: true,
+					terminal_outcome: 'lost'
+				}
 			],
 			conversations: [
 				{
@@ -277,4 +286,46 @@ describe('Growth Features: Interactive buttons, Comment-to-DM, Follow-ups, ROI',
 			{ originType: 'comment', conversationsCount: 1, wonDealsCount: 0, wonRevenueCents: 0 }
 		]);
 	});
+});
+
+it('attributes a deal without conversation ID deterministically regardless of input ordering', () => {
+	const shared = {
+		contact_id: 'same-contact',
+		ai_reply_count: 1,
+		ai_paused: false,
+		ai_pause_source: null,
+		ai_handoff_reason: null,
+		followup_sent_at: null,
+		followup_count: 0,
+		last_inbound_at: null
+	};
+	const ad = { ...shared, id: 'a', origin_type: 'ad' as const };
+	const direct = { ...shared, id: 'b', origin_type: 'direct' as const };
+	const data = {
+		currency: 'MXN',
+		deals: [
+			{
+				id: 'deal',
+				contact_id: 'same-contact',
+				conversation_id: null,
+				stage_id: 'won',
+				value_cents: 500
+			}
+		],
+		stages: [
+			{
+				id: 'won',
+				name: 'Ganado',
+				slug: 'won',
+				is_terminal: true,
+				terminal_outcome: 'won' as const
+			}
+		]
+	};
+	const first = computeAiRoiMetrics({ ...data, conversations: [direct, ad] });
+	const second = computeAiRoiMetrics({ ...data, conversations: [ad, direct] });
+	expect(first).toEqual(second);
+	expect(first.originBreakdown.find((origin) => origin.originType === 'ad')?.wonRevenueCents).toBe(
+		500
+	);
 });

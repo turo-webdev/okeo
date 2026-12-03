@@ -1,15 +1,12 @@
-import { json } from '@sveltejs/kit';
-import type { RequestHandler } from './$types';
-import { z } from 'zod';
-import {
-	NO_STORE_HEADERS,
-	requireOrgApiRequest
-} from '$lib/server/auth';
 import { analyzeAdCampaignWithReach } from '$lib/server/ai/client';
 import { isStageWonOutcome } from '$lib/server/ai/qualification';
 import { consumeAiQuota, recordAiUsageLedger } from '$lib/server/ai/usage';
-import { getAdsPageData } from '$lib/server/crm/repository';
+import { NO_STORE_HEADERS, requireOrgApiRequest } from '$lib/server/auth';
+import { getAdDetailData } from '$lib/server/crm/ads-context';
 import { getAiGenerationContext } from '$lib/server/crm/ai-context';
+import { json } from '@sveltejs/kit';
+import { z } from 'zod';
+import type { RequestHandler } from './$types';
 
 const adsAnalyzeSchema = z.object({
 	organizationId: z.string().min(1),
@@ -17,15 +14,18 @@ const adsAnalyzeSchema = z.object({
 });
 
 export const POST: RequestHandler = async (event) => {
-	const { body, membership: { org } } = await requireOrgApiRequest(event, adsAnalyzeSchema, 'agent');
+	const {
+		body,
+		membership: { org }
+	} = await requireOrgApiRequest(event, adsAnalyzeSchema, 'agent');
 
 	const [adsData, aiData] = await Promise.all([
-		getAdsPageData(org.id, event.locals, 'campaigns'),
+		getAdDetailData(org.id, body.campaignId, event.locals),
 		getAiGenerationContext(org.id, event.locals)
 	]);
 
-	const campaign = adsData.campaigns.find((c) => c.id === body.campaignId);
-	if (!campaign) {
+	const campaign = adsData?.campaign;
+	if (!adsData || !campaign) {
 		return json(
 			{ error: 'Campaña no encontrada en este workspace.' },
 			{ status: 404, headers: NO_STORE_HEADERS }
@@ -71,12 +71,9 @@ export const POST: RequestHandler = async (event) => {
 		impressions && impressions > 0 && clicks !== null
 			? Number(((clicks / impressions) * 100).toFixed(2))
 			: null;
-	const cpc =
-		spend !== null && clicks && clicks > 0 ? Number((spend / clicks).toFixed(2)) : null;
+	const cpc = spend !== null && clicks && clicks > 0 ? Number((spend / clicks).toFixed(2)) : null;
 
-	const sourcePost = campaign.source_post_id
-		? adsData.posts.find((p) => p.id === campaign.source_post_id) ?? null
-		: null;
+	const sourcePost = adsData.sourcePost;
 
 	try {
 		const analysis = await analyzeAdCampaignWithReach({
@@ -114,10 +111,7 @@ export const POST: RequestHandler = async (event) => {
 	} catch (err) {
 		return json(
 			{
-				error:
-					err instanceof Error
-						? err.message
-						: 'No se pudo analizar la campaña con Reach'
+				error: err instanceof Error ? err.message : 'No se pudo analizar la campaña con Reach'
 			},
 			{ status: 500, headers: NO_STORE_HEADERS }
 		);

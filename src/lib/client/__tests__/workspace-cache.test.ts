@@ -28,7 +28,10 @@ describe('workspace-cache SWR and tenant/user isolation', () => {
 			const u = String(url);
 			const tag = u.includes('/ws-b/') ? 'ws-b' : 'ws-a';
 			return new Response(
-				JSON.stringify({ ok: true, data: { contacts: [{ id: tag }], identities: [], members: [] } }),
+				JSON.stringify({
+					ok: true,
+					data: { contacts: [{ id: tag }], identities: [], members: [] }
+				}),
 				{ status: 200, headers: { 'content-type': 'application/json' } }
 			);
 		}) as unknown as typeof globalThis.fetch;
@@ -92,7 +95,14 @@ describe('workspace-cache SWR and tenant/user isolation', () => {
 			return new Response(
 				JSON.stringify({
 					ok: true,
-					data: { stages: [], deals: [{ id: 'old' }], contacts: [], notes: [], timelineEvents: [], members: [] }
+					data: {
+						stages: [],
+						deals: [{ id: 'old' }],
+						contacts: [],
+						notes: [],
+						timelineEvents: [],
+						members: []
+					}
 				}),
 				{ status: 200, headers: { 'content-type': 'application/json' } }
 			);
@@ -102,7 +112,14 @@ describe('workspace-cache SWR and tenant/user isolation', () => {
 			return new Response(
 				JSON.stringify({
 					ok: true,
-					data: { stages: [], deals: [{ id: 'updated' }], contacts: [], notes: [], timelineEvents: [], members: [] }
+					data: {
+						stages: [],
+						deals: [{ id: 'updated' }],
+						contacts: [],
+						notes: [],
+						timelineEvents: [],
+						members: []
+					}
 				}),
 				{ status: 200, headers: { 'content-type': 'application/json' } }
 			);
@@ -226,11 +243,9 @@ describe('workspace-cache SWR and tenant/user isolation', () => {
 	});
 
 	it('patches AI mode and Inbox conversation fields optimistically with 0 extra fetches', async () => {
-		const {
-			loadWorkspaceView,
-			patchWorkspaceAiMode,
-			patchWorkspaceConversation
-		} = await import('$lib/client/workspace-cache');
+		const { loadWorkspaceView, patchWorkspaceAiMode, patchWorkspaceConversation } = await import(
+			'$lib/client/workspace-cache'
+		);
 
 		const fetchMock = vi.fn(async (url: string | URL | Request) => {
 			const u = String(url);
@@ -399,4 +414,48 @@ describe('workspace-cache SWR and tenant/user isolation', () => {
 			globalThis.fetch = origFetch;
 		}
 	});
+});
+
+it('does not invalidate an equal payload with reordered JSON keys, but publishes actual changes', async () => {
+	envState.browser = true;
+	invalidateMock.mockClear();
+	const { clearWorkspaceCache, loadWorkspaceView, revalidateWorkspaceViewNow } = await import(
+		'$lib/client/workspace-cache'
+	);
+	clearWorkspaceCache();
+	const original = globalThis.fetch;
+	const first = { contacts: [{ id: 'one', name: 'Ana' }], identities: [], members: [] };
+	const read = vi.fn(async () => new Response(JSON.stringify({ data: first })));
+	const params = {
+		fetch: read as typeof fetch,
+		userId: 'one',
+		orgSlug: 'workspace',
+		view: 'contacts' as const,
+		loadNonce: 'revision'
+	};
+	try {
+		await loadWorkspaceView(params);
+		globalThis.fetch = vi.fn(
+			async () =>
+				new Response(
+					JSON.stringify({
+						data: { members: [], identities: [], contacts: [{ name: 'Ana', id: 'one' }] }
+					})
+				)
+		) as typeof fetch;
+		await revalidateWorkspaceViewNow('one', 'workspace', 'contacts', 'revision');
+		expect(invalidateMock).not.toHaveBeenCalled();
+		globalThis.fetch = vi.fn(
+			async () =>
+				new Response(
+					JSON.stringify({ data: { ...first, contacts: [{ id: 'one', name: 'Ana actualizada' }] } })
+				)
+		) as typeof fetch;
+		await revalidateWorkspaceViewNow('one', 'workspace', 'contacts', 'revision');
+		expect(invalidateMock).toHaveBeenCalledExactlyOnceWith('app:view:workspace:contacts');
+		expect((await loadWorkspaceView(params)).contacts[0].name).toBe('Ana actualizada');
+	} finally {
+		globalThis.fetch = original;
+		clearWorkspaceCache();
+	}
 });

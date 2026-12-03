@@ -1,5 +1,3 @@
-import { fail, redirect } from '@sveltejs/kit';
-import type { Actions } from './$types';
 import { getChannelProvider } from '$lib/server/channels/zernio';
 import { parseOrgFormData, requireMemberForAction } from '$lib/server/crm/actions';
 import {
@@ -24,6 +22,8 @@ import {
 	updateProfileSchema,
 	updateWorkspaceSchema
 } from '$lib/validation/schemas';
+import { fail, redirect } from '@sveltejs/kit';
+import type { Actions } from './$types';
 
 export const actions: Actions = {
 	updateProfile: async ({ request, params, locals }) => {
@@ -115,7 +115,9 @@ export const actions: Actions = {
 			role: fd.get('role') ?? 'agent'
 		});
 		if (!parsed.success || parsed.data.organizationId !== org.id) {
-			return fail(400, { error: parsed.success ? 'Organización inválida' : parsed.error.issues[0]?.message });
+			return fail(400, {
+				error: parsed.success ? 'Organización inválida' : parsed.error.issues[0]?.message
+			});
 		}
 		const invitation = await createInvitation(
 			{
@@ -230,7 +232,11 @@ export const actions: Actions = {
 		);
 		if (!parsed.ok) return parsed.failure;
 		if (locals.authMode === 'supabase') {
-			return fail(501, { action: 'resolveRoleRequest', error: 'Las solicitudes todavía no están disponibles. Cambia el rol directamente desde Equipo.' });
+			return fail(501, {
+				action: 'resolveRoleRequest',
+				error:
+					'Las solicitudes todavía no están disponibles. Cambia el rol directamente desde Equipo.'
+			});
 		}
 		await resolveRoleChangeRequest(org.id, parsed.data.requestId, parsed.data.approve, locals);
 		return { ok: true, action: 'resolveRoleRequest' };

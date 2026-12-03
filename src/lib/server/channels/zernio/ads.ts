@@ -1,18 +1,21 @@
-import type {
-AdCampaignPlatform
-} from '$lib/types/domain';
+import type { AdCampaignPlatform } from '$lib/types/domain';
 import Zernio from '@zernio/node';
 import {
-type BoostPostInput,
-type CreateStandaloneAdInput,
-type ExternalAdAccount,
-type ExternalAdCampaignResult,
-type ExternalAdCampaignSummary
+	type BoostPostInput,
+	type CreateStandaloneAdInput,
+	type ExternalAdAccount,
+	type ExternalAdCampaignResult,
+	type ExternalAdCampaignSummary
 } from '../provider';
 
-
-
-import { buildAdDateWindow,formatZernioError,mapAdPlatformForZernioStatus,mapObjectiveToZernioAds,mapZernioAdPlatformToDomain,mapZernioAdStatus } from './mappers';
+import {
+	buildAdDateWindow,
+	formatZernioError,
+	mapAdPlatformForZernioStatus,
+	mapObjectiveToZernioAds,
+	mapZernioAdPlatformToDomain,
+	mapZernioAdStatus
+} from './mappers';
 export class ZernioAds {
 	constructor(private client: Zernio) {}
 	async listAdAccounts(params: {
@@ -51,9 +54,7 @@ export class ZernioAds {
 		const { startDate, endDate } = buildAdDateWindow(params.durationDays);
 		try {
 			const res = await this.client.adcampaigns.boostPost({
-				headers: params.idempotencyKey
-					? { 'Idempotency-Key': params.idempotencyKey }
-					: undefined,
+				headers: params.idempotencyKey ? { 'Idempotency-Key': params.idempotencyKey } : undefined,
 				body: {
 					postId: params.externalPostId,
 					accountId: params.externalAccountId,
@@ -91,7 +92,9 @@ export class ZernioAds {
 			const ad = payload?.ad;
 			const externalCampaignId = ad?.platformCampaignId || ad?._id;
 			if (!externalCampaignId) {
-				throw new Error(formatZernioError(res.error ?? payload, 'No se recibió el ID de la campaña'));
+				throw new Error(
+					formatZernioError(res.error ?? payload, 'No se recibió el ID de la campaña')
+				);
 			}
 			return {
 				externalCampaignId,
@@ -111,9 +114,7 @@ export class ZernioAds {
 		const { startDate, endDate } = buildAdDateWindow(params.durationDays);
 		try {
 			const res = await this.client.adcampaigns.createStandaloneAd({
-				headers: params.idempotencyKey
-					? { 'Idempotency-Key': params.idempotencyKey }
-					: undefined,
+				headers: params.idempotencyKey ? { 'Idempotency-Key': params.idempotencyKey } : undefined,
 				body: {
 					accountId: params.externalAccountId,
 					adAccountId: params.adAccountId,
@@ -156,7 +157,9 @@ export class ZernioAds {
 			const ad = payload?.ad;
 			const externalCampaignId = ad?.platformCampaignId || ad?._id;
 			if (!externalCampaignId) {
-				throw new Error(formatZernioError(res.error ?? payload, 'No se recibió el ID de la campaña'));
+				throw new Error(
+					formatZernioError(res.error ?? payload, 'No se recibió el ID de la campaña')
+				);
 			}
 			return {
 				externalCampaignId,
@@ -179,9 +182,7 @@ export class ZernioAds {
 		try {
 			const res = await this.client.adcampaigns.updateAdCampaignStatus({
 				path: { campaignId: params.externalCampaignId },
-				headers: params.idempotencyKey
-					? { 'Idempotency-Key': params.idempotencyKey }
-					: undefined,
+				headers: params.idempotencyKey ? { 'Idempotency-Key': params.idempotencyKey } : undefined,
 				body: {
 					status: params.status,
 					platform: mapAdPlatformForZernioStatus(params.platform)
@@ -245,6 +246,4 @@ export class ZernioAds {
 			throw new Error(formatZernioError(err, 'No se pudieron consultar las campañas'));
 		}
 	}
-
-
 }

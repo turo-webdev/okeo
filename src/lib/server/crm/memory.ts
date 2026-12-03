@@ -1,23 +1,27 @@
-import { INCLUDED_AI_REPLIES_PER_CHANNEL } from '$lib/constants/plans';
 import { buildOnboardingAiSeed, type OnboardingPayload } from '$lib/constants/onboarding';
+import { INCLUDED_AI_REPLIES_PER_CHANNEL } from '$lib/constants/plans';
+import { mergeAttributionData } from '$lib/server/ads/attribution';
 import type { KnowledgeUploadedFile } from '$lib/server/ai/knowledge-ingest';
-import { getUsageSummary, TRIAL_DAYS, TRIAL_INCLUDED_AI_REPLIES, TRIAL_KB_DOCUMENT_LIMIT } from '$lib/server/billing/plans';
-import { getChannelProvider } from '$lib/server/channels/zernio';
-import { buildCanonicalOrgSlug, extractOrgPublicId, generateOrgPublicId } from './org-slug';
 import { validateSafeExternalUrl } from '$lib/server/ai/rag';
-import { buildContentMediaUrl } from '$lib/server/storage';
-import { createInitialSeedState, type SeedState } from './seed';
 import {
-	hasMinRole,
+	getUsageSummary,
+	TRIAL_DAYS,
+	TRIAL_INCLUDED_AI_REPLIES,
+	TRIAL_KB_DOCUMENT_LIMIT
+} from '$lib/server/billing/plans';
+import { getChannelProvider } from '$lib/server/channels/zernio';
+import { buildContentMediaUrl } from '$lib/server/storage';
+import {
 	DEFAULT_DM_REPLY_VARIATIONS,
+	hasMinRole,
 	type AdCampaign,
 	type AdCampaignObjective,
 	type AdCampaignPlatform,
 	type AdCapiDestination,
 	type AdConversionEvent,
 	type AdSalesSource,
-	type AdTrackingSite,
 	type AdsPlatform,
+	type AdTrackingSite,
 	type AiMode,
 	type AiSettings,
 	type AttributionData,
@@ -49,8 +53,6 @@ import {
 	type OrganizationInvitation,
 	type OrganizationMember,
 	type OrgRole,
-	type OrgUsagePeriod,
-	type Pipeline,
 	type PipelineStage,
 	type Platform,
 	type Profile,
@@ -58,11 +60,11 @@ import {
 	type Review,
 	type RoleChangeRequest,
 	type SalesSourceType,
-	type TimelineEvent,
 	type TrackingSiteMode,
 	type WorkspaceEvent
 } from '$lib/types/domain';
-import { mergeAttributionData } from '$lib/server/ads/attribution';
+import { buildCanonicalOrgSlug, extractOrgPublicId, generateOrgPublicId } from './org-slug';
+import { createInitialSeedState, type SeedState } from './seed';
 
 const globalKey = '__okeo_seed_state_v1__';
 const globalStore = globalThis as unknown as Record<string, SeedState | undefined>;
@@ -104,9 +106,8 @@ export function listUserOrganizations(userId: string): Array<Organization & { ro
 
 export function getMembership(organizationId: string, userId: string): OrganizationMember | null {
 	return (
-		getState().members.find(
-			(m) => m.organization_id === organizationId && m.user_id === userId
-		) ?? null
+		getState().members.find((m) => m.organization_id === organizationId && m.user_id === userId) ??
+		null
 	);
 }
 
@@ -145,7 +146,8 @@ export function getWorkspaceSnapshot(organizationId: string) {
 		.filter((c) => c.organization_id === organizationId)
 		.sort((a, b) => new Date(b.last_message_at).getTime() - new Date(a.last_message_at).getTime());
 	const messages = s.messages.filter((m) => m.organization_id === organizationId);
-	const pipeline = s.pipelines.find((p) => p.organization_id === organizationId && p.is_default) ?? null;
+	const pipeline =
+		s.pipelines.find((p) => p.organization_id === organizationId && p.is_default) ?? null;
 	const stages = s.stages
 		.filter((st) => st.organization_id === organizationId)
 		.sort((a, b) => a.position - b.position);
@@ -153,7 +155,9 @@ export function getWorkspaceSnapshot(organizationId: string) {
 		.filter((d) => d.organization_id === organizationId)
 		.sort((a, b) => a.position - b.position);
 	const aiSettings = s.aiSettings.find((a) => a.organization_id === organizationId) ?? null;
-	const knowledgeDocuments = s.knowledgeDocuments.filter((k) => k.organization_id === organizationId);
+	const knowledgeDocuments = s.knowledgeDocuments.filter(
+		(k) => k.organization_id === organizationId
+	);
 	const workspaceEvents = s.workspaceEvents
 		.filter((ev) => ev.organization_id === organizationId)
 		.sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
@@ -487,7 +491,11 @@ export function sendManualMessage(params: {
 
 	const profile = s.profiles.find((p) => p.id === params.userId) ?? s.profiles[0];
 	const nowIso = new Date().toISOString();
-	const timeStr = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false });
+	const timeStr = new Date().toLocaleTimeString('es-MX', {
+		hour: '2-digit',
+		minute: '2-digit',
+		hour12: false
+	});
 	const finalStatus = params.status ?? 'delivered';
 	const attachments = params.attachments ?? [];
 	const firstAtt = attachments[0];
@@ -512,7 +520,8 @@ export function sendManualMessage(params: {
 			existing.external_message_id = params.externalMessageId ?? existing.external_message_id;
 			existing.status = finalStatus;
 			existing.error_code = finalStatus === 'failed' ? (params.errorCode ?? 'SEND_FAILED') : null;
-			existing.error_detail = finalStatus === 'failed' ? (params.errorDetail ?? 'Error de envío') : null;
+			existing.error_detail =
+				finalStatus === 'failed' ? (params.errorDetail ?? 'Error de envío') : null;
 			existing.display_time = timeStr;
 			conv.ai_paused = true;
 			conv.ai_reply_count = 0;
@@ -577,7 +586,11 @@ export function addInternalNote(params: {
 	);
 	if (!contact) throw new Error('Contacto no encontrado');
 	const profile = s.profiles.find((p) => p.id === params.userId) ?? s.profiles[0];
-	const timeStr = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', hour12: false });
+	const timeStr = new Date().toLocaleTimeString('es-MX', {
+		hour: '2-digit',
+		minute: '2-digit',
+		hour12: false
+	});
 
 	const note: ContactNote = {
 		id: s.nextNoteId++,
@@ -649,8 +662,12 @@ export function createDeal(params: {
 	sourceCommentId?: string | null;
 }): Deal {
 	const s = getState();
-	const stage = s.stages.find((st) => st.id === params.stageId && st.organization_id === params.organizationId);
-	const contact = s.contacts.find((c) => c.id === params.contactId && c.organization_id === params.organizationId);
+	const stage = s.stages.find(
+		(st) => st.id === params.stageId && st.organization_id === params.organizationId
+	);
+	const contact = s.contacts.find(
+		(c) => c.id === params.contactId && c.organization_id === params.organizationId
+	);
 	if (!stage || !contact) throw new Error('Etapa o contacto inválido');
 
 	const maxPos = s.deals
@@ -714,11 +731,15 @@ export function updateDeal(params: {
 	nextStepLabel?: string;
 }): Deal {
 	const s = getState();
-	const deal = s.deals.find((d) => d.id === params.dealId && d.organization_id === params.organizationId);
+	const deal = s.deals.find(
+		(d) => d.id === params.dealId && d.organization_id === params.organizationId
+	);
 	if (!deal) throw new Error('Oportunidad no encontrada');
 
 	if (params.stageId) {
-		const stage = s.stages.find((st) => st.id === params.stageId && st.organization_id === params.organizationId);
+		const stage = s.stages.find(
+			(st) => st.id === params.stageId && st.organization_id === params.organizationId
+		);
 		if (!stage) throw new Error('Etapa inválida');
 		if (deal.stage_id !== stage.id) {
 			deal.stage_id = stage.id;
@@ -805,7 +826,10 @@ export function updateContact(params: {
 	return contact;
 }
 
-export function updateAiMode(organizationId: string, modeOrAutoReply: AiMode | boolean): AiSettings {
+export function updateAiMode(
+	organizationId: string,
+	modeOrAutoReply: AiMode | boolean
+): AiSettings {
 	const s = getState();
 	const settings = s.aiSettings.find((a) => a.organization_id === organizationId);
 	if (!settings) throw new Error('Ajustes de IA no encontrados');
@@ -910,7 +934,10 @@ export function updateCommunityAiSettings(params: {
 	const s = getState();
 	const settings = s.aiSettings.find((a) => a.organization_id === params.organizationId);
 	if (!settings) throw new Error('Ajustes de IA no encontrados');
-	const cleaned = params.commentDmReplyVariations.map((v) => v.trim()).filter(Boolean).slice(0, 6);
+	const cleaned = params.commentDmReplyVariations
+		.map((v) => v.trim())
+		.filter(Boolean)
+		.slice(0, 6);
 	settings.comment_ai_mode = params.commentAiMode;
 	settings.comment_personality = params.commentPersonality;
 	settings.comment_dm_handoff_enabled = params.commentDmHandoffEnabled;
@@ -1002,7 +1029,10 @@ export function addKnowledgeDocument(params: {
 		subtitle = isPdf ? 'PDF' : 'Archivo';
 		storagePath = `${params.organizationId}/${Date.now()}/${docTitle}`;
 		if (params.file && !isPdf && params.file.bytes.byteLength > 0) {
-			preview = new TextDecoder('utf-8', { fatal: false }).decode(params.file.bytes).trim().slice(0, 6000);
+			preview = new TextDecoder('utf-8', { fatal: false })
+				.decode(params.file.bytes)
+				.trim()
+				.slice(0, 6000);
 		} else {
 			preview = preview || `Archivo procesado: ${docTitle}`;
 		}
@@ -1068,7 +1098,10 @@ export function deleteKnowledgeDocument(
 	return { deletedId: documentId };
 }
 
-export function retryKnowledgeDocument(organizationId: string, documentId: string): KnowledgeDocument {
+export function retryKnowledgeDocument(
+	organizationId: string,
+	documentId: string
+): KnowledgeDocument {
 	const s = getState();
 	const doc = s.knowledgeDocuments.find(
 		(d) => d.id === documentId && d.organization_id === organizationId
@@ -1331,7 +1364,10 @@ export function updateUserProfile(
 	return profile;
 }
 
-export function updateOrganizationChannelSlots(organizationId: string, channelSlots: number): Organization {
+export function updateOrganizationChannelSlots(
+	organizationId: string,
+	channelSlots: number
+): Organization {
 	const s = getState();
 	const org = getOrganizationById(organizationId);
 	if (!org) throw new Error('Organización no encontrada');
@@ -1557,8 +1593,7 @@ function resolveOrCreateWebhookConversation(params: {
 	}
 
 	const nowIso = new Date().toISOString();
-	const displayName =
-		params.senderName?.trim() || params.senderHandle?.trim() || 'Contacto nuevo';
+	const displayName = params.senderName?.trim() || params.senderHandle?.trim() || 'Contacto nuevo';
 	const contactId = `cnt_wh_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 	const contact: Contact = {
 		id: contactId,
@@ -1641,9 +1676,7 @@ export function ingestInboundWebhookMessage(params: {
 
 	if (params.externalMessageId) {
 		const duplicate = s.messages.find(
-			(m) =>
-				m.channel_id === channel.id &&
-				m.external_message_id === params.externalMessageId
+			(m) => m.channel_id === channel.id && m.external_message_id === params.externalMessageId
 		);
 		if (duplicate) {
 			return {
@@ -1725,9 +1758,7 @@ export function ingestExternalEchoMessage(params: {
 
 	if (params.externalMessageId) {
 		const existing = s.messages.find(
-			(m) =>
-				m.channel_id === channel.id &&
-				m.external_message_id === params.externalMessageId
+			(m) => m.channel_id === channel.id && m.external_message_id === params.externalMessageId
 		);
 		// Si ya lo guardamos síncronamente al enviarlo desde Okeo (agente o IA), no duplicar ni alterar ai_paused.
 		if (existing) {
@@ -1803,9 +1834,7 @@ export function updateMessageDeliveryStatus(params: {
 	if (!channel) return false;
 
 	const msg = s.messages.find(
-		(m) =>
-			m.channel_id === channel.id &&
-			m.external_message_id === params.externalMessageId
+		(m) => m.channel_id === channel.id && m.external_message_id === params.externalMessageId
 	);
 	if (!msg) return false;
 
@@ -2017,12 +2046,12 @@ export function syncDemoLeadStageFromAi(params: {
 export function getConversationAndChannel(organizationId: string, conversationId: string) {
 	const s = getState();
 	const conv =
-		s.conversations.find(
-			(c) => c.id === conversationId && c.organization_id === organizationId
-		) ?? null;
+		s.conversations.find((c) => c.id === conversationId && c.organization_id === organizationId) ??
+		null;
 	const channel = conv
-		? (s.channels.find((ch) => ch.id === conv.channel_id && ch.organization_id === organizationId) ??
-			null)
+		? (s.channels.find(
+				(ch) => ch.id === conv.channel_id && ch.organization_id === organizationId
+			) ?? null)
 		: null;
 	return { conv, channel };
 }
@@ -2043,7 +2072,12 @@ export function getConversationMessagesPage(
 	organizationId: string,
 	conversationId: string,
 	opts: { beforeId?: number; afterId?: number; limit?: number } = {}
-): { messages: Message[]; hasMore: boolean; nextBeforeId: number | null; nextAfterId?: number | null } {
+): {
+	messages: Message[];
+	hasMore: boolean;
+	nextBeforeId: number | null;
+	nextAfterId?: number | null;
+} {
 	const limit = Math.min(100, Math.max(1, opts.limit ?? 40));
 	const s = getState();
 	const filtered = s.messages
@@ -2051,9 +2085,10 @@ export function getConversationMessagesPage(
 			(m) =>
 				m.organization_id === organizationId &&
 				m.conversation_id === conversationId &&
-				(opts.beforeId === undefined || m.id < opts.beforeId) && (opts.afterId === undefined || m.id > opts.afterId)
+				(opts.beforeId === undefined || m.id < opts.beforeId) &&
+				(opts.afterId === undefined || m.id > opts.afterId)
 		)
-		.sort((a, b) => opts.afterId !== undefined ? a.id - b.id : b.id - a.id);
+		.sort((a, b) => (opts.afterId !== undefined ? a.id - b.id : b.id - a.id));
 
 	const hasMore = filtered.length > limit;
 	const sliced = hasMore ? filtered.slice(0, limit) : filtered;
@@ -2062,7 +2097,9 @@ export function getConversationMessagesPage(
 		messages,
 		hasMore,
 		nextBeforeId: opts.afterId === undefined && hasMore ? (messages[0]?.id ?? null) : null,
-		...(opts.afterId !== undefined ? { nextAfterId: hasMore ? (messages.at(-1)?.id ?? null) : null } : {})
+		...(opts.afterId !== undefined
+			? { nextAfterId: hasMore ? (messages.at(-1)?.id ?? null) : null }
+			: {})
 	};
 }
 
@@ -2116,7 +2153,8 @@ export function replyToPublicComment(params: {
 
 	const nowIso = new Date().toISOString();
 	comment.public_reply = params.replyText;
-	comment.public_reply_status = params.replyStatus ?? (comment.is_demo ? 'demo_local' : 'published');
+	comment.public_reply_status =
+		params.replyStatus ?? (comment.is_demo ? 'demo_local' : 'published');
 	comment.public_replied_at = nowIso;
 	comment.updated_at = nowIso;
 	return comment;
@@ -2328,24 +2366,17 @@ export function replyToReview(params: {
 	return review;
 }
 
-export function getContentPostById(
-	organizationId: string,
-	postId: string
-): ContentPost | null {
+export function getContentPostById(organizationId: string, postId: string): ContentPost | null {
 	const s = getState();
 	return (
 		s.contentPosts.find((p) => p.id === postId && p.organization_id === organizationId) ?? null
 	);
 }
 
-export function getAdCampaignById(
-	organizationId: string,
-	campaignId: string
-): AdCampaign | null {
+export function getAdCampaignById(organizationId: string, campaignId: string): AdCampaign | null {
 	const s = getState();
 	return (
-		s.adCampaigns.find((c) => c.id === campaignId && c.organization_id === organizationId) ??
-		null
+		s.adCampaigns.find((c) => c.id === campaignId && c.organization_id === organizationId) ?? null
 	);
 }
 
@@ -2616,7 +2647,8 @@ export function upsertSyncedContentPosts(
 		);
 		const ch = item.externalAccountId
 			? s.channels.find(
-					(c) => c.organization_id === organizationId && c.external_account_id === item.externalAccountId
+					(c) =>
+						c.organization_id === organizationId && c.external_account_id === item.externalAccountId
 				)
 			: undefined;
 
@@ -2681,8 +2713,7 @@ export function upsertSyncedAdCampaigns(
 	for (const item of campaigns) {
 		const existing = s.adCampaigns.find(
 			(c) =>
-				c.organization_id === organizationId &&
-				c.external_campaign_id === item.externalCampaignId
+				c.organization_id === organizationId && c.external_campaign_id === item.externalCampaignId
 		);
 		if (existing) {
 			existing.name = item.name;
@@ -2742,9 +2773,7 @@ export function updateContentPostByExternalId(params: {
 		post.published_at = new Date().toISOString();
 	}
 	post.publish_error =
-		params.status === 'failed'
-			? (params.publishError ?? 'Error al publicar en plataforma')
-			: null;
+		params.status === 'failed' ? (params.publishError ?? 'Error al publicar en plataforma') : null;
 	post.updated_at = new Date().toISOString();
 	return true;
 }
@@ -2810,8 +2839,7 @@ export function attributeConversationFromReferral(params: {
 	const campaign = s.adCampaigns.find(
 		(c) =>
 			c.organization_id === channel.organization_id &&
-			(c.external_ad_id === params.referralAdId ||
-				c.external_campaign_id === params.referralAdId)
+			(c.external_ad_id === params.referralAdId || c.external_campaign_id === params.referralAdId)
 	);
 	if (!campaign) return false;
 
@@ -2829,17 +2857,13 @@ export function getPublicCommentById(
 ): PublicComment | null {
 	const s = getState();
 	return (
-		s.publicComments.find(
-			(c) => c.id === commentId && c.organization_id === organizationId
-		) ?? null
+		s.publicComments.find((c) => c.id === commentId && c.organization_id === organizationId) ?? null
 	);
 }
 
 export function getReviewById(organizationId: string, reviewId: string): Review | null {
 	const s = getState();
-	return (
-		s.reviews.find((r) => r.id === reviewId && r.organization_id === organizationId) ?? null
-	);
+	return s.reviews.find((r) => r.id === reviewId && r.organization_id === organizationId) ?? null;
 }
 
 export function deleteAdCampaign(params: { organizationId: string; campaignId: string }): void {
@@ -2973,18 +2997,14 @@ export function upsertSyncedComments(
 	for (const item of comments) {
 		const existing = s.publicComments.find(
 			(c) =>
-				c.organization_id === organizationId &&
-				c.external_comment_id === item.externalCommentId
+				c.organization_id === organizationId && c.external_comment_id === item.externalCommentId
 		);
 		const linkedPost = s.contentPosts.find(
-			(p) =>
-				p.organization_id === organizationId &&
-				p.external_post_id === item.externalPostId
+			(p) => p.organization_id === organizationId && p.external_post_id === item.externalPostId
 		);
 		const ch = s.channels.find(
 			(c) =>
-				c.organization_id === organizationId &&
-				c.external_account_id === item.externalAccountId
+				c.organization_id === organizationId && c.external_account_id === item.externalAccountId
 		);
 
 		if (existing) {
@@ -3040,14 +3060,11 @@ export function upsertSyncedReviews(
 	let synced = 0;
 	for (const item of reviews) {
 		const existing = s.reviews.find(
-			(r) =>
-				r.organization_id === organizationId &&
-				r.external_review_id === item.externalReviewId
+			(r) => r.organization_id === organizationId && r.external_review_id === item.externalReviewId
 		);
 		const ch = s.channels.find(
 			(c) =>
-				c.organization_id === organizationId &&
-				c.external_account_id === item.externalAccountId
+				c.organization_id === organizationId && c.external_account_id === item.externalAccountId
 		);
 
 		if (existing) {
@@ -3143,9 +3160,7 @@ export function deleteAdCapiDestination(params: {
 
 export function listAdConversionEvents(organizationId: string, limit = 20): AdConversionEvent[] {
 	const s = getState();
-	return s.adConversionEvents
-		.filter((ev) => ev.organization_id === organizationId)
-		.slice(0, limit);
+	return s.adConversionEvents.filter((ev) => ev.organization_id === organizationId).slice(0, limit);
 }
 
 export function listAdTrackingSites(organizationId: string): AdTrackingSite[] {
@@ -3295,7 +3310,8 @@ export function updateStageCapiMappings(
 	const stages = s.stages.filter((st) => st.organization_id === organizationId);
 	for (const stage of stages) {
 		if (mappings[stage.id] !== undefined) {
-			stage.capi_event_name = mappings[stage.id] === '' ? null : (mappings[stage.id] as CapiEventName);
+			stage.capi_event_name =
+				mappings[stage.id] === '' ? null : (mappings[stage.id] as CapiEventName);
 		}
 	}
 	return stages.sort((a, b) => a.position - b.position);

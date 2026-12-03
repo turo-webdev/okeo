@@ -1,5 +1,5 @@
-import { GoogleGenAI } from '@google/genai';
 import { env } from '$env/dynamic/private';
+import { GoogleGenAI } from '@google/genai';
 import { GEMINI_EMBEDDING_MODEL } from './transport';
 
 export async function generateTextEmbedding(
@@ -33,4 +33,3 @@ export async function generateTextEmbedding(
 		return null;
 	}
 }
-

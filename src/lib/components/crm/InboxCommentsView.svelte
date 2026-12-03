@@ -11,6 +11,9 @@
 	import { ArrowLeft, Check, MessageSquare, RefreshCw, Send } from 'lucide-svelte';
 
 	interface Props {
+		initialStatus?: string;
+		initialSearch?: string;
+		onFilterChange?: (status: string, query: string, offset?: number) => void;
 		offset?: number;
 		hasMore?: boolean;
 		onPageChange?: (offset: number) => void;
@@ -26,7 +29,12 @@
 	}
 
 	let {
-		offset = 0, hasMore = false, onPageChange = () => {},
+		initialStatus = 'open',
+		initialSearch = '',
+		onFilterChange,
+		offset = 0,
+		hasMore = false,
+		onPageChange = () => {},
 		orgId,
 		orgSlug,
 		userId,
@@ -40,6 +48,24 @@
 
 	let statusFilter = $state<'open' | 'resolved' | 'all'>('open');
 	let searchQuery = $state('');
+	let appliedFilters = '';
+	$effect(() => {
+		const key = `${initialStatus}:${initialSearch}`;
+		if (key === appliedFilters) return;
+		appliedFilters = key;
+		statusFilter = (
+			['open', 'resolved', 'all'].includes(initialStatus) ? initialStatus : 'open'
+		) as typeof statusFilter;
+		searchQuery = initialSearch;
+	});
+	$effect(() => {
+		const status = statusFilter;
+		const query = searchQuery;
+		if (!onFilterChange || (status === initialStatus && query === initialSearch)) return;
+		const timer = setTimeout(() => onFilterChange?.(status, query), 300);
+		return () => clearTimeout(timer);
+	});
+
 	let selectedCommentId = $state<string | null>(null);
 	let mobileDetailOpen = $state(false);
 	let publicReplyInput = $state('');
@@ -78,10 +104,7 @@
 	let activeComment = $derived.by(() => {
 		if (comments.length === 0) return null;
 		return (
-			comments.find((c) => c.id === selectedCommentId) ??
-			filteredComments[0] ??
-			comments[0] ??
-			null
+			comments.find((c) => c.id === selectedCommentId) ?? filteredComments[0] ?? comments[0] ?? null
 		);
 	});
 
@@ -170,10 +193,17 @@
 		<div class="px-5 pt-5 pb-3">
 			{@render headerSwitcher()}
 			<div class="mt-3 flex items-center gap-2 rounded-full bg-surface px-3.5 py-2">
-				<img src="/product/icons/search-19-muted.svg" alt="" width="16" height="16" aria-hidden="true" />
+				<img
+					src="/product/icons/search-19-muted.svg"
+					alt=""
+					width="16"
+					height="16"
+					aria-hidden="true"
+				/>
 				<label for="comments-search" class="visually-hidden">Buscar comentario</label>
 				<input
 					id="comments-search"
+					maxlength="120"
 					type="search"
 					bind:value={searchQuery}
 					placeholder="Buscar comentario..."
@@ -182,11 +212,7 @@
 			</div>
 			<div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
 				<div class="flex items-center gap-1.5">
-					{#each [
-						{ id: 'open', label: 'Abiertos' },
-						{ id: 'resolved', label: 'Resueltos' },
-						{ id: 'all', label: 'Todos' }
-					] as opt (opt.id)}
+					{#each [{ id: 'open', label: 'Abiertos' }, { id: 'resolved', label: 'Resueltos' }, { id: 'all', label: 'Todos' }] as opt (opt.id)}
 						<button
 							type="button"
 							onclick={() => (statusFilter = opt.id as 'open' | 'resolved' | 'all')}
@@ -240,12 +266,18 @@
 				{/if}
 			</div>
 			{#if syncNotice}
-				<p role="status" class="mt-2 rounded-xl bg-mint-soft px-3 py-1.5 text-[11px] font-medium text-sage-ink">
+				<p
+					role="status"
+					class="mt-2 rounded-xl bg-mint-soft px-3 py-1.5 text-[11px] font-medium text-sage-ink"
+				>
 					{syncNotice}
 				</p>
 			{/if}
 			{#if syncError}
-				<p role="alert" class="mt-2 rounded-xl bg-peach-soft px-3 py-1.5 text-[11px] font-medium text-amber-ink">
+				<p
+					role="alert"
+					class="mt-2 rounded-xl bg-peach-soft px-3 py-1.5 text-[11px] font-medium text-amber-ink"
+				>
 					{syncError}
 				</p>
 			{/if}
@@ -288,12 +320,16 @@
 									: 'hover:bg-surface'}"
 							>
 								<div class="flex w-full min-w-0 items-center justify-between gap-2">
-									<span class="min-w-0 flex-1 truncate text-sm font-medium text-ink">{comment.author_name}</span>
+									<span class="min-w-0 flex-1 truncate text-sm font-medium text-ink"
+										>{comment.author_name}</span
+									>
 									<span class="shrink-0 text-[11px] text-ink-muted">{comment.author_handle}</span>
 								</div>
 								<p class="mt-1 line-clamp-2 text-xs text-ink-secondary">{comment.body}</p>
 								<div class="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
-									<span class="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-ink-secondary capitalize">
+									<span
+										class="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-ink-secondary capitalize"
+									>
 										<ChannelIcon platform={comment.platform} class="size-2.5" />
 										<span>{comment.platform}</span>
 									</span>
@@ -314,8 +350,13 @@
 				</ul>
 			{/if}
 		</div>
-	<InboxPager {offset} {hasMore} onChange={onPageChange} />
-</section>
+		<InboxPager
+			{offset}
+			{hasMore}
+			onChange={(offset) =>
+				onFilterChange ? onFilterChange(statusFilter, searchQuery, offset) : onPageChange(offset)}
+		/>
+	</section>
 
 	<!-- Columna 2: Detalle del comentario -->
 	<section
@@ -325,7 +366,9 @@
 			: 'hidden lg:flex'}"
 	>
 		{#if activeComment}
-			<header class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 sm:px-7">
+			<header
+				class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 sm:px-7"
+			>
 				<div class="flex items-center gap-3">
 					<button
 						type="button"
@@ -428,7 +471,9 @@
 								{activeComment.author_name} comentó:
 							</p>
 							{#if activeComment.ai_intent}
-								<span class="rounded-full bg-card px-2.5 py-0.5 text-[10px] font-medium text-ink-secondary ring-1 ring-border">
+								<span
+									class="rounded-full bg-card px-2.5 py-0.5 text-[10px] font-medium text-ink-secondary ring-1 ring-border"
+								>
 									Pebble · {commentIntentLabels[activeComment.ai_intent] ?? activeComment.ai_intent}
 								</span>
 							{/if}
@@ -449,12 +494,18 @@
 					{/if}
 
 					{#if actionNotice}
-						<div role="status" class="rounded-2xl bg-mint-soft px-4 py-2.5 text-xs font-medium text-sage-ink">
+						<div
+							role="status"
+							class="rounded-2xl bg-mint-soft px-4 py-2.5 text-xs font-medium text-sage-ink"
+						>
 							{actionNotice}
 						</div>
 					{/if}
 					{#if actionError}
-						<div role="alert" class="rounded-2xl bg-peach-soft px-4 py-2.5 text-xs font-medium text-amber-ink">
+						<div
+							role="alert"
+							class="rounded-2xl bg-peach-soft px-4 py-2.5 text-xs font-medium text-amber-ink"
+						>
 							{actionError}
 						</div>
 					{/if}
@@ -483,7 +534,10 @@
 							<input type="hidden" name="organizationId" value={orgId} />
 							<input type="hidden" name="commentId" value={activeComment.id} />
 							<div class="flex flex-wrap items-center justify-between gap-2">
-								<label for="comment-public-reply" class="block text-xs font-medium text-ink-secondary">
+								<label
+									for="comment-public-reply"
+									class="block text-xs font-medium text-ink-secondary"
+								>
 									Responder públicamente en el hilo
 								</label>
 								<div class="flex items-center gap-2">
@@ -615,7 +669,8 @@
 					{/if}
 				{:else}
 					<p class="mt-1 text-ink-secondary">
-						Los mensajes directos desde comentarios están disponibles solo para Instagram y Facebook.
+						Los mensajes directos desde comentarios están disponibles solo para Instagram y
+						Facebook.
 					</p>
 				{/if}
 			</div>
@@ -646,8 +701,7 @@
 						await revalidateWorkspaceViewNow(userId, orgSlug, 'inbox', loadNonce);
 					} else if (result.type === 'failure') {
 						actionError =
-							(result.data as { error?: string } | undefined)?.error ??
-							'No se pudo enviar el DM.';
+							(result.data as { error?: string } | undefined)?.error ?? 'No se pudo enviar el DM.';
 					}
 				};
 			}}
@@ -657,7 +711,8 @@
 			<input type="hidden" name="commentId" value={activeComment.id} />
 			<div class="rounded-2xl bg-surface p-3.5 text-xs">
 				<p class="font-medium text-ink">
-					Para: {activeComment.author_name} ({activeComment.author_handle || activeComment.platform})
+					Para: {activeComment.author_name} ({activeComment.author_handle ||
+						activeComment.platform})
 				</p>
 				<p class="mt-1 text-ink-secondary">“{activeComment.body}”</p>
 			</div>
@@ -675,7 +730,8 @@
 				></textarea>
 			</div>
 			<p class="text-[11px] text-ink-muted">
-				Al enviarlo se crea la conversación privada en Mensajes con el origen de esta publicación y la IA pausada para atención humana.
+				Al enviarlo se crea la conversación privada en Mensajes con el origen de esta publicación y
+				la IA pausada para atención humana.
 			</p>
 			<div class="flex justify-end gap-2 pt-1">
 				<button

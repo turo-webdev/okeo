@@ -199,9 +199,7 @@ export async function deliverWhatsAppTemplateMessage(
 		externalMessageId = sent.externalMessageId;
 	} catch (err) {
 		const detail =
-			err instanceof Error
-				? err.message
-				: 'No se pudo enviar la plantilla de WhatsApp.';
+			err instanceof Error ? err.message : 'No se pudo enviar la plantilla de WhatsApp.';
 		throw new OutboundDeliveryError(502, 'CHANNEL_SEND_FAILED', detail);
 	}
 

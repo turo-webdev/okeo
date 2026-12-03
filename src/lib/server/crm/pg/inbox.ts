@@ -1,7 +1,5 @@
 import { getUsageSummary } from '$lib/server/billing/plans';
-import type { Database, Json } from '$lib/types/database.types';
-import { pgGetContactById } from './pipeline';
-import { pgGetLatestUsagePeriod, pgListWorkspaceChannels } from './workspaces';
+import type { Json } from '$lib/types/database.types';
 import {
 	type ConnectedChannel,
 	type ContactNote,
@@ -13,6 +11,7 @@ import {
 	type OrganizationMember,
 	type PipelineStage
 } from '$lib/types/domain';
+import { pgGetContactById } from './pipeline';
 import {
 	buildProfileNameMap,
 	buildTimelineEvents,
@@ -36,6 +35,7 @@ import {
 	type DbClient,
 	type Tables
 } from './shared';
+import { pgGetLatestUsagePeriod, pgListWorkspaceChannels } from './workspaces';
 
 export async function pgGetInboxPageData(
 	supabase: DbClient,
@@ -207,7 +207,12 @@ export async function pgGetConversationMessagesPage(
 	organizationId: string,
 	conversationId: string,
 	opts: { beforeId?: number; afterId?: number; limit?: number } = {}
-): Promise<{ messages: Message[]; hasMore: boolean; nextBeforeId: number | null; nextAfterId?: number | null }> {
+): Promise<{
+	messages: Message[];
+	hasMore: boolean;
+	nextBeforeId: number | null;
+	nextAfterId?: number | null;
+}> {
 	const limit = Math.min(100, Math.max(1, opts.limit ?? 40));
 	if (!isUuid(organizationId) || !isUuid(conversationId)) {
 		return { messages: [], hasMore: false, nextBeforeId: null };
@@ -222,7 +227,9 @@ export async function pgGetConversationMessagesPage(
 		q = q.lt('id', opts.beforeId);
 	}
 	if (opts.afterId !== undefined) q = q.gt('id', opts.afterId);
-	const { data, error } = await q.order('id', { ascending: opts.afterId !== undefined }).limit(limit + 1);
+	const { data, error } = await q
+		.order('id', { ascending: opts.afterId !== undefined })
+		.limit(limit + 1);
 	if (error) throw new Error('No se pudo cargar el historial. Intenta nuevamente.');
 	const rows = data ?? [];
 	const hasMore = rows.length > limit;
@@ -232,7 +239,9 @@ export async function pgGetConversationMessagesPage(
 		messages,
 		hasMore,
 		nextBeforeId: opts.afterId === undefined && hasMore ? (messages[0]?.id ?? null) : null,
-		...(opts.afterId !== undefined ? { nextAfterId: hasMore ? (messages.at(-1)?.id ?? null) : null } : {})
+		...(opts.afterId !== undefined
+			? { nextAfterId: hasMore ? (messages.at(-1)?.id ?? null) : null }
+			: {})
 	};
 }
 
@@ -318,22 +327,29 @@ export async function pgSendManualMessage(
 	},
 	verifiedSenderName?: string
 ): Promise<Message> {
-	if (params.preparedConversation && (params.preparedConversation.id !== params.conversationId || params.preparedConversation.organization_id !== params.organizationId)) {
+	if (
+		params.preparedConversation &&
+		(params.preparedConversation.id !== params.conversationId ||
+			params.preparedConversation.organization_id !== params.organizationId)
+	) {
 		throw new Error('Contexto de envío inválido para esta organización');
 	}
-	const conv = params.preparedConversation ?? (await supabase
-		.from('conversations')
-		.select('id, channel_id')
-		.eq('id', params.conversationId)
-		.eq('organization_id', params.organizationId)
-		.maybeSingle()).data;
+	const conv =
+		params.preparedConversation ??
+		(
+			await supabase
+				.from('conversations')
+				.select('id, channel_id')
+				.eq('id', params.conversationId)
+				.eq('organization_id', params.organizationId)
+				.maybeSingle()
+		).data;
 	if (!conv) throw new Error('Conversación no encontrada en esta organización');
 
-	const profileRow = verifiedSenderName ? { full_name: verifiedSenderName } : (await supabase
-		.from('profiles')
-		.select('full_name')
-		.eq('id', params.userId)
-		.maybeSingle()).data;
+	const profileRow = verifiedSenderName
+		? { full_name: verifiedSenderName }
+		: (await supabase.from('profiles').select('full_name').eq('id', params.userId).maybeSingle())
+				.data;
 	const senderLabel = `Tú · ${profileRow?.full_name || 'Equipo'}`;
 	const nowIso = new Date().toISOString();
 	const finalStatus = params.status ?? 'delivered';

@@ -1,7 +1,7 @@
 import { processCommentAiJob, processReviewAiJob } from '$lib/server/ai/community';
+import { AI_DEBOUNCE_MS } from '$lib/server/ai/job-policy';
 import { processAiDebounceJob, type AiDebounceJob } from '$lib/server/ai/processor';
 import { logEvent } from '$lib/server/observability';
-import { AI_DEBOUNCE_MS } from '$lib/server/ai/job-policy';
 
 export type { AiDebounceJob } from '$lib/server/ai/processor';
 

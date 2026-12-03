@@ -1,8 +1,8 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { isUuid } from '$lib/server/ids';
+import { getSupabaseAdminClient, isSupabaseAdminConfigured } from '$lib/server/supabase-admin';
 import type { Database } from '$lib/types/database.types';
 import type { Profile } from '$lib/types/domain';
-import { getSupabaseAdminClient, isSupabaseAdminConfigured } from '$lib/server/supabase-admin';
-import { isUuid } from '$lib/server/ids';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type * as MemModule from './memory';
 
 export interface RepoContext {
@@ -40,7 +40,10 @@ export function usePgContext(
 	return ctx?.authMode === 'supabase' && Boolean(ctx.supabase);
 }
 
-export function resolveDbForOrg(organizationId: string, ctx?: RepoContext): SupabaseClient<Database> | null {
+export function resolveDbForOrg(
+	organizationId: string,
+	ctx?: RepoContext
+): SupabaseClient<Database> | null {
 	if (usePgContext(ctx)) return ctx.supabase;
 	if (isUuid(organizationId) && isSupabaseAdminConfigured()) {
 		return getSupabaseAdminClient();
@@ -60,4 +63,3 @@ export function requireMem(): typeof MemModule {
 	}
 	return testMemoryBackend;
 }
-

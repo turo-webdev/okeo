@@ -1,7 +1,10 @@
-import { GoogleGenAI } from '@google/genai';
 import { env } from '$env/dynamic/private';
+import { GoogleGenAI } from '@google/genai';
 
-export interface AiUsageTokens { inputTokens: number; outputTokens: number; }
+export interface AiUsageTokens {
+	inputTokens: number;
+	outputTokens: number;
+}
 
 export const GEMINI_CHAT_MODEL = 'gemini-2.5-flash';
 export const GEMINI_FALLBACK_CHAT_MODELS = ['gemini-2.5-flash-lite'] as const;
@@ -64,7 +67,8 @@ export async function runWithGeminiFallback<T>(
 					break;
 				}
 
-				const isNotFound = status === 404 || message.includes('404') || message.includes('no longer available');
+				const isNotFound =
+					status === 404 || message.includes('404') || message.includes('no longer available');
 				if (isNotFound) {
 					break;
 				}
@@ -96,7 +100,11 @@ export async function runWithGeminiFallback<T>(
 			? Number((lastError as { status?: unknown }).status)
 			: NaN;
 
-	if (status === 402 || message.includes('402') || message.includes('prepayment credits are depleted')) {
+	if (
+		status === 402 ||
+		message.includes('402') ||
+		message.includes('prepayment credits are depleted')
+	) {
 		throw new Error(
 			'Tu proyecto de Google AI Studio no tiene créditos disponibles (HTTP 402). Agrega saldo o usa una API key con Free Tier en https://ai.studio/projects.'
 		);
@@ -131,3 +139,6 @@ export async function runWithGeminiFallback<T>(
 	throw new Error(`No se pudo consultar Gemini: ${message}`);
 }
 
+export function isGeminiConfigured(): boolean {
+	return Boolean(env.GEMINI_API_KEY?.trim());
+}

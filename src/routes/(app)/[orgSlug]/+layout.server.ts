@@ -1,6 +1,3 @@
-import { redirect } from '@sveltejs/kit';
-import { WORKSPACE_REVISION_COOKIE } from '$lib/server/workspace-revision';
-import type { LayoutServerLoad } from './$types';
 import { reconcileCheckoutSessionForOrg } from '$lib/server/billing/lifecycle';
 import {
 	isOrganizationOnboardingComplete,
@@ -9,9 +6,13 @@ import {
 import { isStripeConfigured } from '$lib/server/billing/stripe';
 import { extractOrgPublicId } from '$lib/server/crm/org-slug';
 import { getLayoutWorkspaceData, listUserOrganizations } from '$lib/server/crm/repository';
+import { WORKSPACE_REVISION_COOKIE } from '$lib/server/workspace-revision';
 import { hasMinRole } from '$lib/types/domain';
+import { redirect } from '@sveltejs/kit';
+import type { LayoutServerLoad } from './$types';
 
-export const load: LayoutServerLoad = async ({ params, locals, url, cookies }) => {
+export const load: LayoutServerLoad = async ({ params, locals, url, cookies, depends }) => {
+	depends('app:workspace-layout');
 	const auth = await locals.safeGetAuth();
 	if (auth.authMode !== 'supabase' || !auth.userId) {
 		const nextPath = `${url.pathname}${url.search}`;
@@ -90,8 +91,7 @@ export const load: LayoutServerLoad = async ({ params, locals, url, cookies }) =
 	const layoutData = await getLayoutWorkspaceData(org, locals);
 
 	const unreadBadge = layoutData.unreadBadge;
-	const disconnectedChannel =
-		layoutData.channels.find((c) => c.status === 'disconnected') ?? null;
+	const disconnectedChannel = layoutData.channels.find((c) => c.status === 'disconnected') ?? null;
 	const quotaExhausted = Boolean(
 		layoutData.usageSummary &&
 			!org.ai_overage_enabled &&

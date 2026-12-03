@@ -1,6 +1,4 @@
 import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
-import { json } from '@sveltejs/kit';
-import type { RequestHandler } from './$types';
 import { assertApiOrgMember, parseValidatedBody, requireApiSession } from '$lib/server/auth';
 import { canOrganizationConnectRealChannels } from '$lib/server/billing/plans';
 import { getChannelConnectOptions } from '$lib/server/channels/config';
@@ -15,6 +13,8 @@ import {
 	updateOrganizationZernioProfileId
 } from '$lib/server/crm/repository';
 import { channelActionSchema } from '$lib/validation/schemas';
+import { json } from '@sveltejs/kit';
+import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async (event) => {
 	const user = await requireApiSession(event);
@@ -55,10 +55,7 @@ export const POST: RequestHandler = async (event) => {
 		getOAuthStateSecret();
 	} catch (err) {
 		console.error('[channels/connect] OAuth state secret missing:', err);
-		return json(
-			{ error: 'Servicio de conexión no disponible temporalmente.' },
-			{ status: 503 }
-		);
+		return json({ error: 'Servicio de conexión no disponible temporalmente.' }, { status: 503 });
 	}
 
 	let profileId = org.zernio_profile_id;

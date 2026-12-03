@@ -35,7 +35,9 @@
 	}
 
 	let {
-		offset = 0, hasMore = false, onPageChange = () => {},
+		offset = 0,
+		hasMore = false,
+		onPageChange = () => {},
 		orgSlug,
 		canManage,
 		mobileThreadOpen,
@@ -93,7 +95,13 @@
 				aria-expanded={searchOpen}
 				class="rounded-full p-1.5 text-ink-secondary hover:bg-surface hover:text-ink"
 			>
-				<img src="/product/icons/search-20-muted.svg" alt="" width="18" height="18" aria-hidden="true" />
+				<img
+					src="/product/icons/search-20-muted.svg"
+					alt=""
+					width="18"
+					height="18"
+					aria-hidden="true"
+				/>
 			</button>
 		</div>
 
@@ -118,19 +126,15 @@
 				triggerClass="rounded-full bg-surface px-3 py-1 text-xs font-medium text-ink hover:bg-surface/80"
 			>
 				{#snippet children({ close })}
-					{#each [
-						{ id: 'pending', title: 'Pendientes', desc: 'Abiertas por atender' },
-						{ id: 'needs_reply', title: 'Necesitan respuesta', desc: 'Esperan una respuesta del equipo' },
-						{ id: 'mine', title: 'Míos', desc: 'Asignadas a ti' },
-						{ id: 'all', title: 'Todos', desc: 'Abiertas y resueltas' }
-					] as opt (opt.id)}
+					{#each [{ id: 'pending', title: 'Pendientes', desc: 'Abiertas por atender' }, { id: 'needs_reply', title: 'Necesitan respuesta', desc: 'Esperan una respuesta del equipo' }, { id: 'mine', title: 'Míos', desc: 'Asignadas a ti' }, { id: 'all', title: 'Todos', desc: 'Abiertas y resueltas' }] as opt (opt.id)}
 						<button
 							type="button"
 							onclick={() => {
 								viewFilter = opt.id as InboxViewFilter;
 								close();
 							}}
-							class="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left hover:bg-surface {viewFilter === opt.id
+							class="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left hover:bg-surface {viewFilter ===
+							opt.id
 								? 'bg-accent-soft/65'
 								: ''}"
 						>
@@ -152,12 +156,7 @@
 				triggerClass="rounded-full px-2.5 py-1 text-xs text-ink-secondary hover:bg-surface"
 			>
 				{#snippet children({ close })}
-					{#each [
-						{ id: 'all', label: 'Todos los canales' },
-						{ id: 'whatsapp', label: 'WhatsApp' },
-						{ id: 'instagram', label: 'Instagram' },
-						{ id: 'facebook', label: 'Messenger' }
-					] as ch (ch.id)}
+					{#each [{ id: 'all', label: 'Todos los canales' }, { id: 'whatsapp', label: 'WhatsApp' }, { id: 'instagram', label: 'Instagram' }, { id: 'facebook', label: 'Messenger' }] as ch (ch.id)}
 						<button
 							type="button"
 							onclick={() => {
@@ -178,7 +177,9 @@
 
 		{#if adFilterId}
 			{@const filteredAd = campaignsById.get(adFilterId)}
-			<div class="mt-2.5 flex items-center justify-between gap-2 rounded-full bg-accent-soft px-3 py-1.5 text-xs">
+			<div
+				class="mt-2.5 flex items-center justify-between gap-2 rounded-full bg-accent-soft px-3 py-1.5 text-xs"
+			>
 				<span class="min-w-0 truncate font-medium text-accent-ink">
 					Anuncio: {filteredAd?.name ?? adFilterId}
 				</span>
@@ -222,7 +223,9 @@
 					description={searchQuery
 						? 'Prueba otro nombre, empresa o quita los filtros activos.'
 						: 'No hay conversaciones pendientes. Te avisaremos cuando llegue una nueva.'}
-					actionLabel={searchQuery || adFilterId ? 'Limpiar filtros' : 'Ver todas las conversaciones'}
+					actionLabel={searchQuery || adFilterId
+						? 'Limpiar filtros'
+						: 'Ver todas las conversaciones'}
 					onAction={() => {
 						searchQuery = '';
 						channelFilter = 'all';
@@ -254,7 +257,11 @@
 								{conv.last_message_preview}
 							</p>
 							<div class="mt-1.5 flex w-full min-w-0 items-center justify-between gap-2">
-								<span class="inline-flex items-center gap-1.5 text-[11px] {conv.needs_reply ? 'font-medium text-amber-ink' : 'text-ink-muted'}">
+								<span
+									class="inline-flex items-center gap-1.5 text-[11px] {conv.needs_reply
+										? 'font-medium text-amber-ink'
+										: 'text-ink-muted'}"
+								>
 									<ChannelIcon platform={conv.platform} class="size-3" />
 									<span>
 										{conv.needs_reply ? 'Necesita respuesta' : formatPlatformLabel(conv.platform)}
@@ -270,5 +277,5 @@
 			</ul>
 		{/if}
 	</div>
-<InboxPager {offset} {hasMore} onChange={onPageChange} />
+	<InboxPager {offset} {hasMore} onChange={onPageChange} />
 </section>

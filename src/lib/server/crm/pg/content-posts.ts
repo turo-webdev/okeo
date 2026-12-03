@@ -1,46 +1,9 @@
-import { mergeAttributionData } from '$lib/server/ads/attribution';
-import { hasRecordChanges } from '$lib/server/record-changes';
 import { mapWithConcurrency } from '$lib/server/concurrency';
-import type { Database, Json } from '$lib/types/database.types';
+import { hasRecordChanges } from '$lib/server/record-changes';
+import type { Json } from '$lib/types/database.types';
+import { type ContentPlatform, type ContentPost } from '$lib/types/domain';
 import { pgFindChannelByExternalAccountId } from './channels';
-import {
-	type AdCampaign,
-	type AdCampaignPlatform,
-	type AdCapiDestination,
-	type AdConversionEvent,
-	type AdSalesSource,
-	type AdTrackingSite,
-	type AdsPlatform,
-	type AttributionData,
-	type CapiEventName,
-	type ContentPlatform,
-	type ContentPost,
-	type Conversation,
-	type Deal,
-	type MediaAsset,
-	type MediaAssetKind,
-	type PipelineStage,
-	type SalesSourceType,
-	type TrackingSiteMode
-} from '$lib/types/domain';
-import {
-	isUuid,
-	mapAdCampaign,
-	mapAdCapiDestination,
-	mapAdConversionEvent,
-	mapAdSalesSource,
-	mapAdTrackingSite,
-	mapContentPost,
-	mapConversation,
-	mapDeal,
-	mapMediaAsset,
-	mapStage,
-	requireAdminDb,
-	type DbClient,
-	type Tables
-} from './shared';
-
-import { pgListMediaAssets } from './media-assets';
+import { isUuid, mapContentPost, requireAdminDb, type DbClient, type Tables } from './shared';
 
 export async function pgGetContentPostById(
 	supabase: DbClient,
@@ -206,12 +169,18 @@ export async function pgUpsertSyncedContentPosts(
 	const externalIds = dedupedPosts.map((p) => p.externalPostId);
 	const { data: existingRows, error: readError } = await supabase
 		.from('content_posts')
-		.select('id, external_post_id, published_at, channel_ids, title, caption, platform, media_urls, status, scheduled_at, timezone, publish_error')
+		.select(
+			'id, external_post_id, published_at, channel_ids, title, caption, platform, media_urls, status, scheduled_at, timezone, publish_error'
+		)
 		.eq('organization_id', organizationId)
 		.in('external_post_id', externalIds);
 
 	if (readError) throw new Error(readError.message);
-	const existingByExt = new Map((existingRows ?? []).filter((row) => row.external_post_id).map((row) => [row.external_post_id!, row]));
+	const existingByExt = new Map(
+		(existingRows ?? [])
+			.filter((row) => row.external_post_id)
+			.map((row) => [row.external_post_id!, row])
+	);
 
 	const nowIso = new Date().toISOString();
 	const createdBy = isUuid(userId) ? userId : null;
@@ -259,22 +228,25 @@ export async function pgUpsertSyncedContentPosts(
 	let written = toInsert.length;
 	await mapWithConcurrency(toUpdate, 4, async ({ existing, item, nextChannelIds }) => {
 		const patch = {
-				title: item.title,
-				caption: item.content,
-				platform: item.platform,
-				media_urls: item.mediaUrls as unknown as NonNullable<Json>,
-				status: item.status,
-				scheduled_at: item.scheduledAt,
-				published_at: item.publishedAt ?? existing.published_at,
-				timezone: item.timezone,
-				publish_error: item.status === 'failed' ? 'Error al publicar en plataforma' : null,
-				...(nextChannelIds.length > 0 && (!existing.channel_ids || existing.channel_ids.length === 0)
-					? { channel_ids: nextChannelIds }
-					: {}),
-			};
+			title: item.title,
+			caption: item.content,
+			platform: item.platform,
+			media_urls: item.mediaUrls as unknown as NonNullable<Json>,
+			status: item.status,
+			scheduled_at: item.scheduledAt,
+			published_at: item.publishedAt ?? existing.published_at,
+			timezone: item.timezone,
+			publish_error: item.status === 'failed' ? 'Error al publicar en plataforma' : null,
+			...(nextChannelIds.length > 0 && (!existing.channel_ids || existing.channel_ids.length === 0)
+				? { channel_ids: nextChannelIds }
+				: {})
+		};
 		if (!hasRecordChanges(existing, patch)) return;
-		const { error } = await supabase.from('content_posts').update({ ...patch, updated_at: nowIso })
-			.eq('id', existing.id).eq('organization_id', organizationId);
+		const { error } = await supabase
+			.from('content_posts')
+			.update({ ...patch, updated_at: nowIso })
+			.eq('id', existing.id)
+			.eq('organization_id', organizationId);
 		if (error) throw new Error(error.message);
 		written += 1;
 	});
@@ -327,51 +299,3 @@ export async function pgUpdateContentPostByExternalId(params: {
 		.eq('organization_id', existing.organization_id);
 	return true;
 }
-
-export async function pgGetContentPageData(
-	supabase: DbClient,
-	organizationId: string
-): Promise<{
-	posts: ContentPost[];
-	mediaAssets: MediaAsset[];
-	campaigns: AdCampaign[];
-	conversations: Conversation[];
-	deals: Deal[];
-}> {
-	const [postsRes, mediaAssets, campaignsRes, convsRes, dealsRes] = await Promise.all([
-		supabase
-			.from('content_posts')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.order('created_at', { ascending: false })
-			.limit(50),
-		pgListMediaAssets(supabase, organizationId),
-		supabase
-			.from('ad_campaigns')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.order('created_at', { ascending: false })
-			.limit(50),
-		supabase
-			.from('conversations')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.order('last_message_at', { ascending: false })
-			.limit(100),
-		supabase
-			.from('deals')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.order('position', { ascending: true })
-			.limit(200)
-	]);
-
-	return {
-		posts: (postsRes.data ?? []).map(mapContentPost),
-		mediaAssets,
-		campaigns: (campaignsRes.data ?? []).map(mapAdCampaign),
-		conversations: (convsRes.data ?? []).map(mapConversation),
-		deals: (dealsRes.data ?? []).map(mapDeal)
-	};
-}
-

@@ -1,7 +1,4 @@
 import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
-import { fail, redirect } from '@sveltejs/kit';
-import type { Actions, PageServerLoad } from './$types';
-import { z } from 'zod';
 import { canOrganizationConnectRealChannels } from '$lib/server/billing/plans';
 import {
 	cancelChannelConnectSession,
@@ -22,6 +19,9 @@ import { requireMemberForAction } from '$lib/server/crm/actions';
 import { listWorkspaceChannels, upsertConnectedChannel } from '$lib/server/crm/repository';
 import { hasMinRole, type Organization } from '$lib/types/domain';
 import { formatPlatformLabel } from '$lib/utils/format';
+import { fail, redirect } from '@sveltejs/kit';
+import { z } from 'zod';
+import type { Actions, PageServerLoad } from './$types';
 
 const selectFacebookPageSchema = z.object({
 	organizationId: z.string().min(1),

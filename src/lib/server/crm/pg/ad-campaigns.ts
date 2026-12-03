@@ -1,45 +1,9 @@
-import { mergeAttributionData } from '$lib/server/ads/attribution';
-import { hasRecordChanges } from '$lib/server/record-changes';
 import { mapWithConcurrency } from '$lib/server/concurrency';
-import type { Database, Json } from '$lib/types/database.types';
+import { hasRecordChanges } from '$lib/server/record-changes';
+import type { Json } from '$lib/types/database.types';
+import { type AdCampaign, type AdCampaignPlatform } from '$lib/types/domain';
 import { pgFindChannelByExternalAccountId } from './channels';
-import {
-	type AdCampaign,
-	type AdCampaignPlatform,
-	type AdCapiDestination,
-	type AdConversionEvent,
-	type AdSalesSource,
-	type AdTrackingSite,
-	type AdsPlatform,
-	type AttributionData,
-	type CapiEventName,
-	type ContentPlatform,
-	type ContentPost,
-	type Conversation,
-	type Deal,
-	type MediaAsset,
-	type MediaAssetKind,
-	type PipelineStage,
-	type SalesSourceType,
-	type TrackingSiteMode
-} from '$lib/types/domain';
-import {
-	isUuid,
-	mapAdCampaign,
-	mapAdCapiDestination,
-	mapAdConversionEvent,
-	mapAdSalesSource,
-	mapAdTrackingSite,
-	mapContentPost,
-	mapConversation,
-	mapDeal,
-	mapMediaAsset,
-	mapStage,
-	requireAdminDb,
-	type DbClient,
-	type Tables
-} from './shared';
-
+import { isUuid, mapAdCampaign, requireAdminDb, type DbClient, type Tables } from './shared';
 
 export async function pgGetAdCampaignById(
 	supabase: DbClient,
@@ -201,12 +165,18 @@ export async function pgUpsertSyncedAdCampaigns(
 	const externalIds = dedupedCampaigns.map((c) => c.externalCampaignId);
 	const { data: existingRows, error: readError } = await supabase
 		.from('ad_campaigns')
-		.select('id, external_campaign_id, metrics, daily_budget_cents, name, status, external_ad_account_id, external_account_id')
+		.select(
+			'id, external_campaign_id, metrics, daily_budget_cents, name, status, external_ad_account_id, external_account_id'
+		)
 		.eq('organization_id', organizationId)
 		.in('external_campaign_id', externalIds);
 
 	if (readError) throw new Error(readError.message);
-	const existingByExt = new Map((existingRows ?? []).filter((row) => row.external_campaign_id).map((row) => [row.external_campaign_id!, row]));
+	const existingByExt = new Map(
+		(existingRows ?? [])
+			.filter((row) => row.external_campaign_id)
+			.map((row) => [row.external_campaign_id!, row])
+	);
 
 	const nowIso = new Date().toISOString();
 	const createdBy = isUuid(userId) ? userId : null;
@@ -258,16 +228,19 @@ export async function pgUpsertSyncedAdCampaigns(
 				? (existing.metrics as Record<string, unknown>)
 				: {};
 		const patch = {
-				name: item.name,
-				status: item.status,
-				...(item.dailyBudgetCents > 0 ? { daily_budget_cents: item.dailyBudgetCents } : {}),
-				...(item.adAccountId ? { external_ad_account_id: item.adAccountId } : {}),
-				external_account_id: item.externalAccountId,
-				metrics: { ...prevMetrics, ...item.metrics } as unknown as NonNullable<Json>,
-			};
+			name: item.name,
+			status: item.status,
+			...(item.dailyBudgetCents > 0 ? { daily_budget_cents: item.dailyBudgetCents } : {}),
+			...(item.adAccountId ? { external_ad_account_id: item.adAccountId } : {}),
+			external_account_id: item.externalAccountId,
+			metrics: { ...prevMetrics, ...item.metrics } as unknown as NonNullable<Json>
+		};
 		if (!hasRecordChanges(existing, patch)) return;
-		const { error } = await supabase.from('ad_campaigns').update({ ...patch, updated_at: nowIso })
-			.eq('id', existing.id).eq('organization_id', organizationId);
+		const { error } = await supabase
+			.from('ad_campaigns')
+			.update({ ...patch, updated_at: nowIso })
+			.eq('id', existing.id)
+			.eq('organization_id', organizationId);
 		if (error) throw new Error(error.message);
 		written += 1;
 	});
@@ -331,4 +304,3 @@ export async function pgDeleteAdCampaign(
 		.eq('organization_id', params.organizationId);
 	if (error) throw new Error(error.message ?? 'No se pudo eliminar el borrador');
 }
-

@@ -1,5 +1,5 @@
 <script lang="ts">
-import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
+	import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
 
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
@@ -7,7 +7,11 @@ import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
 	import ChannelIcon from '$lib/components/shared/ChannelIcon.svelte';
 	import SidePanel from '$lib/components/ui/SidePanel.svelte';
 	import { ADS_PLATFORM_OPTIONS, ORGANIC_PLATFORM_OPTIONS } from '$lib/constants/channels';
-	import { formatCurrencyAmount, getChannelUnitPrice, normalizeCurrency } from '$lib/constants/plans';
+	import {
+		formatCurrencyAmount,
+		getChannelUnitPrice,
+		normalizeCurrency
+	} from '$lib/constants/plans';
 	import type { ConnectedChannel, OrgRole, Organization, Platform } from '$lib/types/domain';
 	import { formatPlatformLabel, formatRoleLabel } from '$lib/utils/format';
 	import { Lock } from 'lucide-svelte';
@@ -71,8 +75,7 @@ import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
 	let currency = $derived(normalizeCurrency(org.currency));
 	let unitPrice = $derived(getChannelUnitPrice(currency));
 	let prioritizedPlatform = $derived(
-		firstPlatform &&
-			!channels.some((c) => c.platform === firstPlatform && c.status === 'active')
+		firstPlatform && !channels.some((c) => c.platform === firstPlatform && c.status === 'active')
 			? (firstPlatform as Platform)
 			: null
 	);
@@ -117,7 +120,8 @@ import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
 			<Lock class="size-4 text-ink-muted" aria-hidden="true" />
 			<h3 class="mt-3 text-base font-semibold text-ink">Necesitas un administrador.</h3>
 			<p class="mt-1.5 text-xs leading-relaxed text-ink-secondary">
-				Tu rol ({formatRoleLabel(effectiveRole)}) permite atender clientes, pero no gestionar canales. Pide al administrador que reconecte o agregue redes.
+				Tu rol ({formatRoleLabel(effectiveRole)}) permite atender clientes, pero no gestionar
+				canales. Pide al administrador que reconecte o agregue redes.
 			</p>
 			{#if adminNotified}
 				<p class="mt-4 rounded-lg bg-sage-soft p-3 text-xs text-ink">
@@ -146,7 +150,8 @@ import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
 					¡Plan activado! Conecta {formatPlatformLabel(prioritizedPlatform)} primero
 				</p>
 				<p class="text-[11px] leading-relaxed text-ink-secondary">
-					Es la primera red que seleccionaste. Vincula tu cuenta ahora para activar tu Inbox, Comentarios o Calendario.
+					Es la primera red que seleccionaste. Vincula tu cuenta ahora para activar tu Inbox,
+					Comentarios o Calendario.
 				</p>
 				<button
 					type="button"
@@ -165,7 +170,9 @@ import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
 		{/if}
 
 		{#if channelError || connectError}
-			<p class="mb-4 rounded-lg border border-note-border bg-note-soft px-3 py-2 text-xs text-amber-ink">
+			<p
+				class="mb-4 rounded-lg border border-note-border bg-note-soft px-3 py-2 text-xs text-amber-ink"
+			>
 				{connectError ?? mapChannelErrorMessage(channelError)}
 			</p>
 		{/if}
@@ -219,7 +226,9 @@ import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
 						</div>
 					{:else if channel.status === 'paused_billing'}
 						<div class="flex items-center gap-2.5">
-							<span class="rounded-full bg-note-soft px-2 py-0.5 text-[11px] font-medium text-amber-ink">
+							<span
+								class="rounded-full bg-note-soft px-2 py-0.5 text-[11px] font-medium text-amber-ink"
+							>
 								Pausado por plan
 							</span>
 							<button
@@ -255,7 +264,9 @@ import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
 		{#if !canConnectRealChannels}
 			<div class="mt-5 rounded-xl border border-border bg-sidebar p-4">
 				<p class="text-xs leading-relaxed text-ink-secondary">
-					Activa tu suscripción (<strong class="font-medium text-ink">{formatCurrencyAmount(unitPrice, currency)}/canal/mes</strong>) para conectar tus canales reales.
+					Activa tu suscripción (<strong class="font-medium text-ink"
+						>{formatCurrencyAmount(unitPrice, currency)}/canal/mes</strong
+					>) para conectar tus canales reales.
 				</p>
 				<button
 					type="button"
@@ -276,7 +287,9 @@ import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
 				</p>
 			{/if}
 			{#if billingError}
-				<p class="mt-3 rounded-lg border border-note-border bg-note-soft px-3 py-2 text-xs text-amber-ink">
+				<p
+					class="mt-3 rounded-lg border border-note-border bg-note-soft px-3 py-2 text-xs text-amber-ink"
+				>
 					{billingError}
 				</p>
 			{/if}
@@ -285,7 +298,9 @@ import { CHANNEL_ACTIVATION_REQUIRED } from '$lib/constants/plans';
 				{@const recommendedSlots = Math.max(1, activeChannelsCount)}
 				<div class="mt-3 space-y-2.5 rounded-xl border border-border bg-sidebar p-3.5">
 					<p class="text-xs leading-relaxed text-ink">
-						Ahora usas <strong>{activeChannelsCount}</strong> de <strong>{org.channel_slots}</strong> espacios contratados. ¿Quieres bajar tu plan para no pagar el espacio libre?
+						Ahora usas <strong>{activeChannelsCount}</strong> de
+						<strong>{org.channel_slots}</strong> espacios contratados. ¿Quieres bajar tu plan para no
+						pagar el espacio libre?
 					</p>
 					<div class="flex flex-wrap gap-2">
 						<button

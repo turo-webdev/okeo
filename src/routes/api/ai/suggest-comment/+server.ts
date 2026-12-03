@@ -1,18 +1,15 @@
-import { json } from '@sveltejs/kit';
-import type { RequestHandler } from './$types';
-import { z } from 'zod';
-import {
-	NO_STORE_HEADERS,
-	requireOrgApiRequest
-} from '$lib/server/auth';
 import { generateCommentCommunityTurn } from '$lib/server/ai/client';
 import { decideCommentExecution } from '$lib/server/ai/community';
 import { searchWorkspaceKnowledge } from '$lib/server/ai/rag';
 import { consumeAiQuota, recordAiUsageLedger } from '$lib/server/ai/usage';
+import { NO_STORE_HEADERS, requireOrgApiRequest } from '$lib/server/auth';
 import { getAiGenerationContext, getCommentGenerationTarget } from '$lib/server/crm/ai-context';
-import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import { isUuid } from '$lib/server/ids';
+import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import { DEFAULT_DM_REPLY_VARIATIONS } from '$lib/types/domain';
+import { json } from '@sveltejs/kit';
+import { z } from 'zod';
+import type { RequestHandler } from './$types';
 
 const suggestCommentSchema = z.object({
 	organizationId: z.string().min(1),
@@ -20,9 +17,15 @@ const suggestCommentSchema = z.object({
 });
 
 export const POST: RequestHandler = async (event) => {
-	const { body, membership: { org } } = await requireOrgApiRequest(event, suggestCommentSchema, 'agent');
+	const {
+		body,
+		membership: { org }
+	} = await requireOrgApiRequest(event, suggestCommentSchema, 'agent');
 
-	const [target, aiData] = await Promise.all([getCommentGenerationTarget(org.id, body.commentId, event.locals), getAiGenerationContext(org.id, event.locals)]);
+	const [target, aiData] = await Promise.all([
+		getCommentGenerationTarget(org.id, body.commentId, event.locals),
+		getAiGenerationContext(org.id, event.locals)
+	]);
 	const { comment } = target;
 	if (!comment) {
 		return json({ error: 'Comentario no encontrado' }, { status: 404, headers: NO_STORE_HEADERS });
@@ -132,8 +135,7 @@ export const POST: RequestHandler = async (event) => {
 	} catch (err) {
 		return json(
 			{
-				error:
-					err instanceof Error ? err.message : 'No se pudo generar sugerencia con Pebble'
+				error: err instanceof Error ? err.message : 'No se pudo generar sugerencia con Pebble'
 			},
 			{ status: 500, headers: NO_STORE_HEADERS }
 		);

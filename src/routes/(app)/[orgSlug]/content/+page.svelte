@@ -76,9 +76,7 @@
 		});
 	});
 
-	let draftPosts = $derived(
-		data.denied ? [] : data.posts.filter((p) => p.status === 'draft')
-	);
+	let draftPosts = $derived(data.denied ? [] : data.posts.filter((p) => p.status === 'draft'));
 
 	interface MediaLibraryItem {
 		assetId: string | null;
@@ -147,9 +145,7 @@
 					totalOriginalBytes += optimization.originalSizeBytes;
 					totalFinalBytes += optimization.finalSizeBytes;
 				} catch (err) {
-					errors.push(
-						`${file.name}: ${err instanceof Error ? err.message : 'No se pudo subir'}`
-					);
+					errors.push(`${file.name}: ${err instanceof Error ? err.message : 'No se pudo subir'}`);
 				}
 			}
 
@@ -203,8 +199,7 @@
 		if (!data.denied) {
 			const tz = post.timezone || data.org.timezone || 'America/Mexico_City';
 			const refIso = resolvePostDisplayIso(post) ?? post.created_at;
-			lastSavedDayKey =
-				post.status === 'draft' ? null : formatDayKeyInTimezone(refIso, tz) || null;
+			lastSavedDayKey = post.status === 'draft' ? null : formatDayKeyInTimezone(refIso, tz) || null;
 			const summary = formatScheduledSummary(refIso, tz);
 			contentFeedback = {
 				ok: true,
@@ -248,8 +243,7 @@
 					return async ({ result }) => {
 						syncingPosts = false;
 						if (result.type === 'success') {
-							const count =
-								(result.data as { syncedCount?: number } | undefined)?.syncedCount ?? 0;
+							const count = (result.data as { syncedCount?: number } | undefined)?.syncedCount ?? 0;
 							contentFeedback = {
 								ok: true,
 								text:
@@ -276,17 +270,16 @@
 					disabled={syncingPosts}
 					class="inline-flex h-9 items-center gap-1.5 rounded-full border border-border {bgClass} px-3.5 text-xs font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
 				>
-					<RefreshCw
-						class="size-3.5 {syncingPosts ? 'animate-spin' : ''}"
-						aria-hidden="true"
-					/>
+					<RefreshCw class="size-3.5 {syncingPosts ? 'animate-spin' : ''}" aria-hidden="true" />
 					<span>{syncingPosts ? 'Sincronizando...' : 'Sincronizar'}</span>
 				</button>
 			</form>
 		{/if}
 	{/snippet}
 
-	<div class="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 overflow-y-auto px-4 pt-2 pb-6 sm:px-6">
+	<div
+		class="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 overflow-y-auto px-4 pt-2 pb-6 sm:px-6"
+	>
 		<div class="w-full min-w-0">
 			{#if composing}
 				<ContentComposer
@@ -352,7 +345,9 @@
 
 					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 						{#each draftPosts as post (post.id)}
-							<article class="flex flex-col justify-between overflow-hidden rounded-[22px] border border-border bg-canvas p-4">
+							<article
+								class="flex flex-col justify-between overflow-hidden rounded-[22px] border border-border bg-canvas p-4"
+							>
 								<div>
 									{#if post.media_urls[0]}
 										{#if isVideoMediaUrl(post.media_urls[0])}
@@ -375,12 +370,16 @@
 											/>
 										{/if}
 									{:else}
-										<div class="flex aspect-[4/3] w-full items-center justify-center rounded-2xl bg-surface text-ink-muted">
+										<div
+											class="flex aspect-[4/3] w-full items-center justify-center rounded-2xl bg-surface text-ink-muted"
+										>
 											<FileText class="size-6" aria-hidden="true" />
 										</div>
 									{/if}
 									<div class="mt-3 flex flex-wrap items-center gap-1.5">
-										<span class="rounded-full bg-warm-soft px-2.5 py-0.5 text-[11px] font-medium text-note-ink">
+										<span
+											class="rounded-full bg-warm-soft px-2.5 py-0.5 text-[11px] font-medium text-note-ink"
+										>
 											Borrador
 										</span>
 										<span class="text-xs capitalize text-ink-secondary">{post.platform}</span>
@@ -390,7 +389,9 @@
 										{post.caption}
 									</p>
 									{#if post.publish_error}
-										<p class="mt-2 rounded-lg bg-peach-soft/70 px-2.5 py-1 text-[11px] font-medium text-amber-ink">
+										<p
+											class="mt-2 rounded-lg bg-peach-soft/70 px-2.5 py-1 text-[11px] font-medium text-amber-ink"
+										>
 											{post.publish_error}
 										</p>
 									{/if}
@@ -418,8 +419,8 @@
 														contentFeedback = {
 															ok: false,
 															text:
-																(result.data as { error?: string } | undefined)
-																	?.error ?? 'No se pudo publicar la entrada.'
+																(result.data as { error?: string } | undefined)?.error ??
+																'No se pudo publicar la entrada.'
 														};
 													}
 												};
@@ -447,7 +448,9 @@
 								</div>
 							</article>
 						{:else}
-							<div class="col-span-full rounded-2xl border border-dashed border-border p-10 text-center">
+							<div
+								class="col-span-full rounded-2xl border border-dashed border-border p-10 text-center"
+							>
 								<FileText class="mx-auto size-6 text-ink-muted" aria-hidden="true" />
 								<p class="mt-2 text-sm font-medium text-ink">No hay borradores pendientes</p>
 								<p class="mt-1 text-xs text-ink-secondary">
@@ -511,7 +514,9 @@
 
 					<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
 						{#each mediaLibrary as media (media.url)}
-							<article class="flex flex-col justify-between overflow-hidden rounded-[22px] border border-border bg-canvas p-3.5">
+							<article
+								class="flex flex-col justify-between overflow-hidden rounded-[22px] border border-border bg-canvas p-3.5"
+							>
 								<div>
 									<div class="relative overflow-hidden rounded-2xl bg-surface">
 										{#if media.mediaKind === 'video'}
@@ -522,7 +527,9 @@
 												preload="metadata"
 												class="aspect-[4/3] w-full bg-black object-cover"
 											></video>
-											<span class="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-medium text-white">
+											<span
+												class="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-medium text-white"
+											>
 												<Film class="size-3" aria-hidden="true" />
 												<span>Video</span>
 											</span>
@@ -594,7 +601,9 @@
 								{/if}
 							</article>
 						{:else}
-							<div class="col-span-full rounded-2xl border border-dashed border-border p-10 text-center">
+							<div
+								class="col-span-full rounded-2xl border border-dashed border-border p-10 text-center"
+							>
 								<ImageIcon class="mx-auto size-6 text-ink-muted" aria-hidden="true" />
 								<p class="mt-2 text-sm font-medium text-ink">Aún no hay medios en este workspace</p>
 								<p class="mt-1 text-xs text-ink-secondary">
@@ -620,15 +629,16 @@
 					orgSlug={data.org.slug}
 					timezone={data.org.timezone}
 					posts={data.posts}
-                    draftCount={data.draftCount}
-                    anchorDay={data.calendarWindow.anchor}
-                    initialMode={data.calendarWindow.mode}
-                    onNavigate={(anchor, mode) => {
-                        const target = new URL(window.location.href);
-                        if (anchor === data.calendarWindow.anchor && mode === data.calendarWindow.mode) return;
-                        target.searchParams.set('anchor', anchor); target.searchParams.set('calendarView', mode);
-                        void goto(target, { noScroll: true, keepFocus: true });
-                    }}
+					draftCount={data.draftCount}
+					anchorDay={data.calendarWindow.anchor}
+					initialMode={data.calendarWindow.mode}
+					onNavigate={(anchor, mode) => {
+						const target = new URL(window.location.href);
+						if (anchor === data.calendarWindow.anchor && mode === data.calendarWindow.mode) return;
+						target.searchParams.set('anchor', anchor);
+						target.searchParams.set('calendarView', mode);
+						void goto(target, { noScroll: true, keepFocus: true });
+					}}
 					connectedChannels={data.zernioLive ? data.connectedSocialChannels : data.channels}
 					{canAct}
 					initialDay={data.initialDay}

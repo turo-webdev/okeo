@@ -1,22 +1,22 @@
-import { SUPPORTED_POST_PLATFORMS } from './mappers';
-import type {
-ContentPlatform
-} from '$lib/types/domain';
-import Zernio,{ ZernioApiError } from '@zernio/node';
+import type { ContentPlatform } from '$lib/types/domain';
+import Zernio, { ZernioApiError } from '@zernio/node';
 import { isMockExternalAccountId } from '../config';
 import {
-type CreateExternalPostInput,
-type ExternalPostResult,
-type ExternalPostSummary,
-type UpdateExternalPostInput
+	type CreateExternalPostInput,
+	type ExternalPostResult,
+	type ExternalPostSummary,
+	type UpdateExternalPostInput
 } from '../provider';
+import { isRecord } from '../webhook';
+import { SUPPORTED_POST_PLATFORMS } from './mappers';
+
 import {
-isRecord
-} from '../webhook';
-
-
-
-import { formatZernioError,inferMediaItem,mapExternalSyncedPost,mapZernioPostStatus,sanitizeProviderBrand } from './mappers';
+	formatZernioError,
+	inferMediaItem,
+	mapExternalSyncedPost,
+	mapZernioPostStatus,
+	sanitizeProviderBrand
+} from './mappers';
 export class ZernioContent {
 	constructor(private client: Zernio) {}
 	async createPost(params: CreateExternalPostInput): Promise<ExternalPostResult> {
@@ -30,9 +30,7 @@ export class ZernioContent {
 
 		try {
 			const res = await this.client.posts.createPost({
-				headers: params.idempotencyKey
-					? { 'Idempotency-Key': params.idempotencyKey }
-					: undefined,
+				headers: params.idempotencyKey ? { 'Idempotency-Key': params.idempotencyKey } : undefined,
 				body: {
 					...(params.title ? { title: params.title } : {}),
 					content: params.content,
@@ -67,12 +65,16 @@ export class ZernioContent {
 			}
 			const mappedStatus = mapZernioPostStatus(post.status ?? params.status);
 			if (mappedStatus === 'failed' && params.status !== 'draft') {
-				throw new Error(sanitizeProviderBrand(payload?.error || 'La plataforma rechazó la publicación'));
+				throw new Error(
+					sanitizeProviderBrand(payload?.error || 'La plataforma rechazó la publicación')
+				);
 			}
 			return {
 				externalPostId: post._id,
 				status: mappedStatus,
-				scheduledAt: post.scheduledFor ?? (params.status === 'scheduled' ? (params.scheduledAt ?? null) : null),
+				scheduledAt:
+					post.scheduledFor ??
+					(params.status === 'scheduled' ? (params.scheduledAt ?? null) : null),
 				publishedAt: mappedStatus === 'published' ? new Date().toISOString() : null,
 				warnings: payload?.warnings
 			};
@@ -132,13 +134,15 @@ export class ZernioContent {
 				| undefined;
 			const post = payload?.post;
 			if (!post?._id) {
-				throw new Error(formatZernioError(res.error ?? payload, 'No se pudo actualizar la publicación'));
+				throw new Error(
+					formatZernioError(res.error ?? payload, 'No se pudo actualizar la publicación')
+				);
 			}
 			const mappedStatus = mapZernioPostStatus(post.status ?? params.status);
 			return {
 				externalPostId: post._id,
 				status: mappedStatus,
-				scheduledAt: post.scheduledFor ?? (params.scheduledAt ?? null),
+				scheduledAt: post.scheduledFor ?? params.scheduledAt ?? null,
 				publishedAt: mappedStatus === 'published' ? new Date().toISOString() : null,
 				warnings: payload?.warnings
 			};
@@ -335,6 +339,4 @@ export class ZernioContent {
 			throw new Error(formatZernioError(err, 'No se pudieron consultar las publicaciones'));
 		}
 	}
-
-
 }

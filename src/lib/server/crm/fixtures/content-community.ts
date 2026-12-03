@@ -1,13 +1,29 @@
-import type { ContentPost, AdCampaign, PublicComment, Review, Organization, Profile } from '$lib/types/domain';
+import type {
+	AdCampaign,
+	ContentPost,
+	Organization,
+	Profile,
+	PublicComment,
+	Review
+} from '$lib/types/domain';
 
 /** Test-only content/community fixtures share the caller's clock and tenant references. */
-export function createContentCommunityFixtures({ arturo, maria, orgWunderside }: { arturo: Profile; maria: Profile; orgWunderside: Organization }, hoursAgo: (hours: number) => string, daysFromNow: (days: number) => string) {
+export function createContentCommunityFixtures(
+	{
+		arturo,
+		maria,
+		orgWunderside
+	}: { arturo: Profile; maria: Profile; orgWunderside: Organization },
+	hoursAgo: (hours: number) => string,
+	daysFromNow: (days: number) => string
+) {
 	const contentPosts: ContentPost[] = [
 		{
 			id: 'post_ws_otono',
 			organization_id: orgWunderside.id,
 			title: 'Catálogo de temporada — Café de Origen',
-			caption: 'Presentamos la nueva identidad y empaque para Café La Esquina. Producción lista en 3 semanas.',
+			caption:
+				'Presentamos la nueva identidad y empaque para Café La Esquina. Producción lista en 3 semanas.',
 			channel_ids: ['ch_ws_ig', 'ch_ws_fb'],
 			platform: 'instagram',
 			media_urls: ['/product/sample-media/sample-media-01.webp'],
@@ -64,7 +80,8 @@ export function createContentCommunityFixtures({ arturo, maria, orgWunderside }:
 			id: 'post_ws_crece',
 			organization_id: orgWunderside.id,
 			title: 'Crece a tu ritmo.',
-			caption: 'Todo empieza con una buena conversación. Conecta con tus clientes y haz espacio para lo que más importa.',
+			caption:
+				'Todo empieza con una buena conversación. Conecta con tus clientes y haz espacio para lo que más importa.',
 			channel_ids: ['ch_ws_ig', 'ch_ws_fb'],
 			platform: 'instagram',
 			media_urls: ['/product/sample-media/sample-media-04.webp'],
@@ -262,5 +279,5 @@ export function createContentCommunityFixtures({ arturo, maria, orgWunderside }:
 		}
 	];
 
-return { contentPosts, adCampaigns, publicComments, reviews };
+	return { contentPosts, adCampaigns, publicComments, reviews };
 }

@@ -1,7 +1,4 @@
-import { fail } from '@sveltejs/kit';
-import { z } from 'zod';
 import { loadAdAccounts } from '$lib/server/ads/accounts';
-import type { Actions, PageServerLoad } from './$types';
 import {
 	buildDefaultAllowedDomains,
 	generatePrefixedToken,
@@ -12,7 +9,7 @@ import { isLiveAdsChannel, syncOrgAdCampaigns } from '$lib/server/ads/sync';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
 import { materializeContentMediaUrlsForExternal } from '$lib/server/content-media';
 import { parseOrgFormData, requireMemberForAction } from '$lib/server/crm/actions';
-import { isSafeContentMediaUrlForOrg } from '$lib/server/storage';
+import { getAdsOverviewData } from '$lib/server/crm/ads-context';
 import {
 	createAdCampaign,
 	deleteAdCampaign,
@@ -20,7 +17,6 @@ import {
 	deleteAdSalesSource,
 	deleteAdTrackingSite,
 	getAdCampaignById,
-	getAdsPageData,
 	getContentPostById,
 	isUuid,
 	listAdTrackingSites,
@@ -33,6 +29,7 @@ import {
 	upsertAdTrackingSite,
 	upsertSyncedAdCampaigns
 } from '$lib/server/crm/repository';
+import { isSafeContentMediaUrlForOrg } from '$lib/server/storage';
 import {
 	createAdCampaignSchema,
 	createTrackingSiteSchema,
@@ -47,6 +44,9 @@ import {
 	updateTrackingSiteCustomDomainSchema,
 	upsertCapiDestinationSchema
 } from '$lib/validation/schemas';
+import { fail } from '@sveltejs/kit';
+import { z } from 'zod';
+import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ parent, url, locals, depends }) => {
 	depends('app:ads');
@@ -62,7 +62,12 @@ export const load: PageServerLoad = async ({ parent, url, locals, depends }) => 
 	const zernioLive =
 		isZernioConfigured() && locals.authMode === 'supabase' && isUuid(parentData.org.id);
 
-	const adsData = await getAdsPageData(parentData.org.id, locals, activeTab, true);
+	const adsData = await getAdsOverviewData(parentData.org.id, locals);
+	const sourcePostId = url.searchParams.get('postId');
+	if (sourcePostId && !adsData.posts.some((post) => post.id === sourcePostId)) {
+		const sourcePost = await getContentPostById(parentData.org.id, sourcePostId, locals);
+		if (sourcePost) adsData.posts.push(sourcePost);
+	}
 
 	return {
 		denied: false as const,
@@ -77,14 +82,9 @@ export const load: PageServerLoad = async ({ parent, url, locals, depends }) => 
 		activeCapiDestinationCount: adsData.activeCapiDestinationCount,
 		campaigns: adsData.campaigns,
 		posts: adsData.posts,
-		conversations: adsData.conversations,
-		contacts: adsData.contacts,
-		deals: adsData.deals,
-		stages: adsData.stages,
-		capiDestinations: adsData.capiDestinations,
-		conversionEvents: adsData.conversionEvents,
-		trackingSites: adsData.trackingSites,
-		salesSources: adsData.salesSources,
+		totalAttributedConversations: adsData.totalAttributedConversations,
+		totalAttributedDeals: adsData.totalAttributedDeals,
+		campaignStats: adsData.campaignStats,
 		salesBanner:
 			url.searchParams.get('salesConnected') === 'stripe'
 				? { ok: true, text: 'Stripe conectado como fuente de ventas (solo lectura).' }
@@ -134,7 +134,7 @@ export const actions: Actions = {
 			return fail(400, {
 				error: parsed.success
 					? 'Organización inválida'
-					: parsed.error.issues[0]?.message ?? 'Revisa los datos de la campaña'
+					: (parsed.error.issues[0]?.message ?? 'Revisa los datos de la campaña')
 			});
 		}
 
@@ -161,14 +161,12 @@ export const actions: Actions = {
 			const liveChannels = channels.filter(isLiveAdsChannel);
 			const preferredChannel =
 				liveChannels.find((c) => c.platform === parsed.data.platform) ??
-				((parsed.data.platform === 'instagram' ||
-					parsed.data.platform === 'facebook' ||
-					parsed.data.platform === 'metaads')
+				(parsed.data.platform === 'instagram' ||
+				parsed.data.platform === 'facebook' ||
+				parsed.data.platform === 'metaads'
 					? liveChannels.find(
 							(c) =>
-								c.platform === 'metaads' ||
-								c.platform === 'instagram' ||
-								c.platform === 'facebook'
+								c.platform === 'metaads' || c.platform === 'instagram' || c.platform === 'facebook'
 						)
 					: undefined) ??
 				liveChannels[0] ??
@@ -225,7 +223,7 @@ export const actions: Actions = {
 						});
 					}
 					const resolvedMediaUrl = candidateMedia
-						? (await materializeContentMediaUrlsForExternal(org.id, [candidateMedia]))[0] ?? ''
+						? ((await materializeContentMediaUrlsForExternal(org.id, [candidateMedia]))[0] ?? '')
 						: '';
 					const launched = await provider.createStandaloneAd({
 						externalAccountId: preferredChannel.external_account_id,
@@ -252,10 +250,7 @@ export const actions: Actions = {
 				}
 			} catch (err) {
 				return fail(502, {
-					error:
-						err instanceof Error
-							? err.message
-							: 'No se pudo lanzar la campaña.'
+					error: err instanceof Error ? err.message : 'No se pudo lanzar la campaña.'
 				});
 			}
 		}
@@ -280,10 +275,7 @@ export const actions: Actions = {
 					existingDraft.status === 'draft' &&
 					!existingDraft.external_campaign_id
 				) {
-					await deleteAdCampaign(
-						{ organizationId: org.id, campaignId: existingDraft.id },
-						locals
-					);
+					await deleteAdCampaign({ organizationId: org.id, campaignId: existingDraft.id }, locals);
 				}
 			}
 			return { ok: true, action: 'createCampaign', campaign };
@@ -333,9 +325,7 @@ export const actions: Actions = {
 				} catch (err) {
 					return fail(502, {
 						error:
-							err instanceof Error
-								? err.message
-								: 'No se pudo actualizar el estado de la campaña.'
+							err instanceof Error ? err.message : 'No se pudo actualizar el estado de la campaña.'
 					});
 				}
 			}
@@ -372,11 +362,11 @@ export const actions: Actions = {
 		let result: Awaited<ReturnType<typeof syncOrgAdCampaigns>>;
 		try {
 			result = await syncOrgAdCampaigns({
-			organizationId: org.id, force: true,
-			channels: liveChannels,
-			upsertCampaigns: (campaigns) =>
-				upsertSyncedAdCampaigns(org.id, user.id, campaigns, locals)
-		});
+				organizationId: org.id,
+				force: true,
+				channels: liveChannels,
+				upsertCampaigns: (campaigns) => upsertSyncedAdCampaigns(org.id, user.id, campaigns, locals)
+			});
 		} catch {
 			return fail(503, { error: 'No se pudo completar la sincronización. Intenta nuevamente.' });
 		}
@@ -385,7 +375,13 @@ export const actions: Actions = {
 			return fail(502, { error: result.errors[0] });
 		}
 
-		return { ok: true, action: 'syncAds', syncedCount: result.syncedCount, skipped: result.skipped, warnings: result.errors.length };
+		return {
+			ok: true,
+			action: 'syncAds',
+			syncedCount: result.syncedCount,
+			skipped: result.skipped,
+			warnings: result.errors.length
+		};
 	},
 
 	deleteCampaign: async ({ request, params, locals }) => {
@@ -421,7 +417,10 @@ export const actions: Actions = {
 			externalAccountId: fd.get('externalAccountId'),
 			destinationId: fd.get('destinationId'),
 			label: fd.get('label') ? String(fd.get('label')) : '',
-			isActive: fd.get('isActive') === null ? true : fd.get('isActive') === 'true' || fd.get('isActive') === 'on'
+			isActive:
+				fd.get('isActive') === null
+					? true
+					: fd.get('isActive') === 'true' || fd.get('isActive') === 'on'
 		});
 		if (!parsed.success || parsed.data.organizationId !== org.id) {
 			return fail(400, {
@@ -489,12 +488,17 @@ export const actions: Actions = {
 		const parsed = createTrackingSiteSchema.safeParse({
 			organizationId: fd.get('organizationId'),
 			domain: fd.get('domain'),
-			captureForms: fd.get('captureForms') === null ? true : fd.get('captureForms') === 'true' || fd.get('captureForms') === 'on'
+			captureForms:
+				fd.get('captureForms') === null
+					? true
+					: fd.get('captureForms') === 'true' || fd.get('captureForms') === 'on'
 		});
 		if (!parsed.success || parsed.data.organizationId !== org.id) {
 			return fail(400, {
 				action: 'createTrackingSite',
-				error: parsed.success ? 'Organización inválida' : (parsed.error.issues[0]?.message ?? 'Dominio inválido')
+				error: parsed.success
+					? 'Organización inválida'
+					: (parsed.error.issues[0]?.message ?? 'Dominio inválido')
 			});
 		}
 
@@ -514,7 +518,12 @@ export const actions: Actions = {
 		let zernioSiteKey: string | null = null;
 		let installSnippet: string | null = null;
 		let setupStatus: 'pending' | 'ready' | 'failed' = 'pending';
-		let checks: Array<{ key?: string; status?: 'pending' | 'passed' | 'failed'; detail?: string | null; checkedAt?: string }> = [];
+		let checks: Array<{
+			key?: string;
+			status?: 'pending' | 'passed' | 'failed';
+			detail?: string | null;
+			checkedAt?: string;
+		}> = [];
 		let zernioWarning: string | null = null;
 
 		if (liveMode) {
@@ -578,7 +587,9 @@ export const actions: Actions = {
 		if (!parsed.success || parsed.data.organizationId !== org.id) {
 			return fail(400, {
 				action: 'setTrackingCustomHostname',
-				error: parsed.success ? 'Organización inválida' : (parsed.error.issues[0]?.message ?? 'Subdominio inválido')
+				error: parsed.success
+					? 'Organización inválida'
+					: (parsed.error.issues[0]?.message ?? 'Subdominio inválido')
 			});
 		}
 
@@ -599,7 +610,8 @@ export const actions: Actions = {
 		if (!existing.zernio_site_id) {
 			return fail(400, {
 				action: 'setTrackingCustomHostname',
-				error: 'Este sitio solo está configurado en modo píxel sin DNS. Activa la conexión publicitaria en Okeo o recrea el sitio para usar subdominio 1st-party.'
+				error:
+					'Este sitio solo está configurado en modo píxel sin DNS. Activa la conexión publicitaria en Okeo o recrea el sitio para usar subdominio 1st-party.'
 			});
 		}
 
@@ -704,9 +716,14 @@ export const actions: Actions = {
 		const sites = await listAdTrackingSites(org.id, locals);
 		const existing = sites.find((s) => s.id === parsed.data.siteRowId);
 		if (existing?.zernio_site_id && isZernioConfigured()) {
-			await getChannelProvider().deleteTrackingSite(existing.zernio_site_id).catch(() => {});
+			await getChannelProvider()
+				.deleteTrackingSite(existing.zernio_site_id)
+				.catch(() => {});
 		}
-		await deleteAdTrackingSite({ organizationId: org.id, siteRowId: parsed.data.siteRowId }, locals);
+		await deleteAdTrackingSite(
+			{ organizationId: org.id, siteRowId: parsed.data.siteRowId },
+			locals
+		);
 		return { ok: true, action: 'deleteTrackingSite' };
 	},
 
@@ -756,7 +773,10 @@ export const actions: Actions = {
 		if (!parsed.success || parsed.data.organizationId !== org.id) {
 			return fail(400, { action: 'deleteSalesSource', error: 'Fuente inválida' });
 		}
-		await deleteAdSalesSource({ organizationId: org.id, sourceRowId: parsed.data.sourceRowId }, locals);
+		await deleteAdSalesSource(
+			{ organizationId: org.id, sourceRowId: parsed.data.sourceRowId },
+			locals
+		);
 		return { ok: true, action: 'deleteSalesSource' };
 	}
 };

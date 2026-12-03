@@ -1,5 +1,5 @@
 import { env } from '$env/dynamic/private';
-import { runWithGeminiFallback, GEMINI_THINKING_BUDGET, type AiUsageTokens } from './transport';
+import { GEMINI_THINKING_BUDGET, runWithGeminiFallback, type AiUsageTokens } from './transport';
 
 export async function extractDocumentTextWithGemini(params: {
 	base64Data: string;
@@ -61,4 +61,3 @@ export async function extractDocumentTextWithGemini(params: {
 
 	return { text: data.trim(), model, usage };
 }
-

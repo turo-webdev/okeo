@@ -1,24 +1,28 @@
-import { json } from '@sveltejs/kit';
-import type { RequestHandler } from './$types';
-import { z } from 'zod';
-import {
-	NO_STORE_HEADERS,
-	requireOrgApiRequest
-} from '$lib/server/auth';
 import { generateAdCopyWithReach } from '$lib/server/ai/client';
 import { searchWorkspaceKnowledge } from '$lib/server/ai/rag';
 import { consumeAiQuota, recordAiUsageLedger } from '$lib/server/ai/usage';
+import { NO_STORE_HEADERS, requireOrgApiRequest } from '$lib/server/auth';
 import { getAiGenerationContext } from '$lib/server/crm/ai-context';
+import { json } from '@sveltejs/kit';
+import { z } from 'zod';
+import type { RequestHandler } from './$types';
 
 const adsCopySchema = z.object({
 	organizationId: z.string().min(1),
 	platform: z.enum(['instagram', 'facebook', 'metaads', 'googleads', 'tiktokads']),
 	objective: z.enum(['messages', 'traffic', 'engagement']),
-	offerOrAngle: z.string().trim().min(2, 'Describe brevemente la oferta o ángulo del anuncio').max(600)
+	offerOrAngle: z
+		.string()
+		.trim()
+		.min(2, 'Describe brevemente la oferta o ángulo del anuncio')
+		.max(600)
 });
 
 export const POST: RequestHandler = async (event) => {
-	const { body, membership: { org } } = await requireOrgApiRequest(event, adsCopySchema, 'agent');
+	const {
+		body,
+		membership: { org }
+	} = await requireOrgApiRequest(event, adsCopySchema, 'agent');
 
 	const quota = await consumeAiQuota({
 		organizationId: org.id,
@@ -37,7 +41,10 @@ export const POST: RequestHandler = async (event) => {
 		);
 	}
 
-	const aiData = await getAiGenerationContext(org.id, event.locals, { events: true, audience: true });
+	const aiData = await getAiGenerationContext(org.id, event.locals, {
+		events: true,
+		audience: true
+	});
 
 	const hasReadyDocs = (aiData?.knowledgeDocuments ?? []).some((d) => d.status === 'ready');
 	const kbHits = hasReadyDocs
@@ -96,10 +103,7 @@ export const POST: RequestHandler = async (event) => {
 	} catch (err) {
 		return json(
 			{
-				error:
-					err instanceof Error
-						? err.message
-						: 'No se pudo generar el anuncio con Reach'
+				error: err instanceof Error ? err.message : 'No se pudo generar el anuncio con Reach'
 			},
 			{ status: 500, headers: NO_STORE_HEADERS }
 		);

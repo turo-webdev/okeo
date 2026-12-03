@@ -2402,6 +2402,7 @@ export type Database = {
         Args: { p_lease_id: string; p_org_id: string; p_success: boolean }
         Returns: boolean
       }
+      get_ads_overview_rpc: { Args: { p_org_id: string }; Returns: Json }
       get_ai_roi_metrics_rpc: { Args: { p_org_id: string }; Returns: Json }
       get_inbox_list_rpc: {
         Args: {

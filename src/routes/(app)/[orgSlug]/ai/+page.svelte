@@ -89,9 +89,7 @@
 	let modeError = $state('');
 	let modeSeq = 0;
 	let activeOrgId = '';
-	let savedMode = $derived<AiMode>(
-		data.denied ? 'copilot' : resolveAiMode(data.aiSettings)
-	);
+	let savedMode = $derived<AiMode>(data.denied ? 'copilot' : resolveAiMode(data.aiSettings));
 	let activeAiMode = $derived<AiMode>(optimisticMode ?? savedMode);
 
 	$effect(() => {
@@ -153,8 +151,12 @@
 	{@const visibleDocs = showAllSources
 		? data.knowledgeDocuments
 		: data.knowledgeDocuments.slice(0, 3)}
-	<div class="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 overflow-hidden px-4 pt-2 pb-4 sm:px-6">
-		<div class="flex-1 overflow-y-auto rounded-[24px] border border-border bg-card px-5 pt-7 pb-12 sm:px-9">
+	<div
+		class="mx-auto flex min-h-0 w-full max-w-[1440px] flex-1 overflow-hidden px-4 pt-2 pb-4 sm:px-6"
+	>
+		<div
+			class="flex-1 overflow-y-auto rounded-[24px] border border-border bg-card px-5 pt-7 pb-12 sm:px-9"
+		>
 			<div class="mx-auto max-w-2xl">
 				<header class="flex flex-wrap items-start justify-between gap-4">
 					<div>
@@ -201,10 +203,16 @@
 								</div>
 							</div>
 							<div class="mt-3 flex items-center justify-between text-[11px]">
-								<span class="rounded-full px-2 py-0.5 font-medium {activeAiMode === 'auto'
-									? 'bg-sage-soft text-sage-ink'
-									: 'bg-surface text-ink-secondary'}">
-									{activeAiMode === 'auto' ? 'Automático' : activeAiMode === 'copilot' ? 'Copiloto' : 'Pausado'}
+								<span
+									class="rounded-full px-2 py-0.5 font-medium {activeAiMode === 'auto'
+										? 'bg-sage-soft text-sage-ink'
+										: 'bg-surface text-ink-secondary'}"
+								>
+									{activeAiMode === 'auto'
+										? 'Automático'
+										: activeAiMode === 'copilot'
+											? 'Copiloto'
+											: 'Pausado'}
 								</span>
 								<span class="text-accent-ink">Configurar →</span>
 							</div>
@@ -229,9 +237,12 @@
 								</div>
 							</div>
 							<div class="mt-3 flex items-center justify-between text-[11px]">
-								<span class="rounded-full px-2 py-0.5 font-medium {(data.aiSettings.comment_ai_mode ?? 'copilot') === 'auto'
-									? 'bg-sage-soft text-sage-ink'
-									: 'bg-surface text-ink-secondary'}">
+								<span
+									class="rounded-full px-2 py-0.5 font-medium {(data.aiSettings.comment_ai_mode ??
+										'copilot') === 'auto'
+										? 'bg-sage-soft text-sage-ink'
+										: 'bg-surface text-ink-secondary'}"
+								>
 									{(data.aiSettings.comment_ai_mode ?? 'copilot') === 'auto'
 										? 'Automático'
 										: (data.aiSettings.comment_ai_mode ?? 'copilot') === 'copilot'
@@ -304,23 +315,7 @@
 						aria-label="Modo del asistente IA"
 						class="mt-3 grid gap-3 sm:grid-cols-3"
 					>
-						{#each [
-							{
-								id: 'copilot',
-								title: 'Copiloto',
-								desc: 'Sugiere borradores en Inbox; tú revisas y envías.'
-							},
-							{
-								id: 'auto',
-								title: 'Automático',
-								desc: 'Responde mensajes entrantes con tu conocimiento.'
-							},
-							{
-								id: 'paused',
-								title: 'Pausado',
-								desc: 'No redacta ni envía respuestas automáticas.'
-							}
-						] as modeOpt (modeOpt.id)}
+						{#each [{ id: 'copilot', title: 'Copiloto', desc: 'Sugiere borradores en Inbox; tú revisas y envías.' }, { id: 'auto', title: 'Automático', desc: 'Responde mensajes entrantes con tu conocimiento.' }, { id: 'paused', title: 'Pausado', desc: 'No redacta ni envía respuestas automáticas.' }] as modeOpt (modeOpt.id)}
 							{@const selected = activeAiMode === modeOpt.id}
 							<button
 								type="button"
@@ -374,30 +369,52 @@
 					</div>
 
 					{#if data.knowledgeDocuments.length === 0}
-						<div class="mt-3 rounded-xl border border-dashed border-border p-4 text-xs text-ink-muted">
-							Aún no hay fuentes cargadas. {canManage ? 'Usa «Añadir» para cargar información de tu negocio.' : 'Un administrador puede agregar fuentes aquí.'}
+						<div
+							class="mt-3 rounded-xl border border-dashed border-border p-4 text-xs text-ink-muted"
+						>
+							Aún no hay fuentes cargadas. {canManage
+								? 'Usa «Añadir» para cargar información de tu negocio.'
+								: 'Un administrador puede agregar fuentes aquí.'}
 						</div>
 					{:else}
 						<ul class="mt-3 divide-y divide-border border-b border-border">
 							{#each visibleDocs as doc (doc.id)}
-								{@const isSelected = activePanel === 'editar_conocimiento' && editingDoc?.id === doc.id}
-								<li class="flex items-center justify-between gap-3 py-3 {isSelected ? '-mx-2 rounded-lg bg-accent-soft/55 px-2' : ''}">
+								{@const isSelected =
+									activePanel === 'editar_conocimiento' && editingDoc?.id === doc.id}
+								<li
+									class="flex items-center justify-between gap-3 py-3 {isSelected
+										? '-mx-2 rounded-lg bg-accent-soft/55 px-2'
+										: ''}"
+								>
 									<button
 										type="button"
 										onclick={() => openEditDoc(doc)}
 										class="group flex min-w-0 flex-1 items-start gap-3 py-1 text-left"
 									>
 										{#if doc.source_type === 'faq'}
-											<MessageSquare class="mt-0.5 size-4 shrink-0 text-ink-muted group-hover:text-accent-ink" aria-hidden="true" />
+											<MessageSquare
+												class="mt-0.5 size-4 shrink-0 text-ink-muted group-hover:text-accent-ink"
+												aria-hidden="true"
+											/>
 										{:else if doc.source_type === 'url'}
-											<Link2 class="mt-0.5 size-4 shrink-0 text-ink-muted group-hover:text-accent-ink" aria-hidden="true" />
+											<Link2
+												class="mt-0.5 size-4 shrink-0 text-ink-muted group-hover:text-accent-ink"
+												aria-hidden="true"
+											/>
 										{:else}
-											<FileText class="mt-0.5 size-4 shrink-0 text-ink-muted group-hover:text-accent-ink" aria-hidden="true" />
+											<FileText
+												class="mt-0.5 size-4 shrink-0 text-ink-muted group-hover:text-accent-ink"
+												aria-hidden="true"
+											/>
 										{/if}
 										<span class="min-w-0 flex-1">
-											<span class="block truncate text-sm text-ink group-hover:text-accent-ink">{doc.title}</span>
+											<span class="block truncate text-sm text-ink group-hover:text-accent-ink"
+												>{doc.title}</span
+											>
 											{#if doc.content_preview}
-												<span class="mt-0.5 block truncate text-xs text-ink-muted">{doc.content_preview}</span>
+												<span class="mt-0.5 block truncate text-xs text-ink-muted"
+													>{doc.content_preview}</span
+												>
 											{/if}
 										</span>
 										{#if doc.status !== 'error'}
@@ -406,9 +423,15 @@
 													<span>{doc.subtitle}</span>
 												{/if}
 												{#if canManage}
-													<Pencil class="size-3.5 opacity-60 transition-opacity group-hover:text-ink group-hover:opacity-100" aria-hidden="true" />
+													<Pencil
+														class="size-3.5 opacity-60 transition-opacity group-hover:text-ink group-hover:opacity-100"
+														aria-hidden="true"
+													/>
 												{:else}
-													<ChevronRight class="size-3.5 opacity-60 transition-opacity group-hover:opacity-100" aria-hidden="true" />
+													<ChevronRight
+														class="size-3.5 opacity-60 transition-opacity group-hover:opacity-100"
+														aria-hidden="true"
+													/>
 												{/if}
 											</span>
 										{/if}
@@ -435,7 +458,9 @@
 							onclick={() => (showAllSources = !showAllSources)}
 							class="mt-3 text-xs text-ink-secondary hover:text-ink"
 						>
-							{showAllSources ? 'Ver menos fuentes' : `Ver las ${data.knowledgeDocuments.length} fuentes`}
+							{showAllSources
+								? 'Ver menos fuentes'
+								: `Ver las ${data.knowledgeDocuments.length} fuentes`}
 						</button>
 					{/if}
 				</section>
@@ -446,7 +471,8 @@
 						<div>
 							<h2 class="text-sm font-semibold text-ink">Eventos activos y promociones</h2>
 							<p class="mt-0.5 text-xs text-ink-secondary">
-								La IA responde sobre estos eventos mientras estén vigentes y los omite automáticamente al vencer.
+								La IA responde sobre estos eventos mientras estén vigentes y los omite
+								automáticamente al vencer.
 							</p>
 						</div>
 						{#if canManage}
@@ -476,7 +502,9 @@
 											{formatEventWindow(ev, data.org.timezone)}
 										</p>
 									</div>
-									<span class="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium {badge.cls}">
+									<span
+										class="shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium {badge.cls}"
+									>
 										{badge.label}
 									</span>
 								</li>
@@ -507,9 +535,14 @@
 
 				<!-- Opciones avanzadas colapsables -->
 				<details class="group mt-8 rounded-2xl border border-border bg-canvas">
-					<summary class="flex cursor-pointer list-none items-center justify-between px-4 py-3.5 text-sm font-medium text-ink">
+					<summary
+						class="flex cursor-pointer list-none items-center justify-between px-4 py-3.5 text-sm font-medium text-ink"
+					>
 						<span>Opciones avanzadas</span>
-						<ChevronDown class="size-4 text-ink-muted transition-transform group-open:rotate-180" aria-hidden="true" />
+						<ChevronDown
+							class="size-4 text-ink-muted transition-transform group-open:rotate-180"
+							aria-hidden="true"
+						/>
 					</summary>
 					<div class="divide-y divide-border border-t border-border px-4">
 						<button
@@ -565,7 +598,8 @@
 			orgId={data.org.id}
 			orgSlug={data.org.slug}
 			{canManage}
-			formError={form?.error && (form?.action === 'updateKnowledge' || form?.action === 'deleteKnowledge')
+			formError={form?.error &&
+			(form?.action === 'updateKnowledge' || form?.action === 'deleteKnowledge')
 				? form.error
 				: undefined}
 			onClose={closeEditDoc}
@@ -595,7 +629,9 @@
 			orgSlug={data.org.slug}
 			{canManage}
 			aiSettings={data.aiSettings}
-			formError={form?.error && form?.action === 'updateCopywriterSettings' ? form.error : undefined}
+			formError={form?.error && form?.action === 'updateCopywriterSettings'
+				? form.error
+				: undefined}
 			onClose={() => (activePanel = '')}
 		/>
 
@@ -605,7 +641,9 @@
 			orgSlug={data.org.slug}
 			{canManage}
 			aiSettings={data.aiSettings}
-			formError={form?.error && form?.action === 'updateAdsStrategistSettings' ? form.error : undefined}
+			formError={form?.error && form?.action === 'updateAdsStrategistSettings'
+				? form.error
+				: undefined}
 			onClose={() => (activePanel = '')}
 		/>
 

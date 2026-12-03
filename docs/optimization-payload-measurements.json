@@ -1,0 +1,49 @@
+{
+  "scope": "Supabase REST response bodies to server; one current workspace; excludes headers, browser payload, authorization and representative UX timing",
+  "baselineRequests": 7,
+  "currentRequests": 1,
+  "baselineBodyBytes": 12981,
+  "currentBodyBytes": 1028,
+  "responses": [
+    {
+      "name": "ad_campaigns",
+      "status": 200,
+      "bodyBytes": 2
+    },
+    {
+      "name": "content_posts",
+      "status": 200,
+      "bodyBytes": 851
+    },
+    {
+      "name": "conversations",
+      "status": 200,
+      "bodyBytes": 4515
+    },
+    {
+      "name": "contacts",
+      "status": 200,
+      "bodyBytes": 2649
+    },
+    {
+      "name": "deals",
+      "status": 200,
+      "bodyBytes": 3344
+    },
+    {
+      "name": "pipeline_stages",
+      "status": 200,
+      "bodyBytes": 1618
+    },
+    {
+      "name": "ad_capi_destinations",
+      "status": 200,
+      "bodyBytes": 2
+    },
+    {
+      "name": "overview_rpc",
+      "status": 200,
+      "bodyBytes": 1028
+    }
+  ]
+}

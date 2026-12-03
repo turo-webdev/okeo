@@ -1,19 +1,15 @@
-import type {
-CommentPlatform
-} from '$lib/types/domain';
-import Zernio,{ ZernioApiError } from '@zernio/node';
+import type { CommentPlatform } from '$lib/types/domain';
+import Zernio, { ZernioApiError } from '@zernio/node';
 import {
-type CreateCommentAutomationInput,
-type ExternalCommentAutomation,
-type ExternalCommentSummary,
-type ExternalReviewSummary,
-type OutboundMessageButton,
-type UpdateCommentAutomationInput
+	type CreateCommentAutomationInput,
+	type ExternalCommentAutomation,
+	type ExternalCommentSummary,
+	type ExternalReviewSummary,
+	type OutboundMessageButton,
+	type UpdateCommentAutomationInput
 } from '../provider';
 
-
-
-import { formatZernioError,sanitizeButtonsForZernio } from './mappers';
+import { formatZernioError, sanitizeButtonsForZernio } from './mappers';
 export class ZernioCommunity {
 	constructor(private client: Zernio) {}
 	async replyToComment(params: {
@@ -26,17 +22,14 @@ export class ZernioCommunity {
 		try {
 			const res = await this.client.comments.replyToInboxPost({
 				path: { postId: params.externalPostId },
-				headers: params.idempotencyKey
-					? { 'Idempotency-Key': params.idempotencyKey }
-					: undefined,
+				headers: params.idempotencyKey ? { 'Idempotency-Key': params.idempotencyKey } : undefined,
 				body: {
 					accountId: params.externalAccountId,
 					commentId: params.externalCommentId,
 					message: params.message.trim()
 				}
 			});
-			const replyCommentId =
-				res.data?.data?.commentId ?? `cmt_reply_${Date.now()}`;
+			const replyCommentId = res.data?.data?.commentId ?? `cmt_reply_${Date.now()}`;
 			return { replyCommentId };
 		} catch (err) {
 			throw new Error(formatZernioError(err, 'No se pudo publicar la respuesta al comentario'));
@@ -67,11 +60,12 @@ export class ZernioCommunity {
 					...(safeButtons ? { buttons: safeButtons } : {})
 				}
 			});
-			const externalMessageId =
-				res.data?.messageId ?? `dm_cmt_${Date.now()}`;
+			const externalMessageId = res.data?.messageId ?? `dm_cmt_${Date.now()}`;
 			return { externalMessageId };
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudo enviar el mensaje privado desde el comentario'));
+			throw new Error(
+				formatZernioError(err, 'No se pudo enviar el mensaje privado desde el comentario')
+			);
 		}
 	}
 
@@ -328,9 +322,7 @@ export class ZernioCommunity {
 		try {
 			const res = await this.client.reviews.replyToInboxReview({
 				path: { reviewId: params.externalReviewId },
-				headers: params.idempotencyKey
-					? { 'Idempotency-Key': params.idempotencyKey }
-					: undefined,
+				headers: params.idempotencyKey ? { 'Idempotency-Key': params.idempotencyKey } : undefined,
 				body: {
 					accountId: params.externalAccountId,
 					message: params.message.trim()
@@ -342,6 +334,4 @@ export class ZernioCommunity {
 			throw new Error(formatZernioError(err, 'No se pudo publicar la respuesta al review'));
 		}
 	}
-
-
 }

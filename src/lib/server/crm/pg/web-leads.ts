@@ -1,45 +1,7 @@
 import { mergeAttributionData } from '$lib/server/ads/attribution';
-import { hasRecordChanges } from '$lib/server/record-changes';
-import { mapWithConcurrency } from '$lib/server/concurrency';
-import type { Database, Json } from '$lib/types/database.types';
-import { pgFindChannelByExternalAccountId } from './channels';
-import {
-	type AdCampaign,
-	type AdCampaignPlatform,
-	type AdCapiDestination,
-	type AdConversionEvent,
-	type AdSalesSource,
-	type AdTrackingSite,
-	type AdsPlatform,
-	type AttributionData,
-	type CapiEventName,
-	type ContentPlatform,
-	type ContentPost,
-	type Conversation,
-	type Deal,
-	type MediaAsset,
-	type MediaAssetKind,
-	type PipelineStage,
-	type SalesSourceType,
-	type TrackingSiteMode
-} from '$lib/types/domain';
-import {
-	isUuid,
-	mapAdCampaign,
-	mapAdCapiDestination,
-	mapAdConversionEvent,
-	mapAdSalesSource,
-	mapAdTrackingSite,
-	mapContentPost,
-	mapConversation,
-	mapDeal,
-	mapMediaAsset,
-	mapStage,
-	requireAdminDb,
-	type DbClient,
-	type Tables
-} from './shared';
-
+import type { Json } from '$lib/types/database.types';
+import { type AttributionData } from '$lib/types/domain';
+import { requireAdminDb } from './shared';
 
 export async function pgIngestWebLeadFromWebhook(params: {
 	profileId?: string;

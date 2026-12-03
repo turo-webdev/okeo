@@ -1,21 +1,15 @@
 import { env } from '$env/dynamic/private';
-import type {
-AdCampaignPlatform,
-ContentPlatform,
-Platform
-} from '$lib/types/domain';
+import type { AdCampaignPlatform, ContentPlatform, Platform } from '$lib/types/domain';
+import { ORGANIC_PUBLISH_PLATFORMS as SUPPORTED_POST_PLATFORMS } from '$lib/utils/channel-capabilities';
 import { formatPlatformLabel } from '$lib/utils/format';
-import Zernio,{ ZernioApiError } from '@zernio/node';
+import Zernio, { ZernioApiError } from '@zernio/node';
 import {
-type ExternalPostSummary,
-type ExternalTrackingSite,
-type OutboundMessageButton,
-type SendMessageInput
+	type ExternalPostSummary,
+	type ExternalTrackingSite,
+	type OutboundMessageButton,
+	type SendMessageInput
 } from '../provider';
-import {
-isRecord
-} from '../webhook';
-
+import { isRecord } from '../webhook';
 
 export function defaultPlatformLabel(platform: Platform): string {
 	return formatPlatformLabel(platform);
@@ -138,7 +132,6 @@ export function formatZernioError(err: unknown, fallback: string): string {
 }
 
 export { ORGANIC_PUBLISH_PLATFORMS as SUPPORTED_POST_PLATFORMS } from '$lib/utils/channel-capabilities';
-import { ORGANIC_PUBLISH_PLATFORMS as SUPPORTED_POST_PLATFORMS } from '$lib/utils/channel-capabilities';
 
 export function firstValidHttpUrl(...candidates: unknown[]): string | null {
 	for (const candidate of candidates) {
@@ -188,7 +181,11 @@ export function mapExternalSyncedPost(
 	}
 	if (!nativePostId) {
 		for (const target of rawPlatforms) {
-			if (isRecord(target) && typeof target.platformPostId === 'string' && target.platformPostId.trim()) {
+			if (
+				isRecord(target) &&
+				typeof target.platformPostId === 'string' &&
+				target.platformPostId.trim()
+			) {
 				nativePostId = target.platformPostId.trim();
 				break;
 			}
@@ -236,8 +233,7 @@ export function mapExternalSyncedPost(
 			: raw.mediaProductType === 'STORY'
 				? 'Historia publicada'
 				: 'Publicación sincronizada';
-	const title =
-		(typeof raw.title === 'string' && raw.title.trim()) || firstLine || productFallback;
+	const title = (typeof raw.title === 'string' && raw.title.trim()) || firstLine || productFallback;
 
 	const status = raw.status ? mapZernioPostStatus(raw.status) : 'published';
 	const publishedAt =
@@ -245,8 +241,7 @@ export function mapExternalSyncedPost(
 		(typeof raw.updatedAt === 'string' && raw.updatedAt) ||
 		(typeof raw.createdAt === 'string' && raw.createdAt) ||
 		null;
-	const timezone =
-		(typeof raw.timezone === 'string' && raw.timezone.trim()) || fallbackTimezone;
+	const timezone = (typeof raw.timezone === 'string' && raw.timezone.trim()) || fallbackTimezone;
 
 	return {
 		externalPostId: nativePostId,
@@ -262,9 +257,7 @@ export function mapExternalSyncedPost(
 	};
 }
 
-export function mapZernioPostStatus(
-	raw: unknown
-): 'draft' | 'scheduled' | 'published' | 'failed' {
+export function mapZernioPostStatus(raw: unknown): 'draft' | 'scheduled' | 'published' | 'failed' {
 	const s = typeof raw === 'string' ? raw.toLowerCase() : '';
 	if (s === 'published' || s === 'partial') return 'published';
 	if (s === 'scheduled' || s === 'publishing' || s === 'pending_approval') return 'scheduled';
@@ -321,11 +314,13 @@ export function sanitizeButtonsForZernio(
 		} else {
 			const payload =
 				btn.payload?.trim() ||
-				`okeo_${title
-					.toLowerCase()
-					.replace(/[^a-z0-9]+/g, '_')
-					.replace(/^_+|_+$/g, '')
-					.slice(0, 40) || 'reply'}`;
+				`okeo_${
+					title
+						.toLowerCase()
+						.replace(/[^a-z0-9]+/g, '_')
+						.replace(/^_+|_+$/g, '')
+						.slice(0, 40) || 'reply'
+				}`;
 			out.push({ type: 'postback', title, payload });
 		}
 		if (out.length >= 3) break;
@@ -427,7 +422,6 @@ export function buildZernioSendMessageBody(params: SendMessageInput): ZernioSend
 
 	return base;
 }
-
 
 export function mapZernioTrackingSite(
 	site:

@@ -1,20 +1,18 @@
-import { computeAiRoiMetrics } from '$lib/server/ai/roi';
-import type { Database, Json } from '$lib/types/database.types';
+import type { Database } from '$lib/types/database.types';
 import {
 	DEFAULT_DM_REPLY_VARIATIONS,
 	DEMO_SIM_CONTACT_EMAIL,
 	DEMO_SIM_CONTACT_NAME,
 	DEMO_SIM_DEAL_TITLE,
+	type AdCampaignObjective,
 	type AiMode,
 	type AiSettings,
-	type AdCampaignObjective,
 	type BotGoal,
 	type CommentAiMode,
 	type CommentNegativePolicy,
 	type CommentPersonality,
 	type CopywriterStyle,
 	type DemoLeadState,
-	type KnowledgeDocument,
 	type OfferType,
 	type PipelineStage,
 	type WorkspaceEvent
@@ -36,50 +34,43 @@ export async function pgGetAiPageData(
 	organizationId: string,
 	demoEmail: string
 ) {
-	const [
-		aiRes,
-		kbRes,
-		stagesRes,
-		demoContactRes,
-		eventsRes,
-		channelsRes,
-		commentAutomations
-	] = await Promise.all([
-		supabase.from('ai_settings').select('*').eq('organization_id', organizationId).maybeSingle(),
-		supabase
-			.from('knowledge_documents')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.order('created_at', { ascending: false }),
-		supabase
-			.from('pipeline_stages')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.order('position', { ascending: true }),
-		supabase
-			.from('contacts')
-			.select('id, email')
-			.eq('organization_id', organizationId)
-			.eq('email', demoEmail)
-			.maybeSingle(),
-		supabase
-			.from('workspace_events')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.order('starts_at', { ascending: true }),
-		supabase
-			.from('connected_channels')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.order('created_at', { ascending: true }),
-		pgListCommentAutomations(supabase, organizationId)
-	]);
+	const [aiRes, kbRes, stagesRes, demoContactRes, eventsRes, channelsRes, commentAutomations] =
+		await Promise.all([
+			supabase.from('ai_settings').select('*').eq('organization_id', organizationId).maybeSingle(),
+			supabase
+				.from('knowledge_documents')
+				.select('*')
+				.eq('organization_id', organizationId)
+				.order('created_at', { ascending: false }),
+			supabase
+				.from('pipeline_stages')
+				.select('*')
+				.eq('organization_id', organizationId)
+				.order('position', { ascending: true }),
+			supabase
+				.from('contacts')
+				.select('id, email')
+				.eq('organization_id', organizationId)
+				.eq('email', demoEmail)
+				.maybeSingle(),
+			supabase
+				.from('workspace_events')
+				.select('*')
+				.eq('organization_id', organizationId)
+				.order('starts_at', { ascending: true }),
+			supabase
+				.from('connected_channels')
+				.select('*')
+				.eq('organization_id', organizationId)
+				.order('created_at', { ascending: true }),
+			pgListCommentAutomations(supabase, organizationId)
+		]);
 
 	const allStages = (stagesRes.data ?? []).map(mapStage);
 	const openStages = allStages.filter((s) => !s.is_terminal);
 	const demoContact = demoContactRes.data;
 	const demoDeal = demoContact
-		? (
+		? ((
 				await supabase
 					.from('deals')
 					.select('id, stage_id, contact_id')
@@ -88,7 +79,7 @@ export async function pgGetAiPageData(
 					.order('position', { ascending: true })
 					.limit(1)
 					.maybeSingle()
-			).data ?? undefined
+			).data ?? undefined)
 		: undefined;
 	const demoStage = demoDeal ? openStages.find((s) => s.id === demoDeal.stage_id) : undefined;
 	const initialDemoLead: DemoLeadState | null =
@@ -101,7 +92,6 @@ export async function pgGetAiPageData(
 					stageSlug: demoStage.slug
 				}
 			: null;
-
 
 	return {
 		aiSettings: aiRes.data ? mapAiSettings(aiRes.data) : null,

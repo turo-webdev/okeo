@@ -1,5 +1,5 @@
-import type { PageLoad } from './$types';
 import { loadWorkspaceView } from '$lib/client/workspace-cache';
+import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ url, params, parent, fetch, depends }) => {
 	depends(`app:view:${params.orgSlug}:ai`);

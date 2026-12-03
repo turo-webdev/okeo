@@ -1,9 +1,7 @@
-import { INCLUDED_AI_REPLIES_PER_CHANNEL } from '$lib/constants/plans';
 import { buildOnboardingAiSeed, type OnboardingPayload } from '$lib/constants/onboarding';
-import {
-	syncUsagePeriodQuota,
-	updateLatestUsagePeriodIncludedReplies
-} from '$lib/server/ai/usage';
+import { INCLUDED_AI_REPLIES_PER_CHANNEL } from '$lib/constants/plans';
+import { chunkKnowledgeText } from '$lib/server/ai/rag';
+import { syncUsagePeriodQuota, updateLatestUsagePeriodIncludedReplies } from '$lib/server/ai/usage';
 import {
 	getUsageSummary,
 	KB_DOCUMENTS_PER_CHANNEL,
@@ -13,8 +11,7 @@ import {
 } from '$lib/server/billing/plans';
 import { getChannelProvider } from '$lib/server/channels/zernio';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
-import { buildCanonicalOrgSlug, extractOrgPublicId, generateOrgPublicId } from '../org-slug';
-import type { Database, Json } from '$lib/types/database.types';
+import type { Json } from '$lib/types/database.types';
 import {
 	hasMinRole,
 	type AdCampaign,
@@ -43,6 +40,8 @@ import {
 	type RoleChangeRequest,
 	type TimelineEvent
 } from '$lib/types/domain';
+import { buildCanonicalOrgSlug, extractOrgPublicId, generateOrgPublicId } from '../org-slug';
+import { pgAddKnowledgeDocument, pgBackfillKnowledgeDocumentEmbeddings } from './knowledge';
 import {
 	buildProfileNameMap,
 	buildTimelineEvents,
@@ -72,8 +71,6 @@ import {
 	type DbClient,
 	type Tables
 } from './shared';
-import { pgAddKnowledgeDocument, pgBackfillKnowledgeDocumentEmbeddings } from './knowledge';
-import { chunkKnowledgeText } from '$lib/server/ai/rag';
 
 export async function pgGetOrganizationBySlug(
 	supabase: DbClient,
@@ -131,9 +128,7 @@ export async function pgListUserOrganizations(
 			role: row.role as OrgRole
 		});
 	}
-	return items.sort(
-		(a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-	);
+	return items.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
 }
 
 export async function pgGetMembership(
@@ -402,11 +397,7 @@ export async function pgGetWorkspaceSnapshot(
 			.select('*')
 			.eq('organization_id', organizationId)
 			.order('position', { ascending: true }),
-		supabase
-			.from('ai_settings')
-			.select('*')
-			.eq('organization_id', organizationId)
-			.maybeSingle(),
+		supabase.from('ai_settings').select('*').eq('organization_id', organizationId).maybeSingle(),
 		supabase
 			.from('knowledge_documents')
 			.select('*')
@@ -571,8 +562,7 @@ export async function pgCreateWorkspace(params: {
 				current_period_end: trialEnd,
 				...(params.onboardingProfile
 					? {
-							onboarding_profile:
-								params.onboardingProfile as unknown as NonNullable<Json>
+							onboarding_profile: params.onboardingProfile as unknown as NonNullable<Json>
 						}
 					: {})
 			})
@@ -621,12 +611,9 @@ export async function pgCreateWorkspace(params: {
 			auto_qualify_enabled: true,
 			handle_inbound_audio: 'transcribe_and_reply',
 			business_context:
-				params.businessContext ||
-				params.initialKnowledge ||
-				`${params.name} — ${params.industry}`,
+				params.businessContext || params.initialKnowledge || `${params.name} — ${params.industry}`,
 			tone: params.tone ?? 'professional',
-			handoff_rules:
-				params.handoffRules || 'Pida ayuda, solicite descuentos o falte información.',
+			handoff_rules: params.handoffRules || 'Pida ayuda, solicite descuentos o falte información.',
 			max_ai_replies_per_thread: 10,
 			bot_goal: params.onboardingProfile?.bot_goal ?? 'quote_and_sell',
 			offer_type: params.onboardingProfile?.offer_type ?? 'services',
@@ -812,8 +799,7 @@ export async function pgUpsertOnboardingWorkspace(params: {
 							currency: params.payload.currency,
 							language: params.payload.language,
 							channel_slots: slots,
-							onboarding_profile:
-								seed.onboardingProfile as unknown as NonNullable<Json>
+							onboarding_profile: seed.onboardingProfile as unknown as NonNullable<Json>
 						})
 						.eq('id', existingOrg.id)
 						.select('*')
@@ -893,12 +879,7 @@ export async function pgUpsertOnboardingWorkspace(params: {
 						);
 						if (params.onBackgroundTask) {
 							params.onBackgroundTask(
-								pgBackfillKnowledgeDocumentEmbeddings(
-									admin,
-									existingOrg.id,
-									targetDocId,
-									kbContent
-								)
+								pgBackfillKnowledgeDocumentEmbeddings(admin, existingOrg.id, targetDocId, kbContent)
 							);
 						}
 					}
@@ -1071,8 +1052,7 @@ export async function pgGetInvitationByToken(
 			: Promise.resolve({ data: null })
 	]);
 
-	const expired =
-		inv.status === 'pending' && new Date(inv.expires_at).getTime() <= Date.now();
+	const expired = inv.status === 'pending' && new Date(inv.expires_at).getTime() <= Date.now();
 
 	return {
 		id: inv.id,

@@ -21,10 +21,10 @@
 	} from 'lucide-svelte';
 
 	interface Props {
-        draftCount?: number;
-        anchorDay?: string;
-        initialMode?: 'month' | 'week';
-        onNavigate?: (anchor: string, mode: 'month' | 'week') => void;
+		draftCount?: number;
+		anchorDay?: string;
+		initialMode?: 'month' | 'week';
+		onNavigate?: (anchor: string, mode: 'month' | 'week') => void;
 		orgSlug: string;
 		timezone: string;
 		posts: ContentPost[];
@@ -39,7 +39,10 @@
 	}
 
 	let {
-        draftCount: suppliedDraftCount, anchorDay, initialMode = 'month', onNavigate,
+		draftCount: suppliedDraftCount,
+		anchorDay,
+		initialMode = 'month',
+		onNavigate,
 		orgSlug,
 		timezone,
 		posts,
@@ -54,16 +57,19 @@
 	}: Props = $props();
 
 	let viewMode = $state<'month' | 'week'>('month');
-    let loadedAnchor = '';
-    $effect(() => {
-        if (!anchorDay) return;
-        const key = `${anchorDay}:${initialMode}`;
-        if (loadedAnchor === key) return;
-        loadedAnchor = key;
-        const [y,m,d] = anchorDay.split('-').map(Number);
-        anchorDate = new Date(y,m-1,d); viewMode = initialMode;
-    });
-    $effect(() => { if (loadedAnchor && onNavigate) onNavigate(formatLocalDayKey(anchorDate), viewMode); });
+	let loadedAnchor = '';
+	$effect(() => {
+		if (!anchorDay) return;
+		const key = `${anchorDay}:${initialMode}`;
+		if (loadedAnchor === key) return;
+		loadedAnchor = key;
+		const [y, m, d] = anchorDay.split('-').map(Number);
+		anchorDate = new Date(y, m - 1, d);
+		viewMode = initialMode;
+	});
+	$effect(() => {
+		if (loadedAnchor && onNavigate) onNavigate(formatLocalDayKey(anchorDate), viewMode);
+	});
 	let platformFilter = $state<'all' | ContentPost['platform']>('all');
 	let statusFilter = $state<'all' | 'scheduled' | 'published' | 'failed'>('all');
 	let anchorDate = $state<Date>(new Date());
@@ -208,9 +214,7 @@
 		return cells;
 	});
 
-	let selectedDayPosts = $derived(
-		selectedDayKey ? (postsByDay.get(selectedDayKey) ?? []) : []
-	);
+	let selectedDayPosts = $derived(selectedDayKey ? (postsByDay.get(selectedDayKey) ?? []) : []);
 
 	let sortedTimelinePosts = $derived.by(() => {
 		return [...calendarPosts].sort((a, b) => {
@@ -238,12 +242,14 @@
 	}
 
 	function jumpToday() {
-		anchorDate = new Date();
+		const [y, m, d] = formatDayKeyInTz(new Date()).split('-').map(Number);
+		anchorDate = new Date(y, m - 1, d);
 	}
 
 	function statusBadge(status: ContentPost['status']): { label: string; cls: string } {
 		if (status === 'published') return { label: 'Publicada', cls: 'bg-mint-soft text-sage-ink' };
-		if (status === 'scheduled') return { label: 'Programada', cls: 'bg-accent-soft text-accent-ink' };
+		if (status === 'scheduled')
+			return { label: 'Programada', cls: 'bg-accent-soft text-accent-ink' };
 		if (status === 'failed') return { label: 'Error', cls: 'bg-peach-soft text-amber-ink' };
 		return { label: 'Borrador', cls: 'bg-surface text-ink-secondary' };
 	}
@@ -287,7 +293,9 @@
 			<div class="grid gap-4 sm:grid-cols-2">
 				{#each selectedDayPosts as post (post.id)}
 					{@const badge = statusBadge(post.status)}
-					<article class="flex flex-col justify-between overflow-hidden rounded-[22px] border border-border bg-card p-4">
+					<article
+						class="flex flex-col justify-between overflow-hidden rounded-[22px] border border-border bg-card p-4"
+					>
 						<div>
 							{#if post.media_urls[0]}
 								{#if isVideoMediaUrl(post.media_urls[0])}
@@ -321,7 +329,9 @@
 								{post.caption}
 							</p>
 							{#if post.publish_error}
-								<p class="mt-2 rounded-lg bg-peach-soft/70 px-2.5 py-1 text-[11px] font-medium text-amber-ink">
+								<p
+									class="mt-2 rounded-lg bg-peach-soft/70 px-2.5 py-1 text-[11px] font-medium text-amber-ink"
+								>
 									{post.publish_error}
 								</p>
 							{/if}
@@ -348,7 +358,9 @@
 						</div>
 					</article>
 				{:else}
-					<div class="col-span-full rounded-[22px] border border-dashed border-border bg-card p-8 text-center">
+					<div
+						class="col-span-full rounded-[22px] border border-dashed border-border bg-card p-8 text-center"
+					>
 						<Clock class="mx-auto size-6 text-ink-muted" aria-hidden="true" />
 						<p class="mt-2 text-sm font-medium text-ink">No hay publicaciones en este día</p>
 						<p class="mt-1 text-xs text-ink-secondary">
@@ -414,7 +426,9 @@
 					class="inline-flex h-9 items-center gap-2 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-ink transition-colors hover:bg-surface"
 				>
 					<span>Sin programar</span>
-					<span class="rounded-full bg-surface px-1.5 py-0.5 text-[11px] font-semibold text-ink-secondary">
+					<span
+						class="rounded-full bg-surface px-1.5 py-0.5 text-[11px] font-semibold text-ink-secondary"
+					>
 						{draftCount}
 					</span>
 				</button>
@@ -502,7 +516,9 @@
 			<div class="overflow-hidden rounded-[22px] border border-border bg-card">
 				<div class="grid grid-cols-7 border-b border-border bg-surface/50">
 					{#each WEEKDAYS as dayName (dayName)}
-						<div class="px-2 py-2 text-center text-[11px] font-medium text-ink-secondary md:text-left md:px-3">
+						<div
+							class="px-2 py-2 text-center text-[11px] font-medium text-ink-secondary md:text-left md:px-3"
+						>
 							{dayName}
 						</div>
 					{/each}
@@ -530,7 +546,8 @@
 								</button>
 								{#if cellPosts.length > 0}
 									<span class="hidden text-[10px] text-ink-muted md:inline">
-										{cellPosts.length} {cellPosts.length === 1 ? 'post' : 'posts'}
+										{cellPosts.length}
+										{cellPosts.length === 1 ? 'post' : 'posts'}
 									</span>
 								{:else if canAct && cell.inMonth}
 									<button
@@ -669,7 +686,9 @@
 											/>
 										{/if}
 									{/if}
-									<span class="inline-block self-start rounded-full px-2 py-0.5 text-[10px] font-medium {badge.cls}">
+									<span
+										class="inline-block self-start rounded-full px-2 py-0.5 text-[10px] font-medium {badge.cls}"
+									>
 										{badge.label}
 									</span>
 									<span class="mt-1.5 line-clamp-2 text-xs font-medium text-ink">{post.title}</span>
@@ -712,7 +731,9 @@
 						{@const badge = statusBadge(post.status)}
 						{@const iso = postDateIso(post)}
 						{@const dayKey = formatDayKeyInTz(iso ?? post.created_at)}
-						<article class="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-canvas p-3.5">
+						<article
+							class="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-canvas p-3.5"
+						>
 							<div class="flex items-start gap-3">
 								{#if post.media_urls[0]}
 									{#if isVideoMediaUrl(post.media_urls[0])}

@@ -1,11 +1,7 @@
-import { getContentViewData } from '$lib/server/crm/content-context';
-import { contentWindow } from '$lib/utils/content-window';
-import { fail } from '@sveltejs/kit';
-import type { Actions, PageServerLoad } from './$types';
-import { isLiveSocialChannel } from '$lib/utils/channel-capabilities';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
 import { materializeContentMediaUrlsForExternal } from '$lib/server/content-media';
 import { parseOrgFormData, requireMemberForAction } from '$lib/server/crm/actions';
+import { getContentViewData } from '$lib/server/crm/content-context';
 import {
 	createContentPost,
 	deleteContentPost,
@@ -18,6 +14,8 @@ import {
 } from '$lib/server/crm/repository';
 import { isSafeContentMediaUrlForOrg } from '$lib/server/storage';
 import type { ConnectedChannel, ContentPlatform, ContentPost } from '$lib/types/domain';
+import { isLiveSocialChannel } from '$lib/utils/channel-capabilities';
+import { contentWindow } from '$lib/utils/content-window';
 import { formatPlatformLabel } from '$lib/utils/format';
 import {
 	createContentPostSchema,
@@ -25,6 +23,8 @@ import {
 	deleteMediaAssetSchema,
 	updateContentPostSchema
 } from '$lib/validation/schemas';
+import { fail } from '@sveltejs/kit';
+import type { Actions, PageServerLoad } from './$types';
 
 function resolveSocialChannelForPost(
 	channels: ConnectedChannel[],
@@ -51,8 +51,16 @@ export const load: PageServerLoad = async ({ parent, url, locals, depends }) => 
 		rawTab === 'drafts' || rawTab === 'media' ? rawTab : 'calendar';
 
 	const channels = parentData.channels;
-	const calendarWindow = contentWindow(url.searchParams.get('anchor'), url.searchParams.get('calendarView') === 'week' ? 'week' : 'month', parentData.org.timezone);
-	const contentData = await getContentViewData(parentData.org.id, { tab: activeTab, ...calendarWindow, postId: url.searchParams.get('postId') }, locals);
+	const calendarWindow = contentWindow(
+		url.searchParams.get('anchor') ?? url.searchParams.get('day'),
+		url.searchParams.get('calendarView') === 'week' ? 'week' : 'month',
+		parentData.org.timezone
+	);
+	const contentData = await getContentViewData(
+		parentData.org.id,
+		{ tab: activeTab, ...calendarWindow, postId: url.searchParams.get('postId') },
+		locals
+	);
 	const zernioLive =
 		isZernioConfigured() && locals.authMode === 'supabase' && isUuid(parentData.org.id);
 
@@ -204,9 +212,7 @@ export const actions: Actions = {
 			} catch (err) {
 				return fail(502, {
 					error:
-						err instanceof Error
-							? err.message
-							: 'No se pudo enviar la publicación a tus redes.'
+						err instanceof Error ? err.message : 'No se pudo enviar la publicación a tus redes.'
 				});
 			}
 		}
@@ -237,9 +243,7 @@ export const actions: Actions = {
 			platform: fd.get('platform') ?? undefined,
 			channelId: fd.get('channelId') ? String(fd.get('channelId')) : undefined,
 			mediaUrls:
-				fd.has('mediaUrl') || fd.has('mediaUrlsJson')
-					? parseMediaUrlsFromForm(fd)
-					: undefined,
+				fd.has('mediaUrl') || fd.has('mediaUrlsJson') ? parseMediaUrlsFromForm(fd) : undefined,
 			status: fd.get('status') ?? undefined,
 			scheduledAt: fd.has('scheduledAt')
 				? fd.get('scheduledAt')
@@ -316,9 +320,7 @@ export const actions: Actions = {
 				} catch (err) {
 					return fail(502, {
 						error:
-							err instanceof Error
-								? err.message
-								: 'No se pudo enviar la publicación a tus redes.'
+							err instanceof Error ? err.message : 'No se pudo enviar la publicación a tus redes.'
 					});
 				}
 			} else if (existing.external_post_id && existing.status !== 'published') {
@@ -363,10 +365,7 @@ export const actions: Actions = {
 					if (matchedChannel) channelIdsPatch = [matchedChannel.id];
 				} catch (err) {
 					return fail(502, {
-						error:
-							err instanceof Error
-								? err.message
-								: 'No se pudo actualizar la publicación.'
+						error: err instanceof Error ? err.message : 'No se pudo actualizar la publicación.'
 					});
 				}
 			}
@@ -402,10 +401,7 @@ export const actions: Actions = {
 				await getChannelProvider().deletePost(existing.external_post_id);
 			} catch (err) {
 				return fail(502, {
-					error:
-						err instanceof Error
-							? err.message
-							: 'No se pudo eliminar la publicación.'
+					error: err instanceof Error ? err.message : 'No se pudo eliminar la publicación.'
 				});
 			}
 		}
@@ -452,19 +448,11 @@ export const actions: Actions = {
 				timezone: org.timezone || 'America/Mexico_City',
 				limit: 50
 			});
-			const syncedCount = await upsertSyncedContentPosts(
-				org.id,
-				user.id,
-				remotePosts,
-				locals
-			);
+			const syncedCount = await upsertSyncedContentPosts(org.id, user.id, remotePosts, locals);
 			return { ok: true, action: 'syncPosts', syncedCount };
 		} catch (err) {
 			return fail(502, {
-				error:
-					err instanceof Error
-						? err.message
-						: 'No se pudieron sincronizar las publicaciones.'
+				error: err instanceof Error ? err.message : 'No se pudieron sincronizar las publicaciones.'
 			});
 		}
 	}

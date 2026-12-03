@@ -1,20 +1,14 @@
-import type {
-OrganicPlatform
-} from '$lib/types/domain';
-import Zernio,{ ZernioApiError } from '@zernio/node';
+import type { OrganicPlatform } from '$lib/types/domain';
+import Zernio, { ZernioApiError } from '@zernio/node';
 import { isMockExternalAccountId } from '../config';
 import {
-type ExternalChannelAccount,
-type ExternalFacebookPage,
-type ExternalWhatsAppPhone,
-type GetConnectUrlInput,
-type SelectedChannelAccount
+	type ExternalChannelAccount,
+	type ExternalFacebookPage,
+	type ExternalWhatsAppPhone,
+	type GetConnectUrlInput,
+	type SelectedChannelAccount
 } from '../provider';
-import {
-toSupportedPlatform
-} from '../webhook';
-
-
+import { toSupportedPlatform } from '../webhook';
 
 import { defaultPlatformLabel } from './mappers';
 export class ZernioAccounts {
@@ -297,6 +291,4 @@ export class ZernioAccounts {
 			throw err;
 		}
 	}
-
-
 }

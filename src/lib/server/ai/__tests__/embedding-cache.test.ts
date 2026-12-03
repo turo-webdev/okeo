@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
+import {
+	EMBEDDING_CONCURRENCY,
+	embedKnowledgeChunks,
+	MAX_DOCUMENT_EMBEDDINGS
+} from '../knowledge-index';
 import { createQueryEmbeddingCache } from '../query-embeddings';
-import { embedKnowledgeChunks, EMBEDDING_CONCURRENCY, MAX_DOCUMENT_EMBEDDINGS } from '../knowledge-index';
 
 describe('bounded query vector cache', () => {
 	it('deduplicates concurrent queries, isolates tenants, and expires vectors', async () => {
@@ -16,7 +20,11 @@ describe('bounded query vector cache', () => {
 		expect(embed).toHaveBeenCalledTimes(3);
 	});
 	it('evicts old entries and retries empty or failed embeddings', async () => {
-		const embed = vi.fn().mockResolvedValue(null).mockResolvedValueOnce(null).mockResolvedValueOnce({ values: [1], inputTokens: 1 });
+		const embed = vi
+			.fn()
+			.mockResolvedValue(null)
+			.mockResolvedValueOnce(null)
+			.mockResolvedValueOnce({ values: [1], inputTokens: 1 });
 		const query = createQueryEmbeddingCache(embed, { capacity: 1 });
 		await query('org', 'a');
 		await query('org', 'a');
@@ -38,9 +46,14 @@ describe('knowledge embedding policy', () => {
 			active -= 1;
 			return { values: [Number(text)], inputTokens: 1 };
 		});
-		const result = await embedKnowledgeChunks(Array.from({ length: 30 }, (_, index) => String(index)), embed);
+		const result = await embedKnowledgeChunks(
+			Array.from({ length: 30 }, (_, index) => String(index)),
+			embed
+		);
 		expect(result).toHaveLength(MAX_DOCUMENT_EMBEDDINGS);
 		expect(peak).toBeLessThanOrEqual(EMBEDDING_CONCURRENCY);
-		expect(result.map((item) => item?.values[0])).toEqual(Array.from({ length: MAX_DOCUMENT_EMBEDDINGS }, (_, index) => index));
+		expect(result.map((item) => item?.values[0])).toEqual(
+			Array.from({ length: MAX_DOCUMENT_EMBEDDINGS }, (_, index) => index)
+		);
 	});
 });

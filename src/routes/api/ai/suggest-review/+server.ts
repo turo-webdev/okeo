@@ -1,16 +1,13 @@
-import { json } from '@sveltejs/kit';
-import type { RequestHandler } from './$types';
-import { z } from 'zod';
-import {
-	NO_STORE_HEADERS,
-	requireOrgApiRequest
-} from '$lib/server/auth';
 import { generateReviewReplyTurn } from '$lib/server/ai/client';
 import { searchWorkspaceKnowledge } from '$lib/server/ai/rag';
 import { consumeAiQuota, recordAiUsageLedger } from '$lib/server/ai/usage';
+import { NO_STORE_HEADERS, requireOrgApiRequest } from '$lib/server/auth';
 import { getAiGenerationContext, getReviewGenerationTarget } from '$lib/server/crm/ai-context';
 import { isUuid } from '$lib/server/ids';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
+import { json } from '@sveltejs/kit';
+import { z } from 'zod';
+import type { RequestHandler } from './$types';
 
 const suggestReviewSchema = z.object({
 	organizationId: z.string().min(1),
@@ -18,9 +15,15 @@ const suggestReviewSchema = z.object({
 });
 
 export const POST: RequestHandler = async (event) => {
-	const { body, membership: { org } } = await requireOrgApiRequest(event, suggestReviewSchema, 'agent');
+	const {
+		body,
+		membership: { org }
+	} = await requireOrgApiRequest(event, suggestReviewSchema, 'agent');
 
-	const [review, aiData] = await Promise.all([getReviewGenerationTarget(org.id, body.reviewId, event.locals), getAiGenerationContext(org.id, event.locals)]);
+	const [review, aiData] = await Promise.all([
+		getReviewGenerationTarget(org.id, body.reviewId, event.locals),
+		getAiGenerationContext(org.id, event.locals)
+	]);
 	if (!review) {
 		return json({ error: 'Reseña no encontrada' }, { status: 404, headers: NO_STORE_HEADERS });
 	}
@@ -99,8 +102,7 @@ export const POST: RequestHandler = async (event) => {
 	} catch (err) {
 		return json(
 			{
-				error:
-					err instanceof Error ? err.message : 'No se pudo generar respuesta de reseña'
+				error: err instanceof Error ? err.message : 'No se pudo generar respuesta de reseña'
 			},
 			{ status: 500, headers: NO_STORE_HEADERS }
 		);

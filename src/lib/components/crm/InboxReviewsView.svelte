@@ -9,6 +9,9 @@
 	import { ArrowLeft, RefreshCw, Star } from 'lucide-svelte';
 
 	interface Props {
+		initialStatus?: string;
+		initialSearch?: string;
+		onFilterChange?: (status: string, query: string, offset?: number) => void;
 		offset?: number;
 		hasMore?: boolean;
 		onPageChange?: (offset: number) => void;
@@ -22,7 +25,12 @@
 	}
 
 	let {
-		offset = 0, hasMore = false, onPageChange = () => {},
+		initialStatus = 'all',
+		initialSearch = '',
+		onFilterChange,
+		offset = 0,
+		hasMore = false,
+		onPageChange = () => {},
 		orgId,
 		orgSlug,
 		userId,
@@ -33,6 +41,23 @@
 	}: Props = $props();
 
 	let filterMode = $state<'all' | 'unanswered' | 'replied'>('all');
+	let appliedFilters = '';
+	$effect(() => {
+		const key = `${initialStatus}:${initialSearch}`;
+		if (key === appliedFilters) return;
+		appliedFilters = key;
+		filterMode = (
+			['all', 'unanswered', 'replied'].includes(initialStatus) ? initialStatus : 'all'
+		) as typeof filterMode;
+	});
+	$effect(() => {
+		const status = filterMode;
+		const query = initialSearch;
+		if (!onFilterChange || (status === initialStatus && query === initialSearch)) return;
+		const timer = setTimeout(() => onFilterChange?.(status, query), 300);
+		return () => clearTimeout(timer);
+	});
+
 	let selectedReviewId = $state<string | null>(null);
 	let mobileDetailOpen = $state(false);
 	let replyInput = $state('');
@@ -54,10 +79,7 @@
 	let activeReview = $derived.by(() => {
 		if (reviews.length === 0) return null;
 		return (
-			reviews.find((r) => r.id === selectedReviewId) ??
-			filteredReviews[0] ??
-			reviews[0] ??
-			null
+			reviews.find((r) => r.id === selectedReviewId) ?? filteredReviews[0] ?? reviews[0] ?? null
 		);
 	});
 
@@ -126,11 +148,7 @@
 			{@render headerSwitcher()}
 			<div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs">
 				<div class="flex items-center gap-1.5">
-					{#each [
-						{ id: 'all', label: 'Todas' },
-						{ id: 'unanswered', label: 'Sin responder' },
-						{ id: 'replied', label: 'Respondidas' }
-					] as opt (opt.id)}
+					{#each [{ id: 'all', label: 'Todas' }, { id: 'unanswered', label: 'Sin responder' }, { id: 'replied', label: 'Respondidas' }] as opt (opt.id)}
 						<button
 							type="button"
 							onclick={() => (filterMode = opt.id as 'all' | 'unanswered' | 'replied')}
@@ -184,12 +202,18 @@
 				{/if}
 			</div>
 			{#if syncNotice}
-				<p role="status" class="mt-2 rounded-xl bg-mint-soft px-3 py-1.5 text-[11px] font-medium text-sage-ink">
+				<p
+					role="status"
+					class="mt-2 rounded-xl bg-mint-soft px-3 py-1.5 text-[11px] font-medium text-sage-ink"
+				>
 					{syncNotice}
 				</p>
 			{/if}
 			{#if syncError}
-				<p role="alert" class="mt-2 rounded-xl bg-peach-soft px-3 py-1.5 text-[11px] font-medium text-amber-ink">
+				<p
+					role="alert"
+					class="mt-2 rounded-xl bg-peach-soft px-3 py-1.5 text-[11px] font-medium text-amber-ink"
+				>
 					{syncError}
 				</p>
 			{/if}
@@ -228,7 +252,9 @@
 									: 'hover:bg-surface'}"
 							>
 								<div class="flex w-full min-w-0 items-center justify-between gap-2">
-									<span class="min-w-0 flex-1 truncate text-sm font-medium text-ink">{review.author_name}</span>
+									<span class="min-w-0 flex-1 truncate text-sm font-medium text-ink"
+										>{review.author_name}</span
+									>
 									<span class="shrink-0 text-xs font-semibold text-ink">{review.rating} ★</span>
 								</div>
 								<p class="mt-1 line-clamp-2 text-xs text-ink-secondary">{review.body}</p>
@@ -252,8 +278,13 @@
 				</ul>
 			{/if}
 		</div>
-	<InboxPager {offset} {hasMore} onChange={onPageChange} />
-</section>
+		<InboxPager
+			{offset}
+			{hasMore}
+			onChange={(offset) =>
+				onFilterChange ? onFilterChange(filterMode, initialSearch, offset) : onPageChange(offset)}
+		/>
+	</section>
 
 	<!-- Columna 2: Detalle de reseña -->
 	<section
@@ -263,7 +294,9 @@
 			: 'hidden lg:flex'}"
 	>
 		{#if activeReview}
-			<header class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 sm:px-7">
+			<header
+				class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4 sm:px-7"
+			>
 				<div class="flex items-center gap-3">
 					<button
 						type="button"
@@ -312,12 +345,18 @@
 					{/if}
 
 					{#if replyNotice}
-						<div role="status" class="rounded-2xl bg-mint-soft px-4 py-2.5 text-xs font-medium text-sage-ink">
+						<div
+							role="status"
+							class="rounded-2xl bg-mint-soft px-4 py-2.5 text-xs font-medium text-sage-ink"
+						>
 							{replyNotice}
 						</div>
 					{/if}
 					{#if replyError}
-						<div role="alert" class="rounded-2xl bg-peach-soft px-4 py-2.5 text-xs font-medium text-amber-ink">
+						<div
+							role="alert"
+							class="rounded-2xl bg-peach-soft px-4 py-2.5 text-xs font-medium text-amber-ink"
+						>
 							{replyError}
 						</div>
 					{/if}
@@ -414,7 +453,8 @@
 			</div>
 		</div>
 		<p class="mt-4 text-xs leading-relaxed text-ink-secondary">
-			Las reseñas viven en su propia vista para responder rápido sin mezclarse con tus conversaciones privadas.
+			Las reseñas viven en su propia vista para responder rápido sin mezclarse con tus
+			conversaciones privadas.
 		</p>
 	</aside>
 </div>

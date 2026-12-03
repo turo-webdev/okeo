@@ -1,9 +1,9 @@
-import { json } from '@sveltejs/kit';
-import type { RequestHandler } from './$types';
-import { z } from 'zod';
 import { processAiDebounceJob } from '$lib/server/ai/processor';
 import { isAuthorizedInternalWorkerRequest } from '$lib/server/internal-auth';
 import { getRequestId, logEvent } from '$lib/server/observability';
+import { json } from '@sveltejs/kit';
+import { z } from 'zod';
+import type { RequestHandler } from './$types';
 
 const processJobSchema = z.object({
 	organizationId: z.string().min(1),

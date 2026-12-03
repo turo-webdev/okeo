@@ -1,11 +1,7 @@
 import type { AiSimulationResult } from '$lib/types/domain';
-import type {
-	AiKnowledgeSnippet,
-	AiSimulationTurnInput,
-	AiStageOption
-} from './client';
+import type { AiKnowledgeSnippet, AiSimulationTurnInput, AiStageOption } from './client';
 
-const MAX_ACTIVE_EVENTS_IN_FALLBACK = 5;
+import { MAX_ACTIVE_EVENTS_IN_PROMPT } from './turn-policy';
 
 export function normalizeText(value: string): string {
 	return value
@@ -111,8 +107,7 @@ export function buildKnowledgeAwareFallback(
 		kbCombined.includes('no ofrecemos clases individuales') ||
 		kbCombined.includes('no hay clases individuales');
 	const hasParejaFamiliaRule = kbCombined.includes('pareja') && kbCombined.includes('familia');
-	const hasSemestralAnualRule =
-		kbCombined.includes('semestral') || kbCombined.includes('anual');
+	const hasSemestralAnualRule = kbCombined.includes('semestral') || kbCombined.includes('anual');
 
 	const opener =
 		input.tone === 'friendly'
@@ -130,8 +125,7 @@ export function buildKnowledgeAwareFallback(
 		normalized.includes('factura') ||
 		normalized.includes('queja') ||
 		normalized.includes('reembolso') ||
-		(!hasSemestralAnualRule &&
-			(normalized.includes('descuento') || normalized.includes('rebaja')));
+		(!hasSemestralAnualRule && (normalized.includes('descuento') || normalized.includes('rebaja')));
 
 	if (asksHuman) {
 		const doc = pickBestKnowledgeDoc(input.userMessage, docs);
@@ -145,7 +139,7 @@ export function buildKnowledgeAwareFallback(
 		};
 	}
 
-	const activeEvents = (input.activeEvents ?? []).slice(0, MAX_ACTIVE_EVENTS_IN_FALLBACK);
+	const activeEvents = (input.activeEvents ?? []).slice(0, MAX_ACTIVE_EVENTS_IN_PROMPT);
 	const asksEvent =
 		activeEvents.length > 0 &&
 		(normalized.includes('evento') ||
@@ -296,7 +290,9 @@ export function buildKnowledgeAwareFallback(
 				'Contamos con membresía de pareja y membresía familiar, donde ya vienen incluidas todas nuestras actividades.'
 			);
 		}
-		parts.push('¿Estás buscando una opción para pareja o para familia? Con gusto agendamos una cita para que vengas a conocer las instalaciones.');
+		parts.push(
+			'¿Estás buscando una opción para pareja o para familia? Con gusto agendamos una cita para que vengas a conocer las instalaciones.'
+		);
 
 		return {
 			reply_text: parts.join('\n\n'),
@@ -342,7 +338,8 @@ export function buildKnowledgeAwareFallback(
 			reply_text: `${opener} Antes de ver condiciones de pago, cuéntame si buscas la membresía para pareja o para familia y qué día te gustaría venir a conocer ${input.organizationName}; en tu visita revisamos la opción que mejor te convenga.`,
 			source_title: doc?.title ?? 'Objetivo de cita y descuentos',
 			recommended_stage_name: midStage,
-			follow_up_action: 'Retendría la promoción y enfocaría en detectar pareja/familia y agendar cita',
+			follow_up_action:
+				'Retendría la promoción y enfocaría en detectar pareja/familia y agendar cita',
 			intent_summary: 'Consulta inicial de promo · Reteniendo descuento hasta detectar interés',
 			needs_human_handoff: false
 		};

@@ -1,9 +1,4 @@
-import type { Database } from '$lib/types/database.types';
-import {
-	type Contact,
-	type Deal,
-	type OrganizationMember
-} from '$lib/types/domain';
+import { type Contact, type Deal, type OrganizationMember } from '$lib/types/domain';
 import {
 	buildProfileNameMap,
 	buildTimelineEvents,
@@ -79,7 +74,17 @@ export async function pgGetPipelinePageData(
 	const campaigns = (campaignsRes.data ?? []).map(mapAdCampaign);
 	const timelineEvents = buildTimelineEvents(organizationId, conversations, deals);
 
-	return { members, stages, deals, contacts, notes, timelineEvents, posts, campaigns, conversations };
+	return {
+		members,
+		stages,
+		deals,
+		contacts,
+		notes,
+		timelineEvents,
+		posts,
+		campaigns,
+		conversations
+	};
 }
 
 export async function pgGetContactsPageData(
@@ -109,10 +114,11 @@ export async function pgGetContactDetailPageData(
 	organizationId: string,
 	contactId: string,
 	membersPromise: Promise<OrganizationMember[]>,
-    page?: { offset: number; limit: number }
+	page?: { offset: number; limit: number }
 ) {
 	if (!isUuid(organizationId) || !isUuid(contactId)) return null;
-    const offset = page?.offset ?? 0; const limit = page?.limit ?? 1000;
+	const offset = page?.offset ?? 0;
+	const limit = page?.limit ?? 1000;
 
 	const [members, contactRes, identitiesRes, dealsRes, stagesRes, notesRes, convsRes] =
 		await Promise.all([
@@ -133,7 +139,9 @@ export async function pgGetContactDetailPageData(
 				.select('*')
 				.eq('organization_id', organizationId)
 				.eq('contact_id', contactId)
-				.order('position', { ascending: true }).order('id').range(offset, offset + limit),
+				.order('position', { ascending: true })
+				.order('id')
+				.range(offset, offset + limit),
 			supabase
 				.from('pipeline_stages')
 				.select('*')
@@ -144,7 +152,9 @@ export async function pgGetContactDetailPageData(
 				.select('*')
 				.eq('organization_id', organizationId)
 				.eq('contact_id', contactId)
-				.order('created_at', { ascending: false }).order('id', { ascending: false }).range(offset, offset + limit),
+				.order('created_at', { ascending: false })
+				.order('id', { ascending: false })
+				.range(offset, offset + limit),
 			supabase
 				.from('conversations')
 				.select('*')
@@ -157,20 +167,29 @@ export async function pgGetContactDetailPageData(
 	if (contactRes.error || !contactRes.data) return null;
 
 	for (const response of [identitiesRes, dealsRes, stagesRes, notesRes, convsRes]) {
-        if (response.error) throw new Error('No se pudo cargar el contexto del contacto.');
-    }
+		if (response.error) throw new Error('No se pudo cargar el contexto del contacto.');
+	}
 	const profileNames = buildProfileNameMap(members);
 	const contact = mapContact(contactRes.data);
 	const identities = (identitiesRes.data ?? []).map(mapIdentity);
 	const deals = (dealsRes.data ?? []).slice(0, limit).map(mapDeal);
 	const stages = (stagesRes.data ?? []).map(mapStage);
 	if (page) {
-		const openStages = stages.filter(stage => !stage.is_terminal).map(stage => stage.id);
+		const openStages = stages.filter((stage) => !stage.is_terminal).map((stage) => stage.id);
 		if (openStages.length) {
-			const active = await supabase.from('deals').select('*').eq('organization_id', organizationId).eq('contact_id', contactId)
-				.in('stage_id', openStages).order('position').order('id').limit(1).maybeSingle();
+			const active = await supabase
+				.from('deals')
+				.select('*')
+				.eq('organization_id', organizationId)
+				.eq('contact_id', contactId)
+				.in('stage_id', openStages)
+				.order('position')
+				.order('id')
+				.limit(1)
+				.maybeSingle();
 			if (active.error) throw new Error('No se pudo cargar la oportunidad activa.');
-			if (active.data && !deals.some(deal => deal.id === active.data!.id)) deals.push(mapDeal(active.data));
+			if (active.data && !deals.some((deal) => deal.id === active.data!.id))
+				deals.push(mapDeal(active.data));
 		}
 	}
 	const notes = (notesRes.data ?? []).slice(0, limit).map((n) => mapNoteRow(n, profileNames));
@@ -178,8 +197,8 @@ export async function pgGetContactDetailPageData(
 	const timelineEvents = buildTimelineEvents(organizationId, conversations, deals);
 
 	return {
-        hasMoreContext: (dealsRes.data?.length ?? 0) > limit || (notesRes.data?.length ?? 0) > limit,
-        nextContextOffset: offset + limit,
+		hasMoreContext: (dealsRes.data?.length ?? 0) > limit || (notesRes.data?.length ?? 0) > limit,
+		nextContextOffset: offset + limit,
 		contact,
 		identities,
 		deals,
@@ -235,11 +254,7 @@ export async function pgCreateDeal(
 			.eq('id', params.contactId)
 			.eq('organization_id', params.organizationId)
 			.maybeSingle(),
-		supabase
-			.from('organizations')
-			.select('currency')
-			.eq('id', params.organizationId)
-			.maybeSingle()
+		supabase.from('organizations').select('currency').eq('id', params.organizationId).maybeSingle()
 	]);
 	if (!stage || !contact) throw new Error('Etapa o contacto inválido');
 
@@ -309,7 +324,8 @@ export async function pgUpdateDeal(
 	if (params.dealType) patch.deal_type = params.dealType;
 	if (params.ownerUserId !== undefined) patch.owner_user_id = params.ownerUserId;
 	if (params.nextStepTitle !== undefined) patch.next_step_title = params.nextStepTitle;
-	if (params.nextStepLabel !== undefined) patch.next_step_at = parseNextStepAt(params.nextStepLabel);
+	if (params.nextStepLabel !== undefined)
+		patch.next_step_at = parseNextStepAt(params.nextStepLabel);
 
 	const { data, error } = await supabase
 		.from('deals')

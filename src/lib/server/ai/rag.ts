@@ -42,7 +42,9 @@ function extractEmbeddedIpv4(host: string): string | null {
 /**
  * Validación anti-SSRF antes de descargar URLs de Base de Conocimiento o media externa (AGENTS.md §5).
  */
-export function validateSafeExternalUrl(rawUrl: string): { ok: true; url: URL } | { ok: false; reason: string } {
+export function validateSafeExternalUrl(
+	rawUrl: string
+): { ok: true; url: URL } | { ok: false; reason: string } {
 	let parsed: URL;
 	try {
 		parsed = new URL(rawUrl.startsWith('http') ? rawUrl : `https://${rawUrl}`);
@@ -145,7 +147,9 @@ function decodeHtmlEntities(input: string): string {
  */
 export function extractTextFromHtml(html: string): { title: string | null; text: string } {
 	const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-	const rawTitle = titleMatch ? decodeHtmlEntities(titleMatch[1].replace(/<[^>]+>/g, ' ')).trim() : '';
+	const rawTitle = titleMatch
+		? decodeHtmlEntities(titleMatch[1].replace(/<[^>]+>/g, ' ')).trim()
+		: '';
 	const title = rawTitle.replace(/\s+/g, ' ').slice(0, 140) || null;
 
 	const withoutNoise = html
@@ -223,11 +227,15 @@ export async function fetchAndExtractPublicUrl(
 		throw new Error(`No pudimos leer la URL (HTTP ${response.status}).`);
 	}
 
-	const contentType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? 'text/html';
-	const isHtml = contentType === '' || contentType.includes('html') || contentType.includes('xhtml');
+	const contentType =
+		response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase() ?? 'text/html';
+	const isHtml =
+		contentType === '' || contentType.includes('html') || contentType.includes('xhtml');
 	const isPlain = contentType.startsWith('text/plain') || contentType.startsWith('text/markdown');
 	if (!isHtml && !isPlain) {
-		throw new Error(`Tipo de contenido no soportado para URL (${contentType}). Sube un PDF si es un documento.`);
+		throw new Error(
+			`Tipo de contenido no soportado para URL (${contentType}). Sube un PDF si es un documento.`
+		);
 	}
 
 	const contentLen = Number(response.headers.get('content-length') ?? 0);

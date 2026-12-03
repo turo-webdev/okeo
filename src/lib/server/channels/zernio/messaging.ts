@@ -1,33 +1,35 @@
-import Zernio,{ ZernioApiError } from '@zernio/node';
+import Zernio, { ZernioApiError } from '@zernio/node';
 import {
-WebhookSignatureError,
-type CreateWhatsAppTemplateInput,
-type MediaPresignInput,
-type MediaPresignResult,
-type NormalizedWebhookEvent,
-type SendMessageInput,
-type WhatsAppTemplateSummary
+	WebhookSignatureError,
+	type CreateWhatsAppTemplateInput,
+	type MediaPresignInput,
+	type MediaPresignResult,
+	type NormalizedWebhookEvent,
+	type SendMessageInput,
+	type WhatsAppTemplateSummary
 } from '../provider';
 import {
-extractZernioSignatureHeader,
-isRecord,
-normalizeZernioWebhookPayload,
-verifyZernioHmacSignature
+	extractZernioSignatureHeader,
+	isRecord,
+	normalizeZernioWebhookPayload,
+	verifyZernioHmacSignature
 } from '../webhook';
 
-
-
-import { buildZernioSendMessageBody,formatZernioError,summarizeWhatsAppComponents } from './mappers';
+import {
+	buildZernioSendMessageBody,
+	formatZernioError,
+	summarizeWhatsAppComponents
+} from './mappers';
 export class ZernioMessaging {
 	constructor(private client: Zernio) {}
-	async sendMessage(params: SendMessageInput): Promise<{ externalMessageId: string; sentAt: string }> {
+	async sendMessage(
+		params: SendMessageInput
+	): Promise<{ externalMessageId: string; sentAt: string }> {
 		const res = await this.client.messages.sendInboxMessage({
 			path: {
 				conversationId: params.externalThreadId
 			},
-			headers: params.idempotencyKey
-				? { 'Idempotency-Key': params.idempotencyKey }
-				: undefined,
+			headers: params.idempotencyKey ? { 'Idempotency-Key': params.idempotencyKey } : undefined,
 			body: buildZernioSendMessageBody(params)
 		});
 
@@ -78,7 +80,9 @@ export class ZernioMessaging {
 			});
 			const data = res.data;
 			if (!data?.uploadUrl || !data?.publicUrl) {
-				throw new Error(formatZernioError(res.error, 'No se obtuvieron URLs para subir el archivo'));
+				throw new Error(
+					formatZernioError(res.error, 'No se obtuvieron URLs para subir el archivo')
+				);
 			}
 			return {
 				uploadUrl: data.uploadUrl,
@@ -121,7 +125,9 @@ export class ZernioMessaging {
 			}
 			return out;
 		} catch (err) {
-			throw new Error(formatZernioError(err, 'No se pudieron consultar las plantillas de WhatsApp'));
+			throw new Error(
+				formatZernioError(err, 'No se pudieron consultar las plantillas de WhatsApp')
+			);
 		}
 	}
 
@@ -187,6 +193,4 @@ export class ZernioMessaging {
 			throw new Error(formatZernioError(err, 'No se pudo eliminar la plantilla de WhatsApp'));
 		}
 	}
-
-
 }

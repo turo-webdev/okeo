@@ -1,14 +1,11 @@
-import { json } from '@sveltejs/kit';
-import type { RequestHandler } from './$types';
-import { z } from 'zod';
-import {
-	NO_STORE_HEADERS,
-	requireOrgApiRequest
-} from '$lib/server/auth';
 import { generateCopywriterPostTurn } from '$lib/server/ai/client';
 import { searchWorkspaceKnowledge } from '$lib/server/ai/rag';
 import { consumeAiQuota, recordAiUsageLedger } from '$lib/server/ai/usage';
+import { NO_STORE_HEADERS, requireOrgApiRequest } from '$lib/server/auth';
 import { getAiGenerationContext } from '$lib/server/crm/ai-context';
+import { json } from '@sveltejs/kit';
+import { z } from 'zod';
+import type { RequestHandler } from './$types';
 
 const copywriterSchema = z.object({
 	organizationId: z.string().min(1),
@@ -26,7 +23,10 @@ const copywriterSchema = z.object({
 });
 
 export const POST: RequestHandler = async (event) => {
-	const { body, membership: { org } } = await requireOrgApiRequest(event, copywriterSchema, 'agent');
+	const {
+		body,
+		membership: { org }
+	} = await requireOrgApiRequest(event, copywriterSchema, 'agent');
 
 	const quota = await consumeAiQuota({
 		organizationId: org.id,
@@ -45,7 +45,10 @@ export const POST: RequestHandler = async (event) => {
 		);
 	}
 
-	const aiData = await getAiGenerationContext(org.id, event.locals, { events: true, audience: true });
+	const aiData = await getAiGenerationContext(org.id, event.locals, {
+		events: true,
+		audience: true
+	});
 
 	const hasReadyDocs = (aiData?.knowledgeDocuments ?? []).some((d) => d.status === 'ready');
 	const kbHits = hasReadyDocs
@@ -104,10 +107,7 @@ export const POST: RequestHandler = async (event) => {
 	} catch (err) {
 		return json(
 			{
-				error:
-					err instanceof Error
-						? err.message
-						: 'No se pudo redactar la publicación con Nook'
+				error: err instanceof Error ? err.message : 'No se pudo redactar la publicación con Nook'
 			},
 			{ status: 500, headers: NO_STORE_HEADERS }
 		);

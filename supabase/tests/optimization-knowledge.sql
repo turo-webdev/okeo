@@ -17,6 +17,8 @@ INSERT INTO public.knowledge_documents(id, organization_id) VALUES
 INSERT INTO public.knowledge_chunks(organization_id,document_id,content) VALUES
 ('11111111-1111-4111-8111-111111111111','00000000-0000-4000-8000-000000000099','old index');
 \ir ../migrations/20261203194000_replace_knowledge_index_atomically.sql
+UPDATE public.organization_members SET role='admin' WHERE user_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+INSERT INTO public.organization_members VALUES('11111111-1111-4111-8111-111111111111','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','viewer');
 SET ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',false);
 DO $$ DECLARE stamp timestamptz; result jsonb; BEGIN
@@ -39,6 +41,12 @@ DO $$ DECLARE stamp timestamptz; result jsonb; BEGIN
     PERFORM public.replace_knowledge_index_rpc('22222222-2222-4222-8222-222222222222','00000000-0000-4000-8000-000000000099',stamp,'[]');
     RAISE EXCEPTION 'Cross-tenant publish accepted';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  PERFORM set_config('request.jwt.claim.sub','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',true);
+  BEGIN
+    PERFORM public.replace_knowledge_index_rpc('11111111-1111-4111-8111-111111111111','00000000-0000-4000-8000-000000000099',stamp,'[]');
+    RAISE EXCEPTION 'Viewer published knowledge';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  PERFORM set_config('request.jwt.claim.sub','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',true);
   RAISE NOTICE 'Knowledge: atomic rollback, stale edit rejection, tenant isolation and readiness passed';
 END $$;
 RESET ROLE;

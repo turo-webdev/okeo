@@ -4,10 +4,7 @@
 	import { clearInboxListCache, revalidateInboxPage } from '$lib/client/inbox-data';
 	import { createInboxThreadState } from '$lib/client/inbox-thread-state.svelte';
 	import { postFormAction } from '$lib/client/form-action';
-	import {
-		markWorkspaceViewsStale,
-		patchWorkspaceConversation
-	} from '$lib/client/workspace-cache';
+	import { markWorkspaceViewsStale, patchWorkspaceConversation } from '$lib/client/workspace-cache';
 	import InboxCommentsView from '$lib/components/crm/InboxCommentsView.svelte';
 	import InboxComposer from '$lib/components/crm/InboxComposer.svelte';
 	import InboxContactPanel from '$lib/components/crm/InboxContactPanel.svelte';
@@ -71,14 +68,26 @@
 	const threadState = createInboxThreadState({
 		onLoaded(payload) {
 			const id = payload.conversation.id;
-			historyMetaByConv = { ...historyMetaByConv, [id]: { hasMore: payload.hasMoreMessages, nextBeforeId: payload.nextBeforeId, loaded: true, loading: false } };
+			historyMetaByConv = {
+				...historyMetaByConv,
+				[id]: {
+					hasMore: payload.hasMoreMessages,
+					nextBeforeId: payload.nextBeforeId,
+					loaded: true,
+					loading: false
+				}
+			};
 		},
 		onMessages(id, messages) {
-			const merged = new Map((extraMessagesByConv[id] ?? []).map((message) => [message.id, message]));
+			const merged = new Map(
+				(extraMessagesByConv[id] ?? []).map((message) => [message.id, message])
+			);
 			for (const message of messages) merged.set(message.id, message);
 			extraMessagesByConv = { ...extraMessagesByConv, [id]: [...merged.values()] };
 		},
-		onMessageError(message) { inboxActionError = message; }
+		onMessageError(message) {
+			inboxActionError = message;
+		}
 	});
 	let threadPayload = $derived(threadState.payload);
 	let threadLoading = $derived(threadState.loading);
@@ -90,29 +99,45 @@
 	let inboxRevision = $derived(data.denied ? '' : data.loadNonce);
 	let thread = $derived(threadPayload?.conversation.id === selectedConvId ? threadPayload : null);
 	let threadView = $derived({
-		messages: thread?.messages ?? data.messages ?? [], notes: thread?.notes ?? data.notes ?? [],
-		identities: thread?.identities ?? data.identities ?? [], deals: thread?.deals ?? data.deals ?? [],
-		stages: thread?.stages ?? data.stages ?? [], timelineEvents: thread?.timelineEvents ?? data.timelineEvents ?? []
+		messages: thread?.messages ?? data.messages ?? [],
+		notes: thread?.notes ?? data.notes ?? [],
+		identities: thread?.identities ?? data.identities ?? [],
+		deals: thread?.deals ?? data.deals ?? [],
+		stages: thread?.stages ?? data.stages ?? [],
+		timelineEvents: thread?.timelineEvents ?? data.timelineEvents ?? []
 	});
 
 	$effect(() => {
-		if (!inboxOrgSlug) { threadState.clear(); return; }
+		if (!inboxOrgSlug) {
+			threadState.clear();
+			return;
+		}
 		if (activeStream !== 'messages' || !selectedConvId) return;
-		threadRetry; inboxRevision;
+		threadRetry;
+		inboxRevision;
 		const controller = new AbortController();
 		void refreshThread(inboxOrgSlug, selectedConvId, controller.signal);
 		return () => controller.abort();
 	});
 
-	async function revalidateWorkspaceViewNow(userId: string, slug: string, view: string, nonce: string) {
+	async function revalidateWorkspaceViewNow(
+		userId: string,
+		slug: string,
+		view: string,
+		nonce: string
+	) {
+		markWorkspaceViewsStale(slug);
 		await revalidateInboxPage(userId, slug, view, nonce);
-		if (!data.denied && activeStream === 'messages' && selectedConvId) await refreshThread(slug, selectedConvId);
+		if (!data.denied && activeStream === 'messages' && selectedConvId)
+			await refreshThread(slug, selectedConvId);
 	}
 
 	async function refreshMessages() {
 		if (data.denied || !thread) return;
 		const id = thread.conversation.id;
-		const known = [...thread.messages, ...(extraMessagesByConv[id] ?? [])].sort((a, b) => a.id - b.id);
+		const known = [...thread.messages, ...(extraMessagesByConv[id] ?? [])].sort(
+			(a, b) => a.id - b.id
+		);
 		const afterId = Math.max(0, (known.slice(-40)[0]?.id ?? 1) - 1);
 		return threadState.refreshMessages(data.org.slug, id, afterId);
 	}
@@ -194,7 +219,11 @@
 				}
 			}
 		}
-		if (data.hasExplicitChatParam || !selectedConvId || !data.conversations.some((c) => c.id === selectedConvId)) {
+		if (
+			data.hasExplicitChatParam ||
+			!selectedConvId ||
+			!data.conversations.some((c) => c.id === selectedConvId)
+		) {
 			selectedConvId = data.activeConversationId;
 		}
 		if (data.hasExplicitChatParam) {
@@ -205,28 +234,48 @@
 	let canAct = $derived(!data.denied && hasMinRole(data.effectiveRole, 'agent'));
 	let canManage = $derived(!data.denied && hasMinRole(data.effectiveRole, 'admin'));
 
-	let openCommentsCount = $derived(
-		data.denied ? 0 : data.openCommentsCount
-	);
-	let unansweredReviewsCount = $derived(
-		data.denied ? 0 : data.unansweredReviewsCount
-	);
+	let openCommentsCount = $derived(data.denied ? 0 : data.openCommentsCount);
+	let unansweredReviewsCount = $derived(data.denied ? 0 : data.unansweredReviewsCount);
 
 	$effect(() => {
 		if (!inboxOrgId) return;
 		return subscribeOrgRealtime({
 			organizationId: inboxOrgId,
-			tables: ['conversations', 'messages', 'connected_channels', 'public_comments', 'reviews', 'contacts', 'contact_notes', 'deals'],
-			onStatusChange: (connected) => { realtimeConnected = connected; },
+			tables: [
+				'conversations',
+				'messages',
+				'connected_channels',
+				'public_comments',
+				'reviews',
+				'contacts',
+				'contact_notes',
+				'deals'
+			],
+			onStatusChange: (connected) => {
+				realtimeConnected = connected;
+			},
 			onChange: (change) => {
 				if (data.denied) return;
+				markWorkspaceViewsStale(data.org.slug, ['contacts', 'pipeline', 'ai']);
+				if (change.tables.includes('connected_channels')) void invalidate('app:workspace-layout');
 				const catchup = change.tables.length === 0;
-				const contextChanged = catchup || change.rows.some((row) =>
-					['contacts', 'contact_notes', 'deals'].includes(row.table)
-					&& (row.contactId === activeContact?.id || row.id === activeContact?.id));
+				const contextChanged =
+					catchup ||
+					change.rows.some(
+						(row) =>
+							['contacts', 'contact_notes', 'deals'].includes(row.table) &&
+							(row.contactId === activeContact?.id || row.id === activeContact?.id)
+					);
 				if (activeStream === 'messages' && selectedConvId) {
 					if (contextChanged) void refreshThread(data.org.slug, selectedConvId);
-					else if (change.rows.some((row) => row.table === 'messages' && (!row.conversationId || row.conversationId === selectedConvId))) void refreshMessages();
+					else if (
+						change.rows.some(
+							(row) =>
+								row.table === 'messages' &&
+								(!row.conversationId || row.conversationId === selectedConvId)
+						)
+					)
+						void refreshMessages();
 				}
 				clearInboxListCache();
 				void invalidate(`app:view:${data.org.slug}:inbox`);
@@ -238,7 +287,13 @@
 		if (!inboxOrgSlug || typeof window === 'undefined') return;
 		const slug = inboxOrgSlug;
 		const timer = window.setInterval(() => {
-			if (document.visibilityState !== 'visible' || !navigator.onLine || realtimeConnected || data.denied) return;
+			if (
+				document.visibilityState !== 'visible' ||
+				!navigator.onLine ||
+				realtimeConnected ||
+				data.denied
+			)
+				return;
 			void revalidateInboxPage(data.user.id, slug);
 			if (activeStream === 'messages' && selectedConvId) {
 				if (Date.now() - threadState.lastRefresh > 60_000) void refreshThread(slug, selectedConvId);
@@ -257,26 +312,69 @@
 		channelFilter = data.initialPlatform as 'all' | Platform;
 	});
 
-	function navigateList(offset = 0) {
+	function navigateCommunity(status: string, search: string, offset = 0) {
 		if (data.denied) return;
 		const query = new URLSearchParams(data.listQuery);
-		query.set('view', activeStream); query.set('offset', String(offset)); query.delete('chat');
-		query.set('q', searchQuery.trim().slice(0, 120)); query.set('filter', viewFilter); query.set('platform', channelFilter);
-		void goto(`/${data.org.slug}/crm/inbox?${query}`, { replaceState: true, noScroll: true, keepFocus: true });
+		query.set('view', activeStream);
+		query.set('status', status);
+		query.set('q', search.trim().slice(0, 120));
+		query.set('offset', String(offset));
+		query.delete('chat');
+		void goto(`/${data.org.slug}/crm/inbox?${query}`, {
+			replaceState: true,
+			noScroll: true,
+			keepFocus: true
+		});
+	}
+	function navigateList(offset = 0) {
+		if (data.denied) return;
+		if (activeStream !== 'messages') {
+			navigateCommunity(data.initialCommunityStatus, data.initialSearch, offset);
+			return;
+		}
+		const query = new URLSearchParams(data.listQuery);
+		query.set('view', activeStream);
+		query.set('offset', String(offset));
+		query.delete('chat');
+		query.set('q', searchQuery.trim().slice(0, 120));
+		query.set('filter', viewFilter);
+		query.set('platform', channelFilter);
+		void goto(`/${data.org.slug}/crm/inbox?${query}`, {
+			replaceState: true,
+			noScroll: true,
+			keepFocus: true
+		});
 	}
 
 	$effect(() => {
 		if (data.denied || activeStream !== 'messages') return;
-		if (searchQuery.trim() === data.initialSearch.trim() && viewFilter === data.initialFilter && channelFilter === data.initialPlatform) return;
+		if (
+			searchQuery.trim() === data.initialSearch.trim() &&
+			viewFilter === data.initialFilter &&
+			channelFilter === data.initialPlatform
+		)
+			return;
 		const timer = setTimeout(() => navigateList(), 300);
 		return () => clearTimeout(timer);
 	});
 
-	let contactsById = $derived(new Map(data.denied ? [] : [...data.contacts, ...(thread ? [thread.contact] : [])].map((c) => [c.id, c])));
+	let contactsById = $derived(
+		new Map(
+			data.denied
+				? []
+				: [...data.contacts, ...(thread ? [thread.contact] : [])].map((c) => [c.id, c])
+		)
+	);
 	let stagesById = $derived(new Map(data.denied ? [] : threadView.stages.map((s) => [s.id, s])));
 	let membersById = $derived(new Map(data.denied ? [] : data.members.map((m) => [m.user_id, m])));
-	let postsById = $derived(new Map(data.denied ? [] : [...data.posts, ...(thread?.posts ?? [])].map((p) => [p.id, p])));
-	let campaignsById = $derived(new Map(data.denied ? [] : [...data.campaigns, ...(thread?.campaigns ?? [])].map((c) => [c.id, c])));
+	let postsById = $derived(
+		new Map(data.denied ? [] : [...data.posts, ...(thread?.posts ?? [])].map((p) => [p.id, p]))
+	);
+	let campaignsById = $derived(
+		new Map(
+			data.denied ? [] : [...data.campaigns, ...(thread?.campaigns ?? [])].map((c) => [c.id, c])
+		)
+	);
 
 	$effect(() => {
 		if (data.denied) return;
@@ -357,7 +455,8 @@
 
 			if (q) {
 				const contact = contactsById.get(conv.contact_id);
-				const hay = `${contact?.name ?? ''} ${contact?.company ?? ''} ${contact?.email ?? ''} ${contact?.phone ?? ''} ${conv.last_message_preview}`.toLowerCase();
+				const hay =
+					`${contact?.name ?? ''} ${contact?.company ?? ''} ${contact?.email ?? ''} ${contact?.phone ?? ''} ${conv.last_message_preview}`.toLowerCase();
 				if (!hay.includes(q)) return false;
 			}
 			return true;
@@ -391,7 +490,8 @@
 			? (campaignsById.get(activeConv.source_ad_id) ?? null)
 			: null;
 		const originType = activeConv.origin_type ?? 'direct';
-		const hasOrigin = originType !== 'direct' || Boolean(post || campaign || activeConv.source_comment_id);
+		const hasOrigin =
+			originType !== 'direct' || Boolean(post || campaign || activeConv.source_comment_id);
 		const badgeLabel =
 			originType === 'ad'
 				? 'Desde anuncio'
@@ -431,9 +531,7 @@
 		);
 	});
 
-	let activeHistoryMeta = $derived(
-		activeConv ? (historyMetaByConv[activeConv.id] ?? null) : null
-	);
+	let activeHistoryMeta = $derived(activeConv ? (historyMetaByConv[activeConv.id] ?? null) : null);
 
 	let olderBeforeId = $derived.by(() => {
 		if (activeHistoryMeta?.hasMore && activeHistoryMeta.nextBeforeId) {
@@ -487,7 +585,6 @@
 		return membersById.get(activeConv.assigned_to) ?? null;
 	});
 
-
 	function switchStream(next: InboxStreamTab) {
 		if (data.denied) return;
 		activeStream = next;
@@ -536,7 +633,8 @@
 		pendingAttachment = null;
 		pendingAttachmentPreview = null;
 		const query = new URLSearchParams(data.denied ? '' : data.listQuery);
-		query.set('view', 'messages'); query.set('chat', id);
+		query.set('view', 'messages');
+		query.set('chat', id);
 		goto(`/${data.org?.slug}/crm/inbox?${query}`, {
 			replaceState: true,
 			noScroll: true,
@@ -691,11 +789,7 @@
 		});
 
 		const attLabel =
-			attachment?.kind === 'image'
-				? 'Imagen'
-				: attachment?.kind === 'audio'
-					? 'Audio'
-					: 'Archivo';
+			attachment?.kind === 'image' ? 'Imagen' : attachment?.kind === 'audio' ? 'Audio' : 'Archivo';
 		const previewText = body
 			? `Tú: ${body}`
 			: attachment
@@ -770,8 +864,7 @@
 				pendingAttachment = attachment;
 				pendingAttachmentPreview = previewUrlSnapshot;
 			}
-			inboxActionError =
-				err instanceof Error ? err.message : 'No se pudo enviar el mensaje.';
+			inboxActionError = err instanceof Error ? err.message : 'No se pudo enviar el mensaje.';
 			revalidateWorkspaceViewNow(userId, orgSlug, 'inbox', nonce);
 		}
 	}
@@ -882,7 +975,8 @@
 			role="tab"
 			aria-selected={activeStream === 'comments'}
 			onclick={() => switchStream('comments')}
-			class="inline-flex items-center justify-center gap-1 rounded-full px-2 py-1.5 text-center transition-colors {activeStream === 'comments'
+			class="inline-flex items-center justify-center gap-1 rounded-full px-2 py-1.5 text-center transition-colors {activeStream ===
+			'comments'
 				? 'bg-card font-semibold text-ink shadow-xs'
 				: 'text-ink-secondary hover:text-ink'}"
 		>
@@ -898,7 +992,8 @@
 			role="tab"
 			aria-selected={activeStream === 'reviews'}
 			onclick={() => switchStream('reviews')}
-			class="inline-flex items-center justify-center gap-1 rounded-full px-2 py-1.5 text-center transition-colors {activeStream === 'reviews'
+			class="inline-flex items-center justify-center gap-1 rounded-full px-2 py-1.5 text-center transition-colors {activeStream ===
+			'reviews'
 				? 'bg-card font-semibold text-ink shadow-xs'
 				: 'text-ink-secondary hover:text-ink'}"
 		>
@@ -913,12 +1008,17 @@
 {/snippet}
 
 {#if !data.denied}
-	<div class="mx-auto flex min-h-0 w-full min-w-0 max-w-[1440px] flex-1 overflow-hidden px-3 pt-1 pb-3 sm:px-6 sm:pt-2 sm:pb-4">
+	<div
+		class="mx-auto flex min-h-0 w-full min-w-0 max-w-[1440px] flex-1 overflow-hidden px-3 pt-1 pb-3 sm:px-6 sm:pt-2 sm:pb-4"
+	>
 		{#if activeStream === 'comments'}
 			<InboxCommentsView
-					offset={data.offset}
-					hasMore={data.hasMore}
-					onPageChange={navigateList}
+				initialStatus={data.initialCommunityStatus}
+				initialSearch={data.initialSearch}
+				onFilterChange={navigateCommunity}
+				offset={data.offset}
+				hasMore={data.hasMore}
+				onPageChange={navigateList}
 				orgId={data.org.id}
 				orgSlug={data.org.slug}
 				userId={data.user.id}
@@ -931,9 +1031,12 @@
 			/>
 		{:else if activeStream === 'reviews'}
 			<InboxReviewsView
-					offset={data.offset}
-					hasMore={data.hasMore}
-					onPageChange={navigateList}
+				initialStatus={data.initialCommunityStatus}
+				initialSearch={data.initialSearch}
+				onFilterChange={navigateCommunity}
+				offset={data.offset}
+				hasMore={data.hasMore}
+				onPageChange={navigateList}
 				orgId={data.org.id}
 				orgSlug={data.org.slug}
 				userId={data.user.id}
@@ -975,7 +1078,12 @@
 						: 'hidden lg:flex'}"
 				>
 					{#if threadError}
-						<p role="alert" class="p-6 text-sm text-ink-secondary">{threadError} <button type="button" class="underline" onclick={() => threadRetry += 1}>Reintentar</button></p>
+						<p role="alert" class="p-6 text-sm text-ink-secondary">
+							{threadError}
+							<button type="button" class="underline" onclick={() => (threadRetry += 1)}
+								>Reintentar</button
+							>
+						</p>
 					{:else if threadLoading}
 						<p role="status" class="p-6 text-sm text-ink-muted">Cargando conversación…</p>
 					{:else if activeConv && activeContact}
@@ -988,7 +1096,8 @@
 							{clientPanelOpen}
 							onBackMobile={() => (mobileThreadOpen = false)}
 							onToggleClientPanel={() => (clientPanelOpen = !clientPanelOpen)}
-							onUpdateConversation={(convId, patch) => void updateConversationOptimistic(convId, patch)}
+							onUpdateConversation={(convId, patch) =>
+								void updateConversationOptimistic(convId, patch)}
 						/>
 
 						{#if aiFeedbackSavedBanner}
@@ -1095,7 +1204,9 @@
 						stages={threadView.stages}
 						hasMoreContext={threadPayload?.hasMoreContext}
 						loadingMoreContext={threadState.contextLoading}
-						onLoadMoreContext={() => { if (activeConv) void threadState.loadMoreContext(data.org.slug, activeConv.id); }}
+						onLoadMoreContext={() => {
+							if (activeConv) void threadState.loadMoreContext(data.org.slug, activeConv.id);
+						}}
 						onOpenCreateDeal={() => (createDealOpen = true)}
 					/>
 				{/if}

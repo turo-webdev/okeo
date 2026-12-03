@@ -1,5 +1,3 @@
-import { fail } from '@sveltejs/kit';
-import type { Actions } from './$types';
 import { queueDealStageConversionEvent } from '$lib/server/ads/capi';
 import { isMockExternalAccountId } from '$lib/server/channels/config';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
@@ -41,6 +39,8 @@ import {
 	updateConversationSchema,
 	updateDealStageSchema
 } from '$lib/validation/schemas';
+import { fail } from '@sveltejs/kit';
+import type { Actions } from './$types';
 
 function isZernioLiveForOrg(orgId: string, locals: App.Locals): boolean {
 	return isZernioConfigured() && locals.authMode === 'supabase' && isUuid(orgId);
@@ -220,8 +220,7 @@ export const actions: Actions = {
 			{
 				organizationId: fd.get('organizationId'),
 				contactId: fd.get('contactId'),
-				ownerUserId:
-					ownerVal !== null ? (ownerVal === '' ? null : String(ownerVal)) : undefined,
+				ownerUserId: ownerVal !== null ? (ownerVal === '' ? null : String(ownerVal)) : undefined,
 				nextStepTitle: nextTitle !== null ? String(nextTitle) : undefined,
 				nextStepAtLabel: nextAt !== null ? String(nextAt) : undefined
 			},
@@ -242,9 +241,7 @@ export const actions: Actions = {
 				email: existing.email ?? '',
 				phone: existing.phone ?? '',
 				ownerUserId:
-					parsed.data.ownerUserId !== undefined
-						? parsed.data.ownerUserId
-						: existing.owner_user_id,
+					parsed.data.ownerUserId !== undefined ? parsed.data.ownerUserId : existing.owner_user_id,
 				nextStepTitle:
 					parsed.data.nextStepTitle !== undefined
 						? parsed.data.nextStepTitle
@@ -301,9 +298,7 @@ export const actions: Actions = {
 				} catch (err) {
 					return fail(502, {
 						error:
-							err instanceof Error
-								? err.message
-								: 'No se pudo publicar la respuesta al comentario'
+							err instanceof Error ? err.message : 'No se pudo publicar la respuesta al comentario'
 					});
 				}
 			}
@@ -383,9 +378,7 @@ export const actions: Actions = {
 				} catch (err) {
 					return fail(502, {
 						error:
-							err instanceof Error
-								? err.message
-								: 'No se pudo enviar el DM desde el comentario'
+							err instanceof Error ? err.message : 'No se pudo enviar el DM desde el comentario'
 					});
 				}
 			}
@@ -436,8 +429,7 @@ export const actions: Actions = {
 				return fail(404, { error: 'Reseña no encontrada' });
 			}
 			const channels = await listWorkspaceChannels(org.id, locals);
-			const targetPlatform =
-				review.provider_platform === 'google' ? 'googlebusiness' : 'facebook';
+			const targetPlatform = review.provider_platform === 'google' ? 'googlebusiness' : 'facebook';
 			const channel =
 				channels.find((c) => c.id === review.channel_id && isLiveChannel(c)) ??
 				channels.find((c) => c.platform === targetPlatform && isLiveChannel(c)) ??
@@ -454,9 +446,7 @@ export const actions: Actions = {
 				} catch (err) {
 					return fail(502, {
 						error:
-							err instanceof Error
-								? err.message
-								: 'No se pudo publicar la respuesta a la reseña'
+							err instanceof Error ? err.message : 'No se pudo publicar la respuesta a la reseña'
 					});
 				}
 			}
@@ -484,7 +474,8 @@ export const actions: Actions = {
 		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
 		if (!isZernioLiveForOrg(org.id, locals) || !org.zernio_profile_id) {
 			return fail(422, {
-				error: 'Conecta un canal de Instagram o Facebook en Ajustes → Canales para sincronizar comentarios.'
+				error:
+					'Conecta un canal de Instagram o Facebook en Ajustes → Canales para sincronizar comentarios.'
 			});
 		}
 		try {
@@ -496,10 +487,7 @@ export const actions: Actions = {
 			return { ok: true, action: 'syncComments', syncedCount };
 		} catch (err) {
 			return fail(502, {
-				error:
-					err instanceof Error
-						? err.message
-						: 'No se pudieron sincronizar los comentarios'
+				error: err instanceof Error ? err.message : 'No se pudieron sincronizar los comentarios'
 			});
 		}
 	},
@@ -520,10 +508,7 @@ export const actions: Actions = {
 			return { ok: true, action: 'syncReviews', syncedCount };
 		} catch (err) {
 			return fail(502, {
-				error:
-					err instanceof Error
-						? err.message
-						: 'No se pudieron sincronizar las reseñas'
+				error: err instanceof Error ? err.message : 'No se pudieron sincronizar las reseñas'
 			});
 		}
 	},
@@ -539,7 +524,11 @@ export const actions: Actions = {
 			return fail(400, { error: 'Solicitud inválida' });
 		}
 		if (locals.authMode === 'supabase') {
-			return fail(501, { action: 'requestAccess', error: 'Pide a un administrador que cambie tu rol en Ajustes → Equipo. Las solicitudes todavía no están disponibles.' });
+			return fail(501, {
+				action: 'requestAccess',
+				error:
+					'Pide a un administrador que cambie tu rol en Ajustes → Equipo. Las solicitudes todavía no están disponibles.'
+			});
 		}
 		await createRoleChangeRequest(
 			{

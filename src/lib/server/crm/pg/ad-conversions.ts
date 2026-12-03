@@ -1,45 +1,17 @@
-import { mergeAttributionData } from '$lib/server/ads/attribution';
-import { hasRecordChanges } from '$lib/server/record-changes';
-import { mapWithConcurrency } from '$lib/server/concurrency';
-import type { Database, Json } from '$lib/types/database.types';
-import { pgFindChannelByExternalAccountId } from './channels';
 import {
-	type AdCampaign,
-	type AdCampaignPlatform,
 	type AdCapiDestination,
 	type AdConversionEvent,
-	type AdSalesSource,
-	type AdTrackingSite,
 	type AdsPlatform,
-	type AttributionData,
 	type CapiEventName,
-	type ContentPlatform,
-	type ContentPost,
-	type Conversation,
-	type Deal,
-	type MediaAsset,
-	type MediaAssetKind,
-	type PipelineStage,
-	type SalesSourceType,
-	type TrackingSiteMode
+	type PipelineStage
 } from '$lib/types/domain';
 import {
 	isUuid,
-	mapAdCampaign,
 	mapAdCapiDestination,
 	mapAdConversionEvent,
-	mapAdSalesSource,
-	mapAdTrackingSite,
-	mapContentPost,
-	mapConversation,
-	mapDeal,
-	mapMediaAsset,
 	mapStage,
-	requireAdminDb,
-	type DbClient,
-	type Tables
+	type DbClient
 } from './shared';
-
 
 export async function pgListAdCapiDestinations(
 	supabase: DbClient,
@@ -50,8 +22,8 @@ export async function pgListAdCapiDestinations(
 		.select('*')
 		.eq('organization_id', organizationId)
 		.order('created_at', { ascending: false });
-	if (error || !data) return [];
-	return data.map(mapAdCapiDestination);
+	if (error) throw new Error(error.message);
+	return (data ?? []).map(mapAdCapiDestination);
 }
 
 export async function pgUpsertAdCapiDestination(
@@ -111,8 +83,8 @@ export async function pgListAdConversionEvents(
 		.eq('organization_id', organizationId)
 		.order('created_at', { ascending: false })
 		.limit(limit);
-	if (error || !data) return [];
-	return data.map(mapAdConversionEvent);
+	if (error) throw new Error(error.message);
+	return (data ?? []).map(mapAdConversionEvent);
 }
 
 export async function pgUpdateStageCapiMappings(
@@ -139,4 +111,3 @@ export async function pgUpdateStageCapiMappings(
 		.order('position', { ascending: true });
 	return (data ?? []).map(mapStage);
 }
-

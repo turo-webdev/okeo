@@ -64,7 +64,8 @@ export interface InboxViewPayload {
 	knowledgeDocsCount?: number;
 }
 
-export interface InboxListPayload extends Pick<InboxViewPayload, 'conversations' | 'contacts' | 'comments' | 'reviews' | 'posts'> {
+export interface InboxListPayload
+	extends Pick<InboxViewPayload, 'conversations' | 'contacts' | 'comments' | 'reviews' | 'posts'> {
 	hasMore: boolean;
 	openCommentsCount: number;
 	unansweredReviewsCount: number;
@@ -101,8 +102,8 @@ export interface ContactsViewPayload {
 }
 
 export interface ContactDetailViewPayload {
-    hasMoreContext?: boolean;
-    nextContextOffset?: number;
+	hasMoreContext?: boolean;
+	nextContextOffset?: number;
 	contact: Contact;
 	identities: ContactIdentity[];
 	deals: Deal[];

@@ -44,8 +44,10 @@
 		members,
 		membersById,
 		stages,
-		onOpenCreateDeal
-		, hasMoreContext = false, loadingMoreContext = false, onLoadMoreContext
+		onOpenCreateDeal,
+		hasMoreContext = false,
+		loadingMoreContext = false,
+		onLoadMoreContext
 	}: Props = $props();
 
 	let editingNextStep = $state(false);
@@ -68,9 +70,7 @@
 		: 'hidden'} xl:static xl:z-auto xl:flex xl:w-[312px] xl:shrink-0 xl:flex-col xl:rounded-[24px] xl:border xl:border-border xl:bg-card xl:p-6 overflow-y-auto"
 >
 	<div class="mb-3 flex items-center justify-between xl:hidden">
-		<span class="text-xs font-semibold uppercase tracking-wide text-ink-muted">
-			Contacto
-		</span>
+		<span class="text-xs font-semibold uppercase tracking-wide text-ink-muted"> Contacto </span>
 		<button
 			type="button"
 			onclick={() => (open = false)}
@@ -111,7 +111,9 @@
 			</form>
 		{:else}
 			<span class="font-medium text-ink">
-				{(activeContact.owner_user_id ? membersById.get(activeContact.owner_user_id)?.profile.full_name : undefined) ?? 'Sin asignar'}
+				{(activeContact.owner_user_id
+					? membersById.get(activeContact.owner_user_id)?.profile.full_name
+					: undefined) ?? 'Sin asignar'}
 			</span>
 		{/if}
 	</div>
@@ -271,7 +273,10 @@
 				class="flex w-full items-center justify-between py-3.5 text-sm text-ink"
 			>
 				<span>Notas del equipo ({activeNotes.length})</span>
-				<ChevronRight class="size-4 text-ink-muted transition-transform {showTeamNotes ? 'rotate-90' : ''}" aria-hidden="true" />
+				<ChevronRight
+					class="size-4 text-ink-muted transition-transform {showTeamNotes ? 'rotate-90' : ''}"
+					aria-hidden="true"
+				/>
 			</button>
 			{#if showTeamNotes}
 				<div class="space-y-2 pb-3.5">
@@ -295,7 +300,10 @@
 				class="flex w-full items-center justify-between py-3.5 text-sm text-ink"
 			>
 				<span>Historial ({activeTimeline.length})</span>
-				<ChevronRight class="size-4 text-ink-muted transition-transform {showHistory ? 'rotate-90' : ''}" aria-hidden="true" />
+				<ChevronRight
+					class="size-4 text-ink-muted transition-transform {showHistory ? 'rotate-90' : ''}"
+					aria-hidden="true"
+				/>
 			</button>
 			{#if showHistory}
 				<ul class="space-y-2 pb-3.5 text-xs">
@@ -319,8 +327,12 @@
 		Ver perfil completo
 	</a>
 	{#if hasMoreContext}
-		<button type="button" class="mt-4 text-xs text-ink-secondary underline disabled:opacity-50"
-			disabled={loadingMoreContext} onclick={onLoadMoreContext}>
+		<button
+			type="button"
+			class="mt-4 text-xs text-ink-secondary underline disabled:opacity-50"
+			disabled={loadingMoreContext}
+			onclick={onLoadMoreContext}
+		>
 			{loadingMoreContext ? 'Cargando…' : 'Cargar notas e historial anteriores'}
 		</button>
 	{/if}
