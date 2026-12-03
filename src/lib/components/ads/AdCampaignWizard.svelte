@@ -1,18 +1,9 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import AdAccountSelect from './AdAccountSelect.svelte';
 	import type { AdCampaign, ContentPost } from '$lib/types/domain';
 	import { formatPlatformLabel } from '$lib/utils/format';
 	import { ArrowLeft, Check, Copy, Image as ImageIcon, Sparkles } from 'lucide-svelte';
-
-	interface AdAccountOption {
-		adAccountId: string;
-		name: string;
-		currency: string;
-		businessName?: string;
-		status?: string;
-		externalAccountId: string;
-		platform: AdCampaign['platform'];
-	}
 
 	interface Props {
 		orgId: string;
@@ -22,8 +13,6 @@
 		initialPostId?: string | null;
 		editingDraft?: AdCampaign | null;
 		zernioLive?: boolean;
-		adAccounts?: AdAccountOption[];
-		adAccountsError?: string | null;
 		onCancel: () => void;
 		onCreated: (campaign: AdCampaign) => void;
 	}
@@ -36,8 +25,6 @@
 		initialPostId = null,
 		editingDraft = null,
 		zernioLive = false,
-		adAccounts = [],
-		adAccountsError = null,
 		onCancel,
 		onCreated
 	}: Props = $props();
@@ -64,6 +51,8 @@
 		rationale: string;
 	} | null>(null);
 	let adAccountId = $state('');
+	let accountSelectionValid = $state(false);
+	let accountsLoading = $state(true);
 	let countryCode = $state('MX');
 	let linkUrl = $state('');
 	let dailyBudgetAmount = $state<number>(150);
@@ -74,9 +63,6 @@
 	let didInit = false;
 
 	$effect(() => {
-		if (!adAccountId && adAccounts.length > 0) {
-			adAccountId = adAccounts[0].adAccountId;
-		}
 		if (didInit) return;
 		didInit = true;
 		if (editingDraft) {
@@ -144,7 +130,11 @@
 			errorMsg = 'La duración debe estar entre 1 y 365 días.';
 			return;
 		}
-		if (zernioLive && !adAccountId) {
+		if (zernioLive && accountsLoading) {
+			errorMsg = 'Espera a que carguen las cuentas publicitarias.';
+			return;
+		}
+		if (zernioLive && !accountSelectionValid) {
 			errorMsg = 'Selecciona una cuenta publicitaria conectada antes de lanzar la campaña.';
 			return;
 		}
@@ -589,29 +579,13 @@
 							<div class="space-y-3 rounded-2xl border border-border bg-canvas p-4">
 								<div class="grid gap-3 sm:grid-cols-2">
 									<div>
-										<label for="ad-account" class="block text-xs font-medium text-ink-secondary">
-											Cuenta publicitaria
-										</label>
-										{#if adAccounts.length > 0}
-											<select
-												id="ad-account"
-												bind:value={adAccountId}
-												class="mt-1.5 h-10 w-full rounded-xl border border-border bg-card px-3 text-xs font-medium text-ink"
-											>
-												{#each adAccounts as acc (acc.adAccountId)}
-													<option value={acc.adAccountId}>
-														{acc.name} ({acc.currency})
-													</option>
-												{/each}
-											</select>
-										{:else}
-											<p class="mt-1.5 rounded-xl bg-peach-soft/70 px-3 py-2 text-[11px] font-medium text-amber-ink">
-												{adAccountsError || 'Sin cuentas publicitarias detectadas.'}
-												<a href="/{orgSlug}/settings/channels" class="ml-1 underline">
-													Revisar canales →
-												</a>
-											</p>
-										{/if}
+										<AdAccountSelect
+											{orgId}
+											{orgSlug}
+											bind:value={adAccountId}
+											bind:loading={accountsLoading}
+											bind:validSelection={accountSelectionValid}
+										/>
 									</div>
 
 									<div>

@@ -45,7 +45,7 @@ Los números anteriores cuentan operaciones del código, no una traza de red obs
 
 | ID | Prioridad | Hallazgo y evidencia | Propuesta verificable |
 | --- | --- | --- | --- |
-| E01 | Alta | Ads llama a `listAdAccounts` por canal incluso al abrir Resultados o consultar campañas sin crear nada. [Loader Ads](</Users/turom1/Developer/okeo/src/routes/(app)/[orgSlug]/ads/+page.server.ts:62>). | Cargar cuentas al abrir el wizard/conexiones. Definir caché corta por workspace/canal y renovar tras reconexión. Abrir Resultados debe generar cero llamadas de descubrimiento de cuentas. |
+| E01 | Implementada (03 dic 2026) | Ads consultaba `listAdAccounts` por canal al abrir Campañas o Resultados. | Descubrimiento bajo demanda mediante una acción con validación de workspace y rol `agent`. El selector carga al mostrar el creador y permite reintentar. Campañas/Resultados hacen cero llamadas de descubrimiento; no se añadió caché persistente. |
 | E02 | Media | Cada consulta RAG puede generar un embedding nuevo; existen llamadas repetidas para texto equivalente. [RAG](/Users/turom1/Developer/okeo/src/lib/server/ai/rag.ts:335). | Medir frecuencia y coste; evaluar caché de embedding por modelo/texto normalizado. La búsqueda y sus resultados siguen aislados por workspace y versión de KB. |
 | E03 | Media | Ingestión y backfill repiten límites de embeddings y llamadas individuales, hasta 12 en paralelo. [KB PG](/Users/turom1/Developer/okeo/src/lib/server/crm/pg/ai.ts:474). | Una política compartida de chunking/embedding y concurrencia acotada; reutilizar embeddings de contenido sin cambios. Evaluar batch solo después de confirmar soporte del proveedor. |
 | E04 | Media | Estados/métricas pueden obtenerse por webhook, sincronización manual y cron; sin distinguir frescura se repite trabajo. [Sync](/Users/turom1/Developer/okeo/src/lib/server/ads/sync.ts), [webhook](/Users/turom1/Developer/okeo/src/routes/api/webhooks/zernio/+server.ts). | Webhooks actualizan estados; refrescar métricas según necesidad y edad, deduplicar sync en vuelo por workspace/cuenta y conservar botón de actualización explícita. |
@@ -162,3 +162,16 @@ Comparar p50/p95 y bytes con el mismo escenario antes/después. Separar debounce
 6. **Limpieza comprobada:** catálogo SQL, referencias y retención; migraciones pequeñas y limpieza de código/assets con evidencia de desuso.
 
 Cada bloque termina con pruebas de comportamiento/tenant/rol, comparación de llamadas y payloads, build, commit revisable y una verificación del recorrido afectado. La fase de assessment no elimina datos ni implementa automáticamente todas estas oportunidades.
+
+
+## Ejecución 1 — E01: cuentas publicitarias bajo demanda
+
+**Cambio visible:** Campañas y Resultados ya no esperan al descubrimiento externo de cuentas publicitarias. Al abrir el creador, el selector muestra “Cargando cuentas publicitarias…”. Si la consulta falla o no encuentra cuentas, ofrece Reintentar y Revisar canales. El resto del formulario sigue disponible y la revisión para lanzar requiere una cuenta cargada y válida.
+
+**Comparación estructural:** antes, cada carga de Ads iniciaba una consulta `listAdAccounts` por canal publicitario activo y real, aunque no se creara una campaña. Ahora esas cargas hacen **cero** llamadas de descubrimiento. Mostrar el selector del creador hace una petición interna autorizada y una consulta por canal elegible. Reintentar vuelve a consultar; cerrar el selector cancela la espera del navegador e ignora respuestas tardías, sin prometer cancelar una petición ya iniciada en el proveedor. Se mantienen la deduplicación de cuentas y los resultados útiles ante fallos parciales.
+
+**Legibilidad y DRY:** la consulta vive en `server/ads/accounts.ts`, con el mismo filtro de canales que la sincronización. El estado, carga y reintento del selector viven en `AdAccountSelect.svelte`; se retiró esa responsabilidad del wizard y del loader de página. La acción reutiliza los helpers existentes de membresía y validación de organización.
+
+**Alcance:** no cambia tablas ni datos. Este bloque evita llamadas externas innecesarias; D04 (reducir las diez lecturas de dominio del loader Ads) sigue pendiente. La mejora exacta de latencia p50/p95 requiere medición en una sesión autenticada con canales reales.
+
+**Validación:** `npm run check` aprobado sin errores ni advertencias; 224 pruebas aprobadas en 34 archivos, incluidas 12 nuevas de este bloque; build de producción aprobado. Las pruebas cubren los loaders de Campañas/Resultados sin descubrimiento, el acceso mínimo `agent`, IDs de organización inválidos, sesión/membresía, modo no live, canales elegibles, deduplicación y fallos parciales/totales. No se ejecutó una campaña publicitaria real ni una sesión autenticada de UI para esta validación.

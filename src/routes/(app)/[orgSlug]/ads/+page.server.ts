@@ -1,4 +1,6 @@
 import { fail } from '@sveltejs/kit';
+import { z } from 'zod';
+import { loadAdAccounts } from '$lib/server/ads/accounts';
 import type { Actions, PageServerLoad } from './$types';
 import {
 	buildDefaultAllowedDomains,
@@ -7,10 +9,9 @@ import {
 	sha256Hex
 } from '$lib/server/ads/attribution';
 import { isLiveAdsChannel, syncOrgAdCampaigns } from '$lib/server/ads/sync';
-import type { ExternalAdAccount } from '$lib/server/channels/provider';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
 import { materializeContentMediaUrlsForExternal } from '$lib/server/content-media';
-import { requireMemberForAction } from '$lib/server/crm/actions';
+import { parseOrgFormData, requireMemberForAction } from '$lib/server/crm/actions';
 import { isSafeContentMediaUrlForOrg } from '$lib/server/storage';
 import {
 	createAdCampaign,
@@ -58,50 +59,10 @@ export const load: PageServerLoad = async ({ parent, url, locals, depends }) => 
 	const activeTab: 'campaigns' | 'results' = rawTab === 'results' ? 'results' : 'campaigns';
 
 	const channels = parentData.channels;
-	const liveAdsChannels = channels.filter(isLiveAdsChannel);
 	const zernioLive =
 		isZernioConfigured() && locals.authMode === 'supabase' && isUuid(parentData.org.id);
 
-	const adAccountsPromise = (async (): Promise<{
-		adAccounts: ExternalAdAccount[];
-		adAccountsError: string | null;
-	}> => {
-		if (!zernioLive || liveAdsChannels.length === 0) {
-			return { adAccounts: [], adAccountsError: null };
-		}
-		const provider = getChannelProvider();
-		const settled = await Promise.allSettled(
-			liveAdsChannels.map((ch) =>
-				provider.listAdAccounts({
-					externalAccountId: ch.external_account_id,
-					platform: ch.platform as 'instagram' | 'facebook' | 'metaads' | 'googleads' | 'tiktokads'
-				})
-			)
-		);
-		const dedup = new Map<string, ExternalAdAccount>();
-		const errors: string[] = [];
-		for (const res of settled) {
-			if (res.status === 'fulfilled') {
-				for (const acc of res.value) {
-					if (!dedup.has(acc.adAccountId)) {
-						dedup.set(acc.adAccountId, acc);
-					}
-				}
-			} else if (res.reason instanceof Error) {
-				errors.push(res.reason.message);
-			}
-		}
-		const adAccounts = Array.from(dedup.values());
-		return {
-			adAccounts,
-			adAccountsError: adAccounts.length === 0 && errors.length > 0 ? errors[0] : null
-		};
-	})();
-
-	const [adsData, { adAccounts, adAccountsError }] = await Promise.all([
-		getAdsPageData(parentData.org.id, locals),
-		adAccountsPromise
-	]);
+	const adsData = await getAdsPageData(parentData.org.id, locals);
 
 	return {
 		denied: false as const,
@@ -109,8 +70,6 @@ export const load: PageServerLoad = async ({ parent, url, locals, depends }) => 
 		effectiveRole: parentData.effectiveRole,
 		activeTab,
 		zernioLive,
-		adAccounts,
-		adAccountsError,
 		channels,
 		initialCompose: url.searchParams.get('compose') === '1',
 		initialPostId: url.searchParams.get('postId') || null,
@@ -134,7 +93,21 @@ export const load: PageServerLoad = async ({ parent, url, locals, depends }) => 
 	};
 };
 
+const loadAdAccountsSchema = z.object({ organizationId: z.string().min(1) });
+
 export const actions: Actions = {
+	loadAdAccounts: async ({ request, params, locals }) => {
+		const { org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
+		const fd = await request.formData();
+		const parsed = parseOrgFormData(org.id, loadAdAccountsSchema, {
+			organizationId: fd.get('organizationId')
+		});
+		if (!parsed.ok) return parsed.failure;
+		if (!isZernioConfigured() || locals.authMode !== 'supabase' || !isUuid(org.id)) {
+			return { adAccounts: [], adAccountsError: null };
+		}
+		return loadAdAccounts(await listWorkspaceChannels(org.id, locals));
+	},
 	createCampaign: async ({ request, params, locals }) => {
 		const { user, org } = await requireMemberForAction(params.orgSlug, locals, 'agent');
 		const fd = await request.formData();

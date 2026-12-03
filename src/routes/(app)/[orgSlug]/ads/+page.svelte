@@ -276,8 +276,6 @@
 					initialPostId={data.initialPostId}
 					{editingDraft}
 					zernioLive={data.zernioLive}
-					adAccounts={data.adAccounts}
-					adAccountsError={data.adAccountsError}
 					onCancel={() => {
 						composing = false;
 						editingDraft = null;
