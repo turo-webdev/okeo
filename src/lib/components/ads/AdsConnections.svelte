@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type { AdsConnectionsData } from '$lib/types/ads-views';
 	import { markWorkspaceViewsStale } from '$lib/client/workspace-cache';
 	import CapiSettings from './CapiSettings.svelte';
@@ -15,6 +16,7 @@
 	let error = $state('');
 	let retry = $state(0);
 	let generation = 0;
+	const workspaceSlug = $derived(orgSlug);
 	async function reload(afterMutation = true) {
 		if (afterMutation) markWorkspaceViewsStale(orgSlug);
 		const current = ++generation;
@@ -31,10 +33,10 @@
 		}
 	}
 	$effect(() => {
-		orgSlug;
+		workspaceSlug;
 		retry;
 		payload = null;
-		void reload(false);
+		untrack(() => void reload(false));
 		return () => {
 			generation++;
 		};

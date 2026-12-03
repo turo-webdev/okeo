@@ -109,3 +109,41 @@ it('does not append an older contact page to a different selected conversation',
 		globalThis.fetch = original;
 	}
 });
+
+it('keeps a loaded conversation visible during background refresh and reports failures inline', async () => {
+	let rejectRefresh!: (error: Error) => void;
+	const initial = payload('one');
+	const onMessageError = vi.fn();
+	const state = createInboxThreadState({
+		onLoaded: vi.fn(), onMessages: vi.fn(), onMessageError,
+		loadThread: vi.fn().mockResolvedValueOnce(initial).mockImplementationOnce(
+			() => new Promise((_resolve, reject) => { rejectRefresh = reject; })
+		)
+	});
+	await state.load('org', 'one');
+	const refresh = state.load('org', 'one');
+	expect(state.loading).toBe(false);
+	expect(state.payload).toEqual(initial);
+	rejectRefresh(new Error('Refresh unavailable'));
+	await refresh;
+	expect(state.payload).toEqual(initial);
+	expect(state.error).toBe('');
+	expect(onMessageError).toHaveBeenCalledWith('Refresh unavailable');
+});
+
+it('does not keep another workspace payload while loading an identical conversation id', async () => {
+	let resolve!: (value: InboxThreadPayload) => void;
+	const state = createInboxThreadState({
+		onLoaded: vi.fn(), onMessages: vi.fn(), onMessageError: vi.fn(),
+		loadThread: vi.fn().mockResolvedValueOnce(payload('one')).mockImplementationOnce(
+			() => new Promise(done => { resolve = done; })
+		)
+	});
+	await state.load('org-a', 'one');
+	const next = state.load('org-b', 'one');
+	expect(state.loading).toBe(true);
+	expect(state.payload).toBeNull();
+	resolve(payload('one'));
+	await next;
+	expect(state.loading).toBe(false);
+});

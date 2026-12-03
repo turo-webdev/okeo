@@ -5,7 +5,7 @@
 	import AdCampaignWizard from '$lib/components/ads/AdCampaignWizard.svelte';
 	import AdCampaignDetailLazy from '$lib/components/ads/AdCampaignDetailLazy.svelte';
 	import AdsConnections from '$lib/components/ads/AdsConnections.svelte';
-	import { subscribeOrgRealtime } from '$lib/supabase/realtime';
+	import { observeOrgRealtime } from '$lib/client/org-realtime.svelte';
 	import { hasMinRole, type AdCampaign, type ContentPost } from '$lib/types/domain';
 	import { Plus, Megaphone, BarChart3, Image as ImageIcon, RefreshCw } from 'lucide-svelte';
 
@@ -48,13 +48,9 @@
 		}
 	});
 
-	$effect(() => {
-		if (data.denied) return;
-		return subscribeOrgRealtime({
-			organizationId: data.org.id,
-			tables: ['ad_campaigns', 'ad_conversion_events'],
-			onChange: () => void invalidate('okeo:ads')
-		});
+	observeOrgRealtime(() => (data.denied ? '' : data.org.id), {
+		tables: ['ad_campaigns', 'ad_conversion_events'],
+		onChange: () => void invalidate('okeo:ads')
 	});
 
 	let filteredCampaigns = $derived.by(() => {

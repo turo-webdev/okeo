@@ -8,7 +8,7 @@
 	} from '$lib/client/image-optimizer';
 	import ContentCalendar from '$lib/components/content/ContentCalendar.svelte';
 	import ContentComposer from '$lib/components/content/ContentComposer.svelte';
-	import { subscribeOrgRealtime } from '$lib/supabase/realtime';
+	import { observeOrgRealtime } from '$lib/client/org-realtime.svelte';
 	import {
 		formatDayKeyInTimezone,
 		formatScheduledSummary,
@@ -67,13 +67,9 @@
 		}
 	});
 
-	$effect(() => {
-		if (data.denied) return;
-		return subscribeOrgRealtime({
-			organizationId: data.org.id,
-			tables: ['content_posts', 'media_assets'],
-			onChange: () => void invalidate('okeo:content')
-		});
+	observeOrgRealtime(() => (data.denied ? '' : data.org.id), {
+		tables: ['content_posts', 'media_assets'],
+		onChange: () => void invalidate('okeo:content')
 	});
 
 	let draftPosts = $derived(data.denied ? [] : data.posts.filter((p) => p.status === 'draft'));

@@ -7,7 +7,7 @@
 		patchWorkspaceDealStage,
 		revalidateWorkspaceViewNow
 	} from '$lib/client/workspace-cache';
-	import { subscribeOrgRealtime } from '$lib/supabase/realtime';
+	import { observeOrgRealtime } from '$lib/client/org-realtime.svelte';
 	import EmptyState from '$lib/components/shared/EmptyState.svelte';
 	import ModalDialog from '$lib/components/ui/ModalDialog.svelte';
 	import PopupMenu from '$lib/components/ui/PopupMenu.svelte';
@@ -236,15 +236,12 @@
 		}
 	}
 
-	$effect(() => {
-		if (data.denied) return;
-		return subscribeOrgRealtime({
-			organizationId: data.org.id,
-			tables: ['deals'],
-			onChange: () => {
-				revalidateWorkspaceViewNow(data.user.id, data.org.slug, 'pipeline', data.loadNonce);
-			}
-		});
+	observeOrgRealtime(() => (data.denied ? '' : data.org.id), {
+		tables: ['deals'],
+		onChange: () => {
+			if (data.denied) return;
+			revalidateWorkspaceViewNow(data.user.id, data.org.slug, 'pipeline', data.loadNonce);
+		}
 	});
 </script>
 

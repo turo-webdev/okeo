@@ -35,12 +35,14 @@ export function createInboxThreadState(options: {
 		const request = ++sequence;
 		contextLoading = false;
 		const key = `${slug}:${id}`;
+		const hasCurrentThread = activeKey === key && payload?.conversation.id === id;
 		if (activeKey !== key) {
 			messageAbort?.abort();
 			messageRefresh = null;
+			payload = null;
 		}
 		activeKey = key;
-		loading = true;
+		loading = !hasCurrentThread;
 		error = '';
 		try {
 			const next = await (options.loadThread ?? loadInboxThread)(slug, id, signal);
@@ -49,8 +51,11 @@ export function createInboxThreadState(options: {
 			lastRefresh = Date.now();
 			options.onLoaded(next);
 		} catch (cause) {
-			if (!signal?.aborted && request === sequence)
-				error = cause instanceof Error ? cause.message : 'No se pudo cargar la conversación.';
+			if (!signal?.aborted && request === sequence) {
+				const message = cause instanceof Error ? cause.message : 'No se pudo cargar la conversación.';
+				if (hasCurrentThread) options.onMessageError(message);
+				else error = message;
+			}
 		} finally {
 			if (!signal?.aborted && request === sequence) loading = false;
 		}

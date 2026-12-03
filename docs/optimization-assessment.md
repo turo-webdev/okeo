@@ -281,3 +281,15 @@ La sesión del usuario quedó activa por enlace de correo. El error visual 500 s
 Corrección publicada en `5590b03`, Cloudflare `1a170082-d988-4951-b77b-4c3749eb5d35` al 100 %, 17:24 Ciudad de México. 282 pruebas aprobadas, tipos/Svelte/Worker y build correctos. Health200/9checks, landing200 y login200. La sesión Owner del navegador integrado está activa; Inbox, Pipeline, búsqueda/ficha de Contactos, calendario mes/semana y cambio de periodo, IA y Ajustes cargan. Perfil abierto al cerrar este corte.
 
 **Continúan pendientes:** p50/p95 controlados, guardado QA, roles alternos y las transiciones que agotaron la espera en Content/Ads. Medios e IA cargaron al abrir directamente; eso no demuestra que todas las transiciones estén resueltas. Detalle en `authenticated-validation.md`. La corrección de Google conserva la lista autorizada y se comprobó con pruebas positivas/negativas; no se ejecutó otro login real con Google.
+
+## Parpadeo y pérdida de estado al actualizar vistas
+
+| Hallazgo | Estado | Beneficio / cambio para el usuario |
+| --- | --- | --- |
+| Suscripciones Realtime dependían del objeto completo de la página en Ads, Content y Pipeline | En validación | Una suscripción por workspace montado; actualizar datos no provoca otro ciclo de conexión/catch-up/lectura |
+| Configuración de conversiones se vaciaba al renovarse los props del padre | En validación | El panel y sus campos sin guardar permanecen montados mientras se actualizan métricas |
+| Recarga de hilo reemplazaba historial y editor por «Cargando conversación…» | En validación | El chat permanece visible durante una actualización; el indicador completo queda para abrir otra conversación |
+
+Causa: cada nueva suscripción solicita catch-up inicial. El efecto dependía de `data`, por lo que una invalidación que reemplaza el objeto de la página recreaba la suscripción y disparaba otra invalidación. Se centralizó el ciclo de vida en `observeOrgRealtime`, con identidad primitiva derivada y configuración sin dependencias reactivas incidentales. AdsConnections separa el slug estable de los datos del padre. La recarga de Inbox conserva el payload de la misma identidad y reporta fallos de actualización sin desmontarlo; otro workspace limpia el payload aunque el ID de prueba sea igual.
+
+Antes de corregir, en el navegador integrado sobre `5590b03`, una etiqueta QA sin guardar desapareció al volver a consultar el campo; no se guardó ninguna configuración. Pruebas nuevas ejercitan el runtime cliente de Svelte: catch-up + 30 reemplazos de datos mantienen una suscripción; cambio de workspace, acceso denegado y desmontaje limpian la anterior. Se verifica también conservación del hilo durante refresh/error y ausencia de reutilización entre workspaces. Publicación y comprobación posterior se registran al terminar.
