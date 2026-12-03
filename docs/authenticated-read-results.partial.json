@@ -1,0 +1,40 @@
+{
+  "status": "incomplete",
+  "date": "2026-12-03",
+  "deploymentCodeCommit": "ec78bd8",
+  "browser": "Safari, existing authenticated session",
+  "dataset": { "conversations": 4, "posts": 1, "knowledgeDocuments": 1 },
+  "verifiedSamples": 90,
+  "verifiedFailures": 0,
+  "measurement": "Browser fetch through response body, not DOM render or user interaction",
+  "percentileMethod": "Nearest rank over 30 successful samples per case",
+  "quality": "Provisional. Page visibility changed during the run; only visibility at each case end was captured. No foreground-only or native ResourceTiming correction was recovered.",
+  "blocker": "Browser control stopped responding. Native Safari inspection, an alternate browser attempt and connection resets did not restore control. Full run results were not recovered.",
+  "results": [
+    {
+      "name": "Inbox · mensajes", "samples": 30, "successful": 30, "failures": 0,
+      "firstMs": 363, "firstStatus": 200, "p50Ms": 379, "p95Ms": 1987,
+      "headersP50Ms": 378, "headersP95Ms": 1987, "decodedBodyBytesP50": 7588,
+      "visibilityAtCaseEnd": "hidden"
+    },
+    {
+      "name": "Inbox · comentarios abiertos", "samples": 30, "successful": 30, "failures": 0,
+      "firstMs": 223, "firstStatus": 200, "p50Ms": 386, "p95Ms": 5239,
+      "headersP50Ms": 385, "headersP95Ms": 5237, "decodedBodyBytesP50": 217,
+      "visibilityAtCaseEnd": "hidden"
+    },
+    {
+      "name": "Inbox · reseñas", "samples": 30, "successful": 30, "failures": 0,
+      "firstMs": 255, "firstStatus": 200, "p50Ms": 258, "p95Ms": 826,
+      "headersP50Ms": 257, "headersP95Ms": 825, "decodedBodyBytesP50": 217,
+      "visibilityAtCaseEnd": "visible"
+    }
+  ],
+  "notValidated": [
+    "Completion of all benchmark cases",
+    "Foreground-only or representative-volume p50/p95",
+    "Full authenticated product walkthrough",
+    "QA record creation, notes and draft persistence",
+    "Real provider delivery or publication"
+  ]
+}

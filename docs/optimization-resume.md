@@ -23,6 +23,8 @@
 
 ## Validaciones posteriores y decisiones conservadas
 
+Continuación del walkthrough: sesión autenticada existente de Safari confirmada, API200 y 90 muestras verificadas sin errores. Evidencia provisional y bloqueo de control de navegador en `docs/authenticated-validation.md` y `docs/authenticated-read-results.partial.json`. El controlador de navegador dejó de responder incluso tras resets; no confundirlo con falta de login. La corrida completa y el walkthrough siguen pendientes. Script de lectura reproducible en `scripts/browser/authenticated-read-benchmark.js`, sin credenciales ni mutaciones.
+
 Walkthrough autenticado y p50/p95 con volumen representativo; entrega real de mensajes/anuncios no ejercida. Se conservan 33 índices sin uso en este corte, cuatro sesiones de conexión vencidas y la función privada histórica hasta decidir retención/consumidores externos. Advertencia Auth preexistente documentada. Estas decisiones no autorizan purgas ni cambios de credenciales.
 
 ## Publicación

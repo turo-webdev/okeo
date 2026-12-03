@@ -258,3 +258,7 @@ Verificación final de implementación: **276 pruebas aprobadas en 46 archivos**
 Son mediciones de dos publicaciones, no una distribución p50/p95 ni tiempos del navegador. La reducción de consultas y bytes de Ads se mide aparte en el cierre de evidencia. Los pasos funcionales del usuario se conservaron; los nuevos controles son paginación, reintento y actualización explícita de ROI.
 
 El commit posterior que registra esta confirmación modifica documentación, sin cambiar el código desplegado.
+
+## Validación autenticada — avance posterior
+
+Sesión existente comprobada en Safari y API autenticada HTTP200. Se verificaron 90 lecturas sin errores (tres casos de 30 muestras). Los percentiles recuperados son provisionales por visibilidad mixta de la pestaña y no constituyen p95 definitivo de UX. El control del navegador dejó de responder antes de recuperar la corrida completa y completar el walkthrough. Detalles, límites y punto de continuación en [authenticated-validation.md](/Users/turom1/Developer/okeo/docs/authenticated-validation.md); evidencia sin datos de clientes en [authenticated-read-results.partial.json](/Users/turom1/Developer/okeo/docs/authenticated-read-results.partial.json). No hubo cambios de datos ni nuevos despliegues en esta validación.
