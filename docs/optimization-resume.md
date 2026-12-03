@@ -23,14 +23,20 @@
 
 ## Validaciones posteriores y decisiones conservadas
 
-Continuación del walkthrough: recuperada la corrida completa de Safari, 330 muestras / 329 éxitos / un fallo en medios, once casos. Percentiles provisionales por visibilidad mixta; falta recuperar la causa del fallo y repetir con control de visibilidad. Safari vuelve a permitir leer pero sus acciones siguen fallando; el navegador integrado responde y necesita su propio login. Evidencia y acceso pendiente en `docs/authenticated-validation.md` y `docs/authenticated-read-results.recovered.json`. Script de solo lectura en `scripts/browser/authenticated-read-benchmark.js`. No hubo mutaciones ni nuevo despliegue.
+Continuación del walkthrough: recuperada la corrida completa de Safari, 330 muestras / 329 éxitos / un fallo en medios, once casos. Percentiles provisionales por visibilidad mixta; falta recuperar la causa del fallo y repetir con control de visibilidad. Safari vuelve a permitir leer pero sus acciones siguen fallando; la sesión Owner del navegador integrado ya está activa. El corte posterior documenta la corrección de hidratación y los recorridos realizados. Evidencia y acceso pendiente en `docs/authenticated-validation.md` y `docs/authenticated-read-results.recovered.json`. Script de solo lectura en `scripts/browser/authenticated-read-benchmark.js`. No hubo mutaciones ni nuevo despliegue.
 
 Walkthrough autenticado y p50/p95 con volumen representativo; entrega real de mensajes/anuncios no ejercida. Se conservan 33 índices sin uso en este corte, cuatro sesiones de conexión vencidas y la función privada histórica hasta decidir retención/consumidores externos. Advertencia Auth preexistente documentada. Estas decisiones no autorizan purgas ni cambios de credenciales.
 
 ## Publicación
 
-Código publicado: `ec78bd8`, integrado en `main` y respaldado también en `origin/codex/optimization-phase`. Cloudflare `b34885ec-9d76-4307-b692-0850fe586496`, tag `ec78bd8`, al 100 % del tráfico, 3 de diciembre a las 13:32:52 Ciudad de México. Health200 con las nueve banderas en true y landing200 verificados después del despliegue. El commit posterior de documentación no cambia ese código.
+Publicación inicial de esta fase: `ec78bd8`, integrado en `main` y respaldado también en `origin/codex/optimization-phase`. Cloudflare `b34885ec-9d76-4307-b692-0850fe586496`, tag `ec78bd8`, al 100 % del tráfico, 3 de diciembre a las 13:32:52 Ciudad de México. Health200 con las nueve banderas en true y landing200 verificados después del despliegue. El commit posterior de documentación no cambia ese código.
 
 Publicación autorizada por el usuario: push y `node_modules/.bin/wrangler deploy --keep-vars --tag COMMIT --message 'COMMIT: resumen'`, con artefacto recién construido. Verificar versión activa al 100 %, landing y health200/9flags. No imprimir secretos ni enviar mensajes/campañas de prueba reales.
 
 PostgreSQL temporal local: socket `/private/tmp/okeo-optimization-pg`, puerto55433 sin TCP; bases desechables `postgres` y `okeo_optimization_final`. Servidor detenido y verificado tras las pruebas. Los scripts `supabase/tests/optimization-*.sql` son exclusivamente locales y no se ejecutan en Supabase real.
+
+## Checkpoint posterior: sesión activa y error de navegación corregido
+
+Código actual `5590b03`, origin/main respaldado. Cloudflare `1a170082-d988-4951-b77b-4c3749eb5d35` al 100 %, 3 de diciembre 17:24 Ciudad de México. Identificadores de vistas usan `okeo:` para evitar la colisión con el protocolo `app:` del navegador integrado. Google visible en beta, autorización posterior al proveedor conservada en ID-token/callback. 282 pruebas / 46 archivos, check sin errores/advertencias, build y health200/9flags aprobados; landing/login200.
+
+Sesión Owner del navegador integrado activa, perfil abierto. Se completaron lecturas de Inbox/Pipeline/Contactos (búsqueda y ficha), calendario/rango/borradores, Medios por URL directa, Ads/Resultados/CAPI, IA y Ajustes. Algunas transiciones Content/Ads agotaron la espera: investigar con traza antes de aprobarlas; no confundir apertura directa con navegación aprobada. Falta p50/p95 controlado, ROI UI, comunidad, persistencia QA y roles agent/viewer. No hubo mutaciones de datos de clientes. La corrida de 330 muestras sigue siendo evidencia provisional del código anterior `ec78bd8`; no representa el nuevo despliegue.

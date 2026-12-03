@@ -13,7 +13,7 @@
   "measurement": "Browser fetch through response body, not DOM render or user interaction",
   "percentileMethod": "Nearest rank over successful samples; 30 attempts per case (29 successes for Content media)",
   "quality": "Provisional. Page visibility changed during the run; only visibility at each case end was captured. No foreground-only or native ResourceTiming correction was recovered.",
-  "blocker": "Safari accessibility reads recovered, but clicks/input still fail (noWindowsAvailable). In-app browser control works and is awaiting its own authenticated session.",
+  "blocker": "Browser session now authenticated as Owner. Controlled timing repeat and representative volume remain pending; some client navigations timed out and need further tracing.",
   "results": [
     {
       "name": "Inbox · mensajes",

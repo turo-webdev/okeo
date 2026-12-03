@@ -1,12 +1,12 @@
 # Walkthrough autenticado y rendimiento
 
-Validación iniciada el 3 de diciembre de 2026 sobre el código publicado `ec78bd8`.
+Validación iniciada el 3 de diciembre de 2026 sobre `ec78bd8`; recorrido retomado después de publicar la corrección `5590b03`. Los percentiles anteriores siguen correspondiendo a `ec78bd8`.
 
 ## Acceso comprobado
 
 - Sesión existente de Safari en el workspace «okeo ai», confirmada con el Inbox y controles autenticados visibles. No se solicitaron ni exportaron contraseñas, cookies o tokens.
 - Lecturas y navegación disponibles. Guardado se validará con registros claramente identificados como QA, sin enviar mensajes ni publicar campañas.
-- No se ha confirmado un entorno con volumen representativo ni sesiones separadas de viewer/agent.
+- Sesión del navegador integrado confirmada; rol Owner visible en el menú del workspace. No se ha confirmado un entorno con volumen representativo ni sesiones separadas de viewer/agent.
 
 ## Método de medición
 
@@ -22,12 +22,14 @@ El script [authenticated-read-benchmark.js](/Users/turom1/Developer/okeo/scripts
 | Área | Escenario | Estado | Evidencia / pendiente |
 | --- | --- | --- | --- |
 | Acceso | Abrir workspace con sesión existente | ✅ | Inbox autenticado visible en Safari |
-| Inbox | Lista, hilo y contexto visibles | Parcial | Lista de cuatro conversaciones, historial, oportunidad y contexto cargados; faltan el recorrido completo y búsqueda |
+| Inbox | Lista, hilo y contexto visibles | Parcial | Lista, historial y contexto visibles; hidratación y salida hacia Pipeline verificadas después de la corrección. Faltan búsqueda Inbox y mutaciones QA |
 | Comunidad | Comentarios/reseñas, estados y vacíos | Pendiente | Revisar filtros y límites del dataset |
-| Content | Calendario, rango, medios y borradores | Pendiente | Guardado solo con registros QA |
-| Ads | Campañas, Resultados, configuración y detalle | Pendiente | Sin lanzamiento de anuncios |
-| IA | Ajustes, conocimiento y ROI | Pendiente | Separar datos históricos y consumo actual |
-| Permisos | Owner/admin frente a agent/viewer | Parcial | Sesión actual; SQL automatizado previo cubre roles |
+| Contactos/Pipeline | Buscar y abrir ficha / visualizar etapas | ✅ lectura | Búsqueda reduce cuatro contactos a uno; ficha y oportunidad enlazada cargan; Pipeline muestra tres oportunidades |
+| Ajustes | Abrir perfil autenticado | ✅ lectura | Mi perfil visible; sin guardar cambios |
+| Content | Calendario, rango, medios y borradores | Parcial | Mes, semana y cambio de periodo verificados; borradores vacíos y un medio mediante apertura directa. La transición Borradores→Medios agotó la espera; falta confirmar su causa y guardado QA |
+| Ads | Campañas, Resultados, configuración y detalle | Parcial | Campañas y Resultados vacíos visibles; CAPI, mapeo y fuentes de venta cargados. Cero campañas para validar detalle; sin lanzamientos |
+| IA | Ajustes, conocimiento y ROI | Parcial | Equipo IA, modo, fuente de conocimiento, eventos y automatizaciones visibles. Falta ROI y persistencia QA |
+| Permisos | Owner/admin frente a agent/viewer | Parcial | Owner confirmado en UI; SQL automatizado previo cubre roles. Faltan sesiones de agent/viewer |
 | Rendimiento | Lecturas API/SSR autenticadas | Corrida recuperada / provisional | 330 muestras: 329 exitosas y un fallo en medios; falta repetición controlada |
 
 Los resultados de navegación se registran por separado de los percentiles de respuestas. Una respuesta HTTP200 no demuestra que la pantalla haya terminado de renderizar ni que funcione un proveedor externo.
@@ -52,10 +54,20 @@ Se recuperaron los once resúmenes y el registro de finalización de Safari: **3
 
 Los percentiles son **provisionales**: la pestaña estuvo en segundo plano durante parte de la corrida y el script inicial solo registraba visibilidad al terminar cada caso. No se recuperaron las filas individuales ni el código/causa del fallo de medios. No se atribuye la cola lenta al servidor ni se usan estos números como p95 definitivo de UX. El workspace observado tiene cuatro conversaciones, una publicación, una fuente de conocimiento y cero comentarios/reseñas en los conteos consultados.
 
-## Acceso necesario para continuar
+## Corrección del error al entrar — publicada
 
-El reintento recuperó lectura de accesibilidad y la pantalla autenticada de Ajustes en Safari. Sus acciones siguen fallando con `noWindowsAvailable`; esto es un problema de control, no de contraseña o sesión. El navegador integrado sí respondió a la navegación y abrió el formulario de correo autorizado de Okeo, pero tiene una sesión independiente y muestra login.
+La sesión por correo quedó activa en el navegador integrado. El Inbox renderizaba y después mostraba 500 al hidratar: el navegador registró `app:` como protocolo jerárquico y rechazó `app:view:...` al pasar por `new URL()` dentro de `depends()`. El contraste se hizo en ese navegador; `okeo:workspace/...` conserva su forma y no arroja error. Se centralizaron los identificadores por workspace y se alinearon los de Content, Ads y layout entre `depends()` e `invalidate()`.
 
-Se necesita iniciar sesión una vez en la pestaña de Okeo del navegador integrado para continuar el walkthrough. No hace falta compartir contraseñas ni enlaces de acceso en el chat. Con esa sesión se retomará el recorrido funcional; la repetición de latencia debe controlar visibilidad y registrar errores por muestra. El volumen representativo y las variantes agent/viewer siguen requiriendo datos/sesiones de prueba adecuados.
+También se mostró Google en la pantalla beta mediante un renderer compartido. El flujo OAuth identifica la cuenta antes del control beta del callback; las cuentas fuera de la lista siguen rechazándose y cerrando sesión. Se verificó la presencia de Google en el HTML público de login. No se completó otro inicio de sesión real con Google: la sesión de este recorrido fue por correo. La dirección configurada contiene punto: `okeo.ai94@gmail.com`; la allowlist actual compara literalmente.
 
-No se crearon registros QA, guardaron notas, enviaron mensajes ni publicaron contenidos/anuncios. Los cambios de este reintento son documentación y evidencia: no requieren un nuevo despliegue.
+- Código `5590b03`, respaldado en `origin/main`.
+- Cloudflare `1a170082-d988-4951-b77b-4c3749eb5d35`, tag `5590b03`, 100 % del tráfico, 3 de diciembre a las 17:24:06 Ciudad de México.
+- 282 pruebas / 46 archivos, tipos/Svelte/Worker sin errores ni advertencias y build aprobado.
+- Health200 con nueve checks en true, landing200 y login público200 verificados a las 17:27:20 Ciudad de México.
+- Después de recargar: Inbox estable; navegación a Pipeline, Contactos, búsqueda, ficha, Content, IA y Ajustes verificada. Perfil abierto al terminar. No hubo nuevos errores de URL en la consola consultada; los anteriores pertenecen a antes de publicar.
+
+## Pendientes y límites del recorrido
+
+El acceso ya no está bloqueado por login. Algunas esperas de navegación del navegador integrado agotaron su plazo: Borradores→Medios y salidas posteriores desde Content/Ads. La apertura directa sí mostró Medios e IA; la configuración CAPI terminó apareciendo en accesibilidad. No se ha atribuido ese comportamiento al servidor ni al controlador sin una traza adicional. Estas transiciones no se marcan como aprobadas por abrir después la URL directamente.
+
+La repetición de latencia debe controlar visibilidad y registrar errores por muestra. El volumen representativo y las variantes agent/viewer siguen requiriendo datos/sesiones de prueba adecuados. Faltan persistencia QA, búsqueda/filtros de comunidad y ROI en UI. No se crearon registros QA, guardaron notas, enviaron mensajes ni publicaron contenidos/anuncios.

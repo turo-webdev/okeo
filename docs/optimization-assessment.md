@@ -261,7 +261,7 @@ El commit posterior que registra esta confirmación modifica documentación, sin
 
 ## Validación autenticada — avance posterior
 
-Sesión existente comprobada en Safari y API autenticada HTTP200. El reintento recuperó la corrida completa: **330 muestras en once casos, 329 exitosas y un fallo en medios**. Los percentiles siguen provisionales por visibilidad mixta y volumen pequeño. El walkthrough continúa pendiente: Safari permite leer pero no operar; el navegador integrado funciona y necesita su propio login. Detalles y tabla de tiempos en [authenticated-validation.md](/Users/turom1/Developer/okeo/docs/authenticated-validation.md); evidencia sin datos de clientes en [authenticated-read-results.recovered.json](/Users/turom1/Developer/okeo/docs/authenticated-read-results.recovered.json). No hubo mutaciones ni nuevos despliegues.
+Sesión existente comprobada en Safari y API autenticada HTTP200. El reintento recuperó la corrida completa: **330 muestras en once casos, 329 exitosas y un fallo en medios**. Los percentiles siguen provisionales por visibilidad mixta y volumen pequeño. El walkthrough continúa parcial: la sesión Owner del navegador integrado ya está activa; el error de hidratación se corrigió en el corte posterior. Persistencia QA, transiciones y latencia controlada siguen pendientes. Detalles y tabla de tiempos en [authenticated-validation.md](/Users/turom1/Developer/okeo/docs/authenticated-validation.md); evidencia sin datos de clientes en [authenticated-read-results.recovered.json](/Users/turom1/Developer/okeo/docs/authenticated-read-results.recovered.json). No hubo mutaciones ni nuevos despliegues.
 
 | Validación posterior | Estado | Beneficio para el usuario / expectativa |
 | --- | --- | --- |
@@ -273,7 +273,11 @@ Sesión existente comprobada en Safari y API autenticada HTTP200. El reintento r
 
 | Hallazgo | Estado | Beneficio / cambio para el usuario |
 | --- | --- | --- |
-| Error 500 al hidratar vistas en el navegador integrado | En validación | Identificadores compartidos `okeo:workspace/...` para abrir Inbox, Pipeline, Contactos, IA y Ajustes sin colisionar con el protocolo `app:` del navegador |
-| Google oculto por la pantalla de acceso anticipado | En validación | Botón Google también disponible en beta; cuenta verificada contra la lista autorizada después del proveedor, incluido el callback OAuth |
+| Error 500 al hidratar vistas en el navegador integrado | ✅ Publicado y recorrido verificado | Identificadores compartidos `okeo:workspace/...` para abrir Inbox, Pipeline, Contactos, IA y Ajustes sin colisionar con el protocolo `app:` del navegador |
+| Google oculto por la pantalla de acceso anticipado | ✅ Publicado; pruebas de autorización y HTML público verificados | Botón Google también disponible en beta; cuenta verificada contra la lista autorizada después del proveedor, incluido el callback OAuth |
 
 La sesión del usuario quedó activa por enlace de correo. El error visual 500 se reprodujo después de renderizar Inbox; la consola señaló `depends()` y se contrastó en el mismo navegador: `app:view:...` arroja Invalid URL, `okeo:workspace/...` se interpreta correctamente. La consulta acotada de logs no recuperó una excepción de servidor para esa recarga. No se trata el error visual como evidencia de un HTTP500 del Worker.
+
+Corrección publicada en `5590b03`, Cloudflare `1a170082-d988-4951-b77b-4c3749eb5d35` al 100 %, 17:24 Ciudad de México. 282 pruebas aprobadas, tipos/Svelte/Worker y build correctos. Health200/9checks, landing200 y login200. La sesión Owner del navegador integrado está activa; Inbox, Pipeline, búsqueda/ficha de Contactos, calendario mes/semana y cambio de periodo, IA y Ajustes cargan. Perfil abierto al cerrar este corte.
+
+**Continúan pendientes:** p50/p95 controlados, guardado QA, roles alternos y las transiciones que agotaron la espera en Content/Ads. Medios e IA cargaron al abrir directamente; eso no demuestra que todas las transiciones estén resueltas. Detalle en `authenticated-validation.md`. La corrección de Google conserva la lista autorizada y se comprobó con pruebas positivas/negativas; no se ejecutó otro login real con Google.
