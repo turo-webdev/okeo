@@ -1,6 +1,6 @@
 # Estado de la fase de optimización
 
-3 de diciembre de 2026. Los bloques acotados del assessment están implementados y validados. Este archivo se actualiza con la publicación confirmada al finalizar.
+3 de diciembre de 2026. Los bloques acotados del assessment están implementados y validados. Publicación confirmada y respaldo en GitHub completados.
 
 ## Resultado
 
@@ -27,8 +27,8 @@ Walkthrough autenticado y p50/p95 con volumen representativo; entrega real de me
 
 ## Publicación
 
-Rama de trabajo `codex/optimization-phase`; checkpoint `f58c8c7` respaldado en GitHub. Producción anterior: `a99a541`, Cloudflare `fbfb4f9a-0f54-44ca-a9d9-13ef03c5d403` al 100 %. Confirmar aquí el commit y versión nuevos tras el deployment.
+Código publicado: `ec78bd8`, integrado en `main` y respaldado también en `origin/codex/optimization-phase`. Cloudflare `b34885ec-9d76-4307-b692-0850fe586496`, tag `ec78bd8`, al 100 % del tráfico, 3 de diciembre a las 13:32:52 Ciudad de México. Health200 con las nueve banderas en true y landing200 verificados después del despliegue. El commit posterior de documentación no cambia ese código.
 
 Publicación autorizada por el usuario: push y `node_modules/.bin/wrangler deploy --keep-vars --tag COMMIT --message 'COMMIT: resumen'`, con artefacto recién construido. Verificar versión activa al 100 %, landing y health200/9flags. No imprimir secretos ni enviar mensajes/campañas de prueba reales.
 
-PostgreSQL temporal local: socket `/private/tmp/okeo-optimization-pg`, puerto55433 sin TCP; bases desechables `postgres` y `okeo_optimization_final`. Detener el servidor al terminar. Los scripts `supabase/tests/optimization-*.sql` son exclusivamente locales y no se ejecutan en Supabase real.
+PostgreSQL temporal local: socket `/private/tmp/okeo-optimization-pg`, puerto55433 sin TCP; bases desechables `postgres` y `okeo_optimization_final`. Servidor detenido y verificado tras las pruebas. Los scripts `supabase/tests/optimization-*.sql` son exclusivamente locales y no se ejecutan en Supabase real.

@@ -4,7 +4,7 @@ Assessment iniciado sobre `430062c` y actualizado el 3 de diciembre de 2026 dura
 
 **Conclusión:** la prioridad es separar las cargas de datos según la acción y la vista, corregir diferencias entre implementaciones de un mismo contrato y después dividir los módulos por responsabilidad. La evidencia disponible no justifica eliminar ninguna tabla completa. DRY aplica a reglas, contratos, consultas y construcción de respuestas; no exige una abstracción común para funcionalidades que solo se parecen.
 
-**Cierre técnico:** los bloques acotados de esta fase están implementados y verificados; la publicación se registra al final. La auditoría SQL está en [optimization-supabase-audit.md](/Users/turom1/Developer/okeo/docs/optimization-supabase-audit.md). La medición de payloads está en [optimization-payload-measurements.json](/Users/turom1/Developer/okeo/docs/optimization-payload-measurements.json). Quedan como validación posterior el walkthrough autenticado y p50/p95 con volumen representativo; las decisiones de retención se documentan sin borrar datos.
+**Cierre técnico:** los bloques acotados de esta fase están implementados y verificados; publicado en Cloudflare como `ec78bd8`, con el 100 % del tráfico; datos de verificación al final. La auditoría SQL está en [optimization-supabase-audit.md](/Users/turom1/Developer/okeo/docs/optimization-supabase-audit.md). La medición de payloads está en [optimization-payload-measurements.json](/Users/turom1/Developer/okeo/docs/optimization-payload-measurements.json). Quedan como validación posterior el walkthrough autenticado y p50/p95 con volumen representativo; las decisiones de retención se documentan sin borrar datos.
 
 ## Seguimiento de ejecución
 
@@ -213,7 +213,7 @@ Validación del checkpoint: tipos/Svelte/Worker sin errores ni advertencias; 251
 
 ## Continuación con Supabase MCP — implementación validada
 
-Acceso confirmado el 3 de diciembre de 2026 al proyecto configurado. Esta sección sustituye las limitaciones de acceso del checkpoint histórico. La auditoría SQL y la validación automatizada están completadas; la confirmación de publicación se añade después de verificar Cloudflare.
+Acceso confirmado el 3 de diciembre de 2026 al proyecto configurado. Esta sección sustituye las limitaciones de acceso del checkpoint histórico. La auditoría SQL, la validación automatizada y la publicación están completadas.
 
 - **Inbox (D01/D10):** lista de 50 elementos por sección, búsqueda en servidor antes de paginar, contexto por hilo, notas/deals por páginas de 50 y conservación de la oportunidad activa. Historial reciente de 40 mensajes y recuperación hacia adelante por cursor, incluso >100 mensajes durante una desconexión. Los contadores globales sí consultan sus tablas; no se descargan los cuerpos de otros streams. Realtime refresca mensajes/contexto afectados, con catch-up y fallback visible/online.
 - **ROI (D03):** una RPC agrega el histórico y el consumo del período vigente sin truncar a 1,000 filas. El panel carga al acercarse al viewport, distingue histórico/período y permite actualizar. La RPC conserva RLS y requiere membresía.
@@ -241,3 +241,20 @@ Verificación intermedia: 273 pruebas en 44 archivos y tipos/Svelte/Worker sin e
 **Validación pendiente deliberada:** walkthrough de UI autenticada, latencia p50/p95 con datos representativos y entrega real de proveedores. La verificación automatizada y el healthcheck no sustituyen esos recorridos; no se enviaron mensajes ni se lanzaron campañas reales para medir.
 
 Verificación final de implementación: **276 pruebas aprobadas en 46 archivos**; chequeo de tipos/Svelte/Worker sin errores ni advertencias en la verificación final. Siete bloques SQL aprobados en PostgreSQL local desechable, incluyendo permisos admin/viewer, aislamiento, rollback, paginación, períodos y leases. El build y los datos de publicación se registran al confirmar el despliegue.
+
+## Publicación confirmada — 3 de diciembre de 2026
+
+- Commit de código **`ec78bd8`**, integrado por fast-forward y respaldado en `origin/main` y `origin/codex/optimization-phase`.
+- Cloudflare **`b34885ec-9d76-4307-b692-0850fe586496`**, tag `ec78bd8`, **100 % del tráfico**, creado a las **13:32:52 Ciudad de México**. Se conservaron variables del dashboard, dominios, tres crons y binding productor/consumidor de la cola.
+- [Healthcheck](https://app.okeo.ai/api/health): **HTTP 200**, `ok=true`, nueve comprobaciones en true. [Landing](https://okeo.ai/): **HTTP 200**, título Okeo. Comprobación de las 13:33:35 Ciudad de México.
+- 276 pruebas / 46 archivos, tipos/Svelte/Worker sin errores ni advertencias, build Cloudflare y siete bloques SQL aprobados. Las cinco vistas privadas nuevas devolvieron HTTP403 sin sesión. PostgreSQL temporal detenido tras las pruebas.
+
+| Métrica reportada por Wrangler | Línea base 430062c | Publicación ec78bd8 |
+| --- | ---: | ---: |
+| Upload Worker | 5,697.06 KiB | 5,730.34 KiB |
+| Upload gzip | 903.94 KiB | 916.17 KiB |
+| Startup reportado | 12 ms | 16 ms |
+
+Son mediciones de dos publicaciones, no una distribución p50/p95 ni tiempos del navegador. La reducción de consultas y bytes de Ads se mide aparte en el cierre de evidencia. Los pasos funcionales del usuario se conservaron; los nuevos controles son paginación, reintento y actualización explícita de ROI.
+
+El commit posterior que registra esta confirmación modifica documentación, sin cambiar el código desplegado.

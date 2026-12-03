@@ -40,3 +40,7 @@ El historial remoto contiene 32 migraciones. Los nombres de las 25 originales co
 | inbox_community_filters | 20261203192416 |
 
 No se cambiaron firmas de webhooks, cuotas, pausas humanas, permisos de buckets ni datos de clientes durante esta limpieza.
+
+## Publicación de la aplicación
+
+La aplicación que usa estas RPCs quedó publicada como `ec78bd8`, versión Cloudflare `b34885ec-9d76-4307-b692-0850fe586496` al 100 % del tráfico. Health y landing200 verificados. La base temporal de pruebas está detenida; las bases locales desechables se conservaron como evidencia reproducible.
