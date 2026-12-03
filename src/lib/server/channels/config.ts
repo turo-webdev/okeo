@@ -1,14 +1,7 @@
 import { env } from '$env/dynamic/private';
 import type { Platform } from '$lib/types/domain';
 
-export function isMockExternalAccountId(externalAccountId?: string | null): boolean {
-	return (
-		!externalAccountId ||
-		externalAccountId.startsWith('acc_mock_') ||
-		externalAccountId.startsWith('acc_ws_') ||
-		externalAccountId.startsWith('acc_ct_')
-	);
-}
+export { isMockExternalAccountId } from '$lib/utils/channel-capabilities';
 
 export const OKEO_CONNECT_BRANDING = {
 	brandName: 'Okeo',

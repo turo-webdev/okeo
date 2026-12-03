@@ -1,7 +1,7 @@
 import { UUID_REGEX } from '$lib/server/ids';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { KnowledgeDocument } from '$lib/types/domain';
-import { generateTextEmbedding } from './client';
+import { getQueryEmbedding } from './query-embeddings';
 
 const BLOCKED_HOSTS = new Set([
 	'localhost',
@@ -343,7 +343,7 @@ export async function searchWorkspaceKnowledge(params: {
 
 	if (admin) {
 		try {
-			const embedding = await generateTextEmbedding(params.query);
+			const embedding = await getQueryEmbedding(params.organizationId, params.query);
 			const { data, error } = await admin.rpc('search_knowledge_hybrid_rpc', {
 				p_org_id: params.organizationId,
 				p_query_text: params.query.slice(0, 500),

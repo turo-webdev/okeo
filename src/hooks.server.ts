@@ -3,6 +3,7 @@ import { env as publicEnv } from '$env/dynamic/public';
 import type { Handle, HandleServerError } from '@sveltejs/kit';
 import { resolveDomainContext, resolveDomainRedirect } from '$lib/server/domains';
 import { getRequestId, logEvent } from '$lib/server/observability';
+import { rotateWorkspaceRevision } from '$lib/server/workspace-revision';
 import type { Database } from '$lib/types/database.types';
 import type { Profile } from '$lib/types/domain';
 
@@ -16,6 +17,7 @@ function computeInitials(name: string): string {
 
 export const handle: Handle = async ({ event, resolve }) => {
 	event.locals.requestId = getRequestId(event.request);
+	rotateWorkspaceRevision(event);
 
 	const domainRedirect = resolveDomainRedirect(event.url, event.request.method, publicEnv);
 	if (domainRedirect) {

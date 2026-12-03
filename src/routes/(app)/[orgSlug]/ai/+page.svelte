@@ -11,7 +11,7 @@
 	import AiEventsPanel from '$lib/components/ai/AiEventsPanel.svelte';
 	import AiPipelineRulesPanel from '$lib/components/ai/AiPipelineRulesPanel.svelte';
 	import AiPreferencesPanel from '$lib/components/ai/AiPreferencesPanel.svelte';
-	import AiRoiDashboardPanel from '$lib/components/ai/AiRoiDashboardPanel.svelte';
+	import AiRoiLazyPanel from '$lib/components/ai/AiRoiLazyPanel.svelte';
 	import AiTestAssistantPanel from '$lib/components/ai/AiTestAssistantPanel.svelte';
 	import { formatEventWindow, getEventStatusBadge } from '$lib/components/ai/events-format';
 	import ModalDialog from '$lib/components/ui/ModalDialog.svelte';
@@ -486,7 +486,7 @@
 				</section>
 
 				<!-- Rendimiento IA & ROI -->
-				<AiRoiDashboardPanel metrics={data.roiMetrics} />
+				<AiRoiLazyPanel orgSlug={data.org.slug} />
 
 				<!-- Automatizaciones Comentario a DM -->
 				<div class="mt-8">

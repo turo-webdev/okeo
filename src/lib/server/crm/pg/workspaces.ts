@@ -71,7 +71,7 @@ import {
 	type DbClient,
 	type Tables
 } from './shared';
-import { pgAddKnowledgeDocument, pgBackfillKnowledgeDocumentEmbeddings } from './ai';
+import { pgAddKnowledgeDocument, pgBackfillKnowledgeDocumentEmbeddings } from './knowledge';
 import { chunkKnowledgeText } from '$lib/server/ai/rag';
 
 export async function pgGetOrganizationBySlug(

@@ -1,4 +1,5 @@
 import { mergeAttributionData } from '$lib/server/ads/attribution';
+import { hasRecordChanges } from '$lib/server/record-changes';
 import { mapWithConcurrency } from '$lib/server/concurrency';
 import type { Database, Json } from '$lib/types/database.types';
 import { pgFindChannelByExternalAccountId } from './channels';
@@ -324,10 +325,11 @@ export async function pgUpsertSyncedContentPosts(
 	}>
 ): Promise<number> {
 	if (posts.length === 0) return 0;
-	const { data: orgChannels } = await supabase
+	const { data: orgChannels, error: channelsError } = await supabase
 		.from('connected_channels')
 		.select('id, external_account_id')
 		.eq('organization_id', organizationId);
+	if (channelsError) throw new Error(channelsError.message);
 	const channelByExtId = new Map<string, string>();
 	for (const ch of orgChannels ?? []) {
 		channelByExtId.set(ch.external_account_id, ch.id);
@@ -337,31 +339,20 @@ export async function pgUpsertSyncedContentPosts(
 		new Map(posts.map((item) => [item.externalPostId, item])).values()
 	);
 	const externalIds = dedupedPosts.map((p) => p.externalPostId);
-	const { data: existingRows } = await supabase
+	const { data: existingRows, error: readError } = await supabase
 		.from('content_posts')
-		.select('id, external_post_id, published_at, channel_ids')
+		.select('id, external_post_id, published_at, channel_ids, title, caption, platform, media_urls, status, scheduled_at, timezone, publish_error')
 		.eq('organization_id', organizationId)
 		.in('external_post_id', externalIds);
 
-	const existingByExt = new Map<
-		string,
-		{ id: string; published_at: string | null; channel_ids: string[] | null }
-	>();
-	for (const row of existingRows ?? []) {
-		if (row.external_post_id) {
-			existingByExt.set(row.external_post_id, {
-				id: row.id,
-				published_at: row.published_at,
-				channel_ids: row.channel_ids
-			});
-		}
-	}
+	if (readError) throw new Error(readError.message);
+	const existingByExt = new Map((existingRows ?? []).filter((row) => row.external_post_id).map((row) => [row.external_post_id!, row]));
 
 	const nowIso = new Date().toISOString();
 	const createdBy = isUuid(userId) ? userId : null;
 	const toInsert: Array<Tables['content_posts']['Insert']> = [];
 	const toUpdate: Array<{
-		existing: { id: string; published_at: string | null; channel_ids: string[] | null };
+		existing: NonNullable<typeof existingRows>[number];
 		item: (typeof dedupedPosts)[number];
 		nextChannelIds: string[];
 	}> = [];
@@ -396,13 +387,13 @@ export async function pgUpsertSyncedContentPosts(
 	}
 
 	if (toInsert.length > 0) {
-		await supabase.from('content_posts').insert(toInsert);
+		const { error } = await supabase.from('content_posts').insert(toInsert);
+		if (error) throw new Error(error.message);
 	}
 
-	await mapWithConcurrency(toUpdate, 8, async ({ existing, item, nextChannelIds }) => {
-		await supabase
-			.from('content_posts')
-			.update({
+	let written = toInsert.length;
+	await mapWithConcurrency(toUpdate, 4, async ({ existing, item, nextChannelIds }) => {
+		const patch = {
 				title: item.title,
 				caption: item.content,
 				platform: item.platform,
@@ -415,13 +406,15 @@ export async function pgUpsertSyncedContentPosts(
 				...(nextChannelIds.length > 0 && (!existing.channel_ids || existing.channel_ids.length === 0)
 					? { channel_ids: nextChannelIds }
 					: {}),
-				updated_at: nowIso
-			})
-			.eq('id', existing.id)
-			.eq('organization_id', organizationId);
+			};
+		if (!hasRecordChanges(existing, patch)) return;
+		const { error } = await supabase.from('content_posts').update({ ...patch, updated_at: nowIso })
+			.eq('id', existing.id).eq('organization_id', organizationId);
+		if (error) throw new Error(error.message);
+		written += 1;
 	});
 
-	return toInsert.length + toUpdate.length;
+	return written;
 }
 
 export async function pgUpsertSyncedAdCampaigns(
@@ -445,28 +438,20 @@ export async function pgUpsertSyncedAdCampaigns(
 		new Map(campaigns.map((item) => [item.externalCampaignId, item])).values()
 	);
 	const externalIds = dedupedCampaigns.map((c) => c.externalCampaignId);
-	const { data: existingRows } = await supabase
+	const { data: existingRows, error: readError } = await supabase
 		.from('ad_campaigns')
-		.select('id, external_campaign_id, metrics, daily_budget_cents')
+		.select('id, external_campaign_id, metrics, daily_budget_cents, name, status, external_ad_account_id, external_account_id')
 		.eq('organization_id', organizationId)
 		.in('external_campaign_id', externalIds);
 
-	const existingByExt = new Map<string, { id: string; metrics: Json; daily_budget_cents: number }>();
-	for (const row of existingRows ?? []) {
-		if (row.external_campaign_id) {
-			existingByExt.set(row.external_campaign_id, {
-				id: row.id,
-				metrics: row.metrics,
-				daily_budget_cents: row.daily_budget_cents
-			});
-		}
-	}
+	if (readError) throw new Error(readError.message);
+	const existingByExt = new Map((existingRows ?? []).filter((row) => row.external_campaign_id).map((row) => [row.external_campaign_id!, row]));
 
 	const nowIso = new Date().toISOString();
 	const createdBy = isUuid(userId) ? userId : null;
 	const toInsert: Array<Tables['ad_campaigns']['Insert']> = [];
 	const toUpdate: Array<{
-		existing: { id: string; metrics: Json; daily_budget_cents: number };
+		existing: NonNullable<typeof existingRows>[number];
 		item: (typeof dedupedCampaigns)[number];
 	}> = [];
 
@@ -499,32 +484,34 @@ export async function pgUpsertSyncedAdCampaigns(
 	}
 
 	if (toInsert.length > 0) {
-		await supabase.from('ad_campaigns').insert(toInsert);
+		const { error } = await supabase.from('ad_campaigns').insert(toInsert);
+		if (error) throw new Error(error.message);
 	}
 
-	await mapWithConcurrency(toUpdate, 8, async ({ existing, item }) => {
+	let written = toInsert.length;
+	await mapWithConcurrency(toUpdate, 4, async ({ existing, item }) => {
 		const prevMetrics =
 			typeof existing.metrics === 'object' &&
 			existing.metrics !== null &&
 			!Array.isArray(existing.metrics)
 				? (existing.metrics as Record<string, unknown>)
 				: {};
-		await supabase
-			.from('ad_campaigns')
-			.update({
+		const patch = {
 				name: item.name,
 				status: item.status,
 				...(item.dailyBudgetCents > 0 ? { daily_budget_cents: item.dailyBudgetCents } : {}),
 				...(item.adAccountId ? { external_ad_account_id: item.adAccountId } : {}),
 				external_account_id: item.externalAccountId,
 				metrics: { ...prevMetrics, ...item.metrics } as unknown as NonNullable<Json>,
-				updated_at: nowIso
-			})
-			.eq('id', existing.id)
-			.eq('organization_id', organizationId);
+			};
+		if (!hasRecordChanges(existing, patch)) return;
+		const { error } = await supabase.from('ad_campaigns').update({ ...patch, updated_at: nowIso })
+			.eq('id', existing.id).eq('organization_id', organizationId);
+		if (error) throw new Error(error.message);
+		written += 1;
 	});
 
-	return toInsert.length + toUpdate.length;
+	return written;
 }
 
 export async function pgUpdateContentPostByExternalId(params: {

@@ -11,6 +11,7 @@ import {
 	mirrorExternalMediaToPrivateStorage
 } from '$lib/server/storage';
 import { logEvent } from '$lib/server/observability';
+import { timeProcessorDeps } from './processor-timing';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import type { Database, Json } from '$lib/types/database.types';
 import type {
@@ -857,7 +858,7 @@ export async function processAiDebounceJob(
 	overrides?: Partial<AiProcessorDeps>,
 	options?: { platform?: App.Platform }
 ): Promise<AiJobResult> {
-	const deps: AiProcessorDeps = { ...createDefaultProcessorDeps(options?.platform), ...overrides };
+	const deps = timeProcessorDeps({ ...createDefaultProcessorDeps(options?.platform), ...overrides }, job);
 
 	const lease = await deps.acquireLease(
 		job.organizationId,

@@ -2,15 +2,13 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { z } from 'zod';
 import {
-	assertApiOrgMember,
 	NO_STORE_HEADERS,
-	parseValidatedBody,
-	requireApiSession
+	requireOrgApiRequest
 } from '$lib/server/auth';
 import { generateAdCopyWithReach } from '$lib/server/ai/client';
 import { searchWorkspaceKnowledge } from '$lib/server/ai/rag';
 import { consumeAiQuota, recordAiUsageLedger } from '$lib/server/ai/usage';
-import { getAiPageData, getInboxPageData } from '$lib/server/crm/repository';
+import { getAiGenerationContext } from '$lib/server/crm/ai-context';
 
 const adsCopySchema = z.object({
 	organizationId: z.string().min(1),
@@ -20,9 +18,7 @@ const adsCopySchema = z.object({
 });
 
 export const POST: RequestHandler = async (event) => {
-	const user = await requireApiSession(event);
-	const body = await parseValidatedBody(event.request, adsCopySchema);
-	const { org } = await assertApiOrgMember(event, body.organizationId, user.id, 'agent');
+	const { body, membership: { org } } = await requireOrgApiRequest(event, adsCopySchema, 'agent');
 
 	const quota = await consumeAiQuota({
 		organizationId: org.id,
@@ -41,10 +37,7 @@ export const POST: RequestHandler = async (event) => {
 		);
 	}
 
-	const [aiData, inboxData] = await Promise.all([
-		getAiPageData(org.id, event.locals),
-		getInboxPageData(org.id, event.locals)
-	]);
+	const aiData = await getAiGenerationContext(org.id, event.locals, { events: true, audience: true });
 
 	const hasReadyDocs = (aiData?.knowledgeDocuments ?? []).some((d) => d.status === 'ready');
 	const kbHits = hasReadyDocs
@@ -56,7 +49,7 @@ export const POST: RequestHandler = async (event) => {
 			})
 		: [];
 
-	const recentQuestions = (inboxData?.comments ?? [])
+	const recentQuestions = (aiData.comments ?? [])
 		.filter((c) => c.body.trim().length >= 6)
 		.slice(0, 5)
 		.map((c) => c.body.trim().slice(0, 140));

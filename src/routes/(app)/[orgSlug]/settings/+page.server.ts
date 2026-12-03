@@ -229,6 +229,9 @@ export const actions: Actions = {
 			{ actionName: 'resolveRoleRequest', fallbackError: 'Solicitud inválida' }
 		);
 		if (!parsed.ok) return parsed.failure;
+		if (locals.authMode === 'supabase') {
+			return fail(501, { action: 'resolveRoleRequest', error: 'Las solicitudes todavía no están disponibles. Cambia el rol directamente desde Equipo.' });
+		}
 		await resolveRoleChangeRequest(org.id, parsed.data.requestId, parsed.data.approve, locals);
 		return { ok: true, action: 'resolveRoleRequest' };
 	}

@@ -60,66 +60,14 @@ import {
 	type TimelineEvent,
 	type TrackingSiteMode
 } from '$lib/types/domain';
-import type * as MemModule from './memory';
 import { extractOrgPublicId } from './org-slug';
 import * as pg from './postgres';
 
 export { hashTokenSha256, isUuid } from './postgres';
 
-export interface RepoContext {
-	supabase?: SupabaseClient<Database> | null;
-	authMode?: 'supabase' | 'none';
-	requestCache?: Map<string, Promise<unknown>>;
-	safeGetAuth?: () => Promise<{
-		userId: string;
-		email: string;
-		authMode: 'supabase' | 'none';
-	}>;
-}
-
-function memoizeRequest<T>(
-	ctx: RepoContext | undefined,
-	key: string,
-	loader: () => Promise<T>
-): Promise<T> {
-	const cache = ctx?.requestCache;
-	if (!cache) return loader();
-	const hit = cache.get(key) as Promise<T> | undefined;
-	if (hit) return hit;
-	const promise = loader().catch((err) => {
-		cache.delete(key);
-		throw err;
-	});
-	cache.set(key, promise);
-	return promise;
-}
-
-function usePgContext(
-	ctx?: RepoContext
-): ctx is { supabase: SupabaseClient<Database>; authMode: 'supabase' } {
-	return ctx?.authMode === 'supabase' && Boolean(ctx.supabase);
-}
-
-function resolveDbForOrg(organizationId: string, ctx?: RepoContext): SupabaseClient<Database> | null {
-	if (usePgContext(ctx)) return ctx.supabase;
-	if (pg.isUuid(organizationId) && isSupabaseAdminConfigured()) {
-		return getSupabaseAdminClient();
-	}
-	return null;
-}
-
-let testMemoryBackend: typeof MemModule | null = null;
-
-export function registerTestMemoryBackend(backend: typeof MemModule | null): void {
-	testMemoryBackend = backend;
-}
-
-function requireMem(): typeof MemModule {
-	if (!testMemoryBackend) {
-		throw new Error('Base de datos Supabase requerida en este entorno.');
-	}
-	return testMemoryBackend;
-}
+import { memoizeRequest, requireMem, resolveDbForOrg, usePgContext, type RepoContext } from './context';
+export { registerTestMemoryBackend } from './context';
+export type { RepoContext } from './context';
 
 export async function getOrganizationBySlug(
 	slug: string,
@@ -409,12 +357,7 @@ export async function getAiPageData(organizationId: string, ctx?: RepoContext) {
 		events: snapshot.workspaceEvents,
 		channels: snapshot.channels,
 		commentAutomations: snapshot.commentAutomations,
-		roiMetrics: computeAiRoiMetrics({
-			conversations: snapshot.conversations,
-			deals: snapshot.deals,
-			stages: snapshot.stages,
-			currency: snapshot.org.currency
-		})
+		roiMetrics: undefined
 	};
 }
 
@@ -753,12 +696,13 @@ export async function sendManualMessage(
 		status?: 'delivered' | 'failed';
 		errorCode?: string | null;
 		errorDetail?: string | null;
+		preparedConversation?: Pick<Conversation, 'id' | 'organization_id' | 'channel_id'>;
 	},
 	ctx?: RepoContext
 ): Promise<Message> {
 	const db = resolveDbForOrg(params.organizationId, ctx);
 	if (db) {
-		return pg.pgSendManualMessage(db, params);
+		return pg.pgSendManualMessage(db, params, ctx?.sessionUser?.id === params.userId ? ctx.sessionUser.full_name : undefined);
 	}
 	return requireMem().sendManualMessage(params);
 }
@@ -1200,17 +1144,7 @@ export async function createRoleChangeRequest(
 	ctx?: RepoContext
 ): Promise<RoleChangeRequest> {
 	if (usePgContext(ctx)) {
-		return {
-			id: `rcr_${Date.now()}`,
-			organization_id: params.organizationId,
-			user_id: params.userId,
-			user_name: 'Miembro',
-			user_email: '',
-			current_role: 'viewer',
-			requested_role: params.requestedRole,
-			status: 'pending',
-			created_at: new Date().toISOString()
-		};
+		throw new Error('Las solicitudes de acceso no están disponibles. Pide a un administrador que cambie tu rol en Ajustes → Equipo.');
 	}
 	return requireMem().createRoleChangeRequest(params);
 }
@@ -1221,7 +1155,7 @@ export async function resolveRoleChangeRequest(
 	approve: boolean,
 	ctx?: RepoContext
 ): Promise<void> {
-	if (usePgContext(ctx)) return;
+	if (usePgContext(ctx)) throw new Error('Las solicitudes de acceso no están disponibles. Cambia el rol desde Ajustes → Equipo.');
 	return requireMem().resolveRoleChangeRequest(organizationId, requestId, approve);
 }
 

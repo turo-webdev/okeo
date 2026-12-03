@@ -1,6 +1,6 @@
 import { fail } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
-import { isMockExternalAccountId } from '$lib/server/channels/config';
+import { isLiveSocialChannel } from '$lib/utils/channel-capabilities';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
 import { materializeContentMediaUrlsForExternal } from '$lib/server/content-media';
 import { requireMemberForAction } from '$lib/server/crm/actions';
@@ -24,24 +24,6 @@ import {
 	deleteMediaAssetSchema,
 	updateContentPostSchema
 } from '$lib/validation/schemas';
-
-const LIVE_CONTENT_PLATFORMS = new Set<ContentPlatform>([
-	'instagram',
-	'facebook',
-	'tiktok',
-	'youtube',
-	'linkedin',
-	'googlebusiness'
-]);
-
-function isLiveSocialChannel(channel: ConnectedChannel): boolean {
-	return (
-		channel.status === 'active' &&
-		LIVE_CONTENT_PLATFORMS.has(channel.platform as ContentPlatform) &&
-		channel.platform !== 'whatsapp' &&
-		!isMockExternalAccountId(channel.external_account_id)
-	);
-}
 
 function resolveSocialChannelForPost(
 	channels: ConnectedChannel[],

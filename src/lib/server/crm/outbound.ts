@@ -134,7 +134,8 @@ export async function deliverManualMessage(
 			body: params.body,
 			attachments: params.attachment ? [params.attachment] : [],
 			retryMessageId: params.retryMessageId,
-			externalMessageId
+			externalMessageId,
+			preparedConversation: conv
 		},
 		locals
 	);
@@ -213,7 +214,8 @@ export async function deliverWhatsAppTemplateMessage(
 			userId: params.userId,
 			body: storedBody,
 			attachments: [],
-			externalMessageId
+			externalMessageId,
+			preparedConversation: conv
 		},
 		locals
 	);

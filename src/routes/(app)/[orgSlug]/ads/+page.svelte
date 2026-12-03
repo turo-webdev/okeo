@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { ADS_CHANNEL_PLATFORMS } from '$lib/utils/channel-capabilities';
 	import { enhance } from '$app/forms';
 	import { invalidate } from '$app/navigation';
 	import { page } from '$app/state';
@@ -55,11 +56,7 @@
 			: data.channels.filter(
 					(c) =>
 						c.status === 'active' &&
-						(c.platform === 'metaads' ||
-							c.platform === 'googleads' ||
-							c.platform === 'tiktokads' ||
-							c.platform === 'instagram' ||
-							c.platform === 'facebook')
+						ADS_CHANNEL_PLATFORMS.has(c.platform)
 				)
 	);
 	let sortedStages = $derived(

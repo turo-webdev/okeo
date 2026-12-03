@@ -2,7 +2,7 @@
 	import BrandLogo from '$lib/components/shared/BrandLogo.svelte';
 	import RecoveryBanner from '$lib/components/shared/RecoveryBanner.svelte';
 	import WorkspaceShell from '$lib/components/shared/WorkspaceShell.svelte';
-	import { clearWorkspaceCache, warmWorkspaceCache } from '$lib/client/workspace-cache';
+	import { clearWorkspaceCache } from '$lib/client/workspace-cache';
 	import { Lock } from 'lucide-svelte';
 
 	let { data, children } = $props();
@@ -10,41 +10,15 @@
 	let bannerDismissed = $state(false);
 	let isOffline = $state(false);
 	let lastAuthIdentity = '';
-	let lastWarmedKey = '';
 
 	$effect(() => {
 		if (typeof window === 'undefined') return;
 		const identity = `${data.user.id}:${data.accessDenied ? '' : data.effectiveRole}`;
 		if (lastAuthIdentity && lastAuthIdentity !== identity) {
 			clearWorkspaceCache();
-			lastWarmedKey = '';
 		}
 		lastAuthIdentity = identity;
 
-		if (data.accessDenied) return;
-		const warmKey = `${data.user.id}:${data.org.slug}:${data.loadNonce}`;
-		if (warmKey === lastWarmedKey) return;
-
-		const userId = data.user.id;
-		const orgSlug = data.org.slug;
-		const loadNonce = data.loadNonce;
-		const runWarmup = () => {
-			if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-			lastWarmedKey = warmKey;
-			void warmWorkspaceCache(userId, orgSlug, loadNonce);
-		};
-
-		type IdleWindow = Window & {
-			requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-			cancelIdleCallback?: (id: number) => void;
-		};
-		const win = window as IdleWindow;
-		if (typeof win.requestIdleCallback === 'function') {
-			const idleId = win.requestIdleCallback(runWarmup, { timeout: 4000 });
-			return () => win.cancelIdleCallback?.(idleId);
-		}
-		const timer = window.setTimeout(runWarmup, 2500);
-		return () => window.clearTimeout(timer);
 	});
 
 	$effect(() => {

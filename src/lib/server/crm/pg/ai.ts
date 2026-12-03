@@ -1,14 +1,4 @@
 import { computeAiRoiMetrics } from '$lib/server/ai/roi';
-import { GEMINI_EMBEDDING_MODEL, generateTextEmbedding } from '$lib/server/ai/client';
-import {
-	ingestKnowledgeSource,
-	reingestKnowledgeFileOrUrl,
-	type KnowledgeUploadedFile
-} from '$lib/server/ai/knowledge-ingest';
-import { chunkKnowledgeText, formatPgVector, validateSafeExternalUrl } from '$lib/server/ai/rag';
-import { recordAiUsageLedger } from '$lib/server/ai/usage';
-import { TRIAL_KB_DOCUMENT_LIMIT } from '$lib/server/billing/plans';
-import { deletePrivateStorageFile } from '$lib/server/storage';
 import type { Database, Json } from '$lib/types/database.types';
 import {
 	DEFAULT_DM_REPLY_VARIATIONS,
@@ -47,19 +37,14 @@ export async function pgGetAiPageData(
 	demoEmail: string
 ) {
 	const [
-		orgRes,
 		aiRes,
 		kbRes,
 		stagesRes,
 		demoContactRes,
 		eventsRes,
 		channelsRes,
-		commentAutomations,
-		convsRes,
-		dealsRes,
-		usageLedgerRes
+		commentAutomations
 	] = await Promise.all([
-		supabase.from('organizations').select('currency').eq('id', organizationId).maybeSingle(),
 		supabase.from('ai_settings').select('*').eq('organization_id', organizationId).maybeSingle(),
 		supabase
 			.from('knowledge_documents')
@@ -87,24 +72,7 @@ export async function pgGetAiPageData(
 			.select('*')
 			.eq('organization_id', organizationId)
 			.order('created_at', { ascending: true }),
-		pgListCommentAutomations(supabase, organizationId),
-		supabase
-			.from('conversations')
-			.select(
-				'id, contact_id, ai_reply_count, ai_paused, ai_pause_source, ai_handoff_reason, followup_sent_at, followup_count, last_inbound_at, origin_type'
-			)
-			.eq('organization_id', organizationId),
-		supabase
-			.from('deals')
-			.select('id, contact_id, conversation_id, stage_id, value_cents')
-			.eq('organization_id', organizationId),
-		supabase
-			.from('ai_usage_ledger')
-			.select('agent_role, billable_units')
-			.eq('organization_id', organizationId)
-			.gt('billable_units', 0)
-			.order('created_at', { ascending: false })
-			.limit(1000)
+		pgListCommentAutomations(supabase, organizationId)
 	]);
 
 	const allStages = (stagesRes.data ?? []).map(mapStage);
@@ -134,33 +102,6 @@ export async function pgGetAiPageData(
 				}
 			: null;
 
-	const usageByAgent = { kindred: 0, pebble: 0, nook: 0, reach: 0 };
-	for (const row of usageLedgerRes.data ?? []) {
-		const units = Math.max(0, Number(row.billable_units ?? 0) || 0);
-		if (row.agent_role === 'pebble') usageByAgent.pebble += units;
-		else if (row.agent_role === 'nook') usageByAgent.nook += units;
-		else if (row.agent_role === 'reach') usageByAgent.reach += units;
-		else usageByAgent.kindred += units;
-	}
-
-	const roiMetrics = computeAiRoiMetrics({
-		conversations: (convsRes.data ?? []).map((c) => ({
-			id: c.id,
-			contact_id: c.contact_id,
-			ai_reply_count: c.ai_reply_count,
-			ai_paused: c.ai_paused,
-			ai_pause_source: (c.ai_pause_source as Parameters<typeof computeAiRoiMetrics>[0]['conversations'][number]['ai_pause_source']) ?? null,
-			ai_handoff_reason: c.ai_handoff_reason,
-			followup_sent_at: c.followup_sent_at ?? null,
-			followup_count: c.followup_count ?? 0,
-			last_inbound_at: c.last_inbound_at,
-			origin_type: (c.origin_type as Parameters<typeof computeAiRoiMetrics>[0]['conversations'][number]['origin_type']) ?? 'direct'
-		})),
-		deals: dealsRes.data ?? [],
-		stages: allStages,
-		currency: orgRes.data?.currency || 'MXN',
-		usageByAgent
-	});
 
 	return {
 		aiSettings: aiRes.data ? mapAiSettings(aiRes.data) : null,
@@ -170,7 +111,7 @@ export async function pgGetAiPageData(
 		events: (eventsRes.data ?? []).map(mapWorkspaceEvent),
 		channels: (channelsRes.data ?? []).map(mapChannel),
 		commentAutomations,
-		roiMetrics
+		roiMetrics: undefined
 	};
 }
 
@@ -470,340 +411,6 @@ export async function pgUpdatePipelineQualificationRules(
 		.eq('is_terminal', false)
 		.order('position', { ascending: true });
 	return (data ?? []).map(mapStage);
-}
-
-async function syncKnowledgeChunksWithEmbeddings(
-	supabase: DbClient,
-	organizationId: string,
-	documentId: string,
-	content: string
-): Promise<void> {
-	const chunks = chunkKnowledgeText(content, 1200, 150);
-	if (chunks.length === 0) return;
-
-	const MAX_EMBED_CHUNKS = 12;
-	const embeddingResults = await Promise.all(
-		chunks.slice(0, MAX_EMBED_CHUNKS).map((chunk) => generateTextEmbedding(chunk))
-	);
-
-	let totalEmbedTokens = 0;
-	const rows = chunks.map((chunk, idx) => {
-		const emb = idx < embeddingResults.length ? embeddingResults[idx] : null;
-		if (emb) totalEmbedTokens += emb.inputTokens;
-		return {
-			organization_id: organizationId,
-			document_id: documentId,
-			content: chunk,
-			embedding: emb ? formatPgVector(emb.values) : null
-		};
-	});
-
-	const { error: insChunkErr } = await supabase.from('knowledge_chunks').insert(rows);
-	if (insChunkErr) throw new Error(insChunkErr.message);
-
-	if (totalEmbedTokens > 0) {
-		await recordAiUsageLedger({
-			organizationId,
-			action: 'embed',
-			billableUnits: 0,
-			model: GEMINI_EMBEDDING_MODEL,
-			inputTokens: totalEmbedTokens,
-			outputTokens: 0
-		});
-	}
-}
-
-export async function pgBackfillKnowledgeDocumentEmbeddings(
-	supabase: DbClient,
-	organizationId: string,
-	documentId: string,
-	content: string
-): Promise<void> {
-	try {
-		const { data: existingChunks, error: fetchErr } = await supabase
-			.from('knowledge_chunks')
-			.select('id, content')
-			.eq('organization_id', organizationId)
-			.eq('document_id', documentId)
-			.order('id', { ascending: true });
-
-		if (fetchErr) return;
-
-		if (!existingChunks || existingChunks.length === 0) {
-			await syncKnowledgeChunksWithEmbeddings(supabase, organizationId, documentId, content);
-			return;
-		}
-
-		const targetChunks = existingChunks.slice(0, 12);
-		const embeddingResults = await Promise.all(
-			targetChunks.map((chunk) => generateTextEmbedding(chunk.content))
-		);
-
-		let totalEmbedTokens = 0;
-		const updates: Array<Promise<unknown>> = [];
-		for (let i = 0; i < targetChunks.length; i++) {
-			const emb = embeddingResults[i];
-			if (!emb) continue;
-			totalEmbedTokens += emb.inputTokens;
-			updates.push(
-				Promise.resolve(
-					supabase
-						.from('knowledge_chunks')
-						.update({ embedding: formatPgVector(emb.values) })
-						.eq('id', targetChunks[i].id)
-						.eq('organization_id', organizationId)
-				)
-			);
-		}
-		if (updates.length > 0) {
-			await Promise.all(updates);
-		}
-		if (totalEmbedTokens > 0) {
-			await recordAiUsageLedger({
-				organizationId,
-				action: 'embed',
-				billableUnits: 0,
-				model: GEMINI_EMBEDDING_MODEL,
-				inputTokens: totalEmbedTokens,
-				outputTokens: 0
-			});
-		}
-	} catch (err) {
-		console.warn(
-			'[pgBackfillKnowledgeDocumentEmbeddings] Continuando solo con FTS:',
-			err instanceof Error ? err.message : err
-		);
-	}
-}
-
-export async function pgAddKnowledgeDocument(
-	supabase: DbClient,
-	params: {
-		organizationId: string;
-		sourceType: 'faq' | 'text' | 'file' | 'url';
-		title: string;
-		question: string;
-		answer: string;
-		content: string;
-		url: string;
-		file?: KnowledgeUploadedFile | null;
-	}
-): Promise<KnowledgeDocument> {
-	const [orgLimitRes, docCountRes] = await Promise.all([
-		supabase
-			.from('organizations')
-			.select('kb_document_limit')
-			.eq('id', params.organizationId)
-			.maybeSingle(),
-		supabase
-			.from('knowledge_documents')
-			.select('id', { count: 'exact', head: true })
-			.eq('organization_id', params.organizationId)
-	]);
-
-	const kbLimit = orgLimitRes.data?.kb_document_limit ?? TRIAL_KB_DOCUMENT_LIMIT;
-	const existingCount = docCountRes.count ?? 0;
-	if (existingCount >= kbLimit) {
-		throw new Error(
-			`Alcanzaste el límite de ${kbLimit} fuentes en tu Base de Conocimiento para tu plan actual.`
-		);
-	}
-
-	const ingested = await ingestKnowledgeSource({
-		organizationId: params.organizationId,
-		sourceType: params.sourceType,
-		title: params.title,
-		question: params.question,
-		answer: params.answer,
-		content: params.content,
-		url: params.url,
-		file: params.file
-	});
-
-	const { data: docRow, error } = await supabase
-		.from('knowledge_documents')
-		.insert({
-			organization_id: params.organizationId,
-			title: ingested.title,
-			subtitle: ingested.subtitle,
-			source_type: params.sourceType,
-			source_url: ingested.sourceUrl,
-			storage_path: ingested.storagePath,
-			content_preview: ingested.contentPreview,
-			embedding_model: GEMINI_EMBEDDING_MODEL,
-			status: 'ready'
-		})
-		.select('*')
-		.single();
-	if (error || !docRow) throw new Error(error?.message ?? 'No se pudo guardar el documento');
-
-	if (ingested.fullText) {
-		await syncKnowledgeChunksWithEmbeddings(
-			supabase,
-			params.organizationId,
-			docRow.id,
-			ingested.fullText
-		);
-	}
-
-	return mapKnowledgeDoc(docRow);
-}
-
-export async function pgUpdateKnowledgeDocument(
-	supabase: DbClient,
-	params: {
-		organizationId: string;
-		documentId: string;
-		title: string;
-		content: string;
-		url?: string;
-	}
-): Promise<KnowledgeDocument> {
-	if (!isUuid(params.documentId)) throw new Error('Fuente no encontrada');
-
-	const { data: existing, error: fetchErr } = await supabase
-		.from('knowledge_documents')
-		.select('*')
-		.eq('id', params.documentId)
-		.eq('organization_id', params.organizationId)
-		.maybeSingle();
-	if (fetchErr || !existing) throw new Error(fetchErr?.message ?? 'Fuente no encontrada');
-
-	const trimmedTitle = params.title.trim();
-	const trimmedContent = params.content.trim();
-	let sourceUrl = existing.source_url;
-
-	if (existing.source_type === 'url' && params.url !== undefined) {
-		const rawUrl = params.url.trim();
-		if (!rawUrl) throw new Error('Ingresa una URL pública válida');
-		const check = validateSafeExternalUrl(rawUrl);
-		if (!check.ok) throw new Error(check.reason);
-		sourceUrl = check.url.toString();
-	}
-
-	const { data: updatedRow, error: updateErr } = await supabase
-		.from('knowledge_documents')
-		.update({
-			title: trimmedTitle,
-			content_preview: trimmedContent,
-			source_url: sourceUrl,
-			status: 'ready',
-			error_detail: null
-		})
-		.eq('id', params.documentId)
-		.eq('organization_id', params.organizationId)
-		.select('*')
-		.single();
-	if (updateErr || !updatedRow) {
-		throw new Error(updateErr?.message ?? 'No se pudo actualizar la fuente');
-	}
-
-	const { error: delChunksErr } = await supabase
-		.from('knowledge_chunks')
-		.delete()
-		.eq('organization_id', params.organizationId)
-		.eq('document_id', params.documentId);
-	if (delChunksErr) throw new Error(delChunksErr.message);
-
-	await syncKnowledgeChunksWithEmbeddings(
-		supabase,
-		params.organizationId,
-		params.documentId,
-		trimmedContent
-	);
-
-	return mapKnowledgeDoc(updatedRow);
-}
-
-export async function pgDeleteKnowledgeDocument(
-	supabase: DbClient,
-	organizationId: string,
-	documentId: string
-): Promise<{ deletedId: string }> {
-	if (!isUuid(documentId)) throw new Error('Fuente no encontrada');
-
-	const { data, error } = await supabase
-		.from('knowledge_documents')
-		.delete()
-		.eq('id', documentId)
-		.eq('organization_id', organizationId)
-		.select('id, storage_path')
-		.maybeSingle();
-	if (error) throw new Error(error.message);
-	if (!data) throw new Error('Fuente no encontrada');
-
-	if (data.storage_path) {
-		await deletePrivateStorageFile(organizationId, data.storage_path, 'knowledge-files');
-	}
-
-	return { deletedId: data.id };
-}
-
-export async function pgRetryKnowledgeDocument(
-	supabase: DbClient,
-	organizationId: string,
-	documentId: string
-): Promise<KnowledgeDocument> {
-	if (!isUuid(documentId)) throw new Error('Fuente no encontrada');
-
-	const { data: existing, error: fetchErr } = await supabase
-		.from('knowledge_documents')
-		.select('*')
-		.eq('id', documentId)
-		.eq('organization_id', organizationId)
-		.maybeSingle();
-	if (fetchErr || !existing) throw new Error(fetchErr?.message ?? 'Fuente no encontrada');
-
-	try {
-		const reingested = await reingestKnowledgeFileOrUrl({
-			organizationId,
-			sourceType: existing.source_type as KnowledgeDocument['source_type'],
-			sourceUrl: existing.source_url,
-			storagePath: existing.storage_path,
-			title: existing.title,
-			existingContent: existing.content_preview
-		});
-
-		const { data: updatedRow, error: updateErr } = await supabase
-			.from('knowledge_documents')
-			.update({
-				content_preview: reingested.contentPreview,
-				embedding_model: reingested.embeddingModel,
-				status: 'ready',
-				error_detail: null
-			})
-			.eq('id', documentId)
-			.eq('organization_id', organizationId)
-			.select('*')
-			.single();
-		if (updateErr || !updatedRow) {
-			throw new Error(updateErr?.message ?? 'No se pudo actualizar la fuente');
-		}
-
-		const { error: delChunksErr } = await supabase
-			.from('knowledge_chunks')
-			.delete()
-			.eq('organization_id', organizationId)
-			.eq('document_id', documentId);
-		if (delChunksErr) throw new Error(delChunksErr.message);
-
-		await syncKnowledgeChunksWithEmbeddings(
-			supabase,
-			organizationId,
-			documentId,
-			reingested.fullText
-		);
-
-		return mapKnowledgeDoc(updatedRow);
-	} catch (err) {
-		const detail = err instanceof Error ? err.message : 'Error al reintentar indexación';
-		await supabase
-			.from('knowledge_documents')
-			.update({ status: 'error', error_detail: detail.slice(0, 300) })
-			.eq('id', documentId)
-			.eq('organization_id', organizationId);
-		throw err instanceof Error ? err : new Error(detail);
-	}
 }
 
 async function ensurePgDemoLeadRecords(

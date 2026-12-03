@@ -2,16 +2,14 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { z } from 'zod';
 import {
-	assertApiOrgMember,
 	NO_STORE_HEADERS,
-	parseValidatedBody,
-	requireApiSession
+	requireOrgApiRequest
 } from '$lib/server/auth';
 import { generateCommentCommunityTurn } from '$lib/server/ai/client';
 import { decideCommentExecution } from '$lib/server/ai/community';
 import { searchWorkspaceKnowledge } from '$lib/server/ai/rag';
 import { consumeAiQuota, recordAiUsageLedger } from '$lib/server/ai/usage';
-import { getAiPageData, getInboxPageData } from '$lib/server/crm/repository';
+import { getAiGenerationContext, getCommentGenerationTarget } from '$lib/server/crm/ai-context';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 import { isUuid } from '$lib/server/ids';
 import { DEFAULT_DM_REPLY_VARIATIONS } from '$lib/types/domain';
@@ -22,15 +20,10 @@ const suggestCommentSchema = z.object({
 });
 
 export const POST: RequestHandler = async (event) => {
-	const user = await requireApiSession(event);
-	const body = await parseValidatedBody(event.request, suggestCommentSchema);
-	const { org } = await assertApiOrgMember(event, body.organizationId, user.id, 'agent');
+	const { body, membership: { org } } = await requireOrgApiRequest(event, suggestCommentSchema, 'agent');
 
-	const [inboxData, aiData] = await Promise.all([
-		getInboxPageData(org.id, event.locals),
-		getAiPageData(org.id, event.locals)
-	]);
-	const comment = inboxData?.comments.find((c) => c.id === body.commentId);
+	const [target, aiData] = await Promise.all([getCommentGenerationTarget(org.id, body.commentId, event.locals), getAiGenerationContext(org.id, event.locals)]);
+	const { comment } = target;
 	if (!comment) {
 		return json({ error: 'Comentario no encontrado' }, { status: 404, headers: NO_STORE_HEADERS });
 	}
@@ -52,9 +45,7 @@ export const POST: RequestHandler = async (event) => {
 		);
 	}
 
-	const linkedPost = comment.post_id
-		? inboxData?.posts.find((p) => p.id === comment.post_id)
-		: null;
+	const linkedPost = target.post;
 	const postCaption = linkedPost ? `${linkedPost.title}: ${linkedPost.caption}`.trim() : null;
 
 	const hasReadyDocs = (aiData?.knowledgeDocuments ?? []).some((d) => d.status === 'ready');

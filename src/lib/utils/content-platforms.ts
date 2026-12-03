@@ -1,3 +1,4 @@
+import { ORGANIC_PUBLISH_PLATFORMS } from './channel-capabilities';
 import { CONTENT_PLATFORM_OPTIONS } from '$lib/constants/channels';
 import type { ConnectedChannel, ContentPlatform, ContentPost } from '$lib/types/domain';
 
@@ -10,7 +11,7 @@ export interface ComposerPlatformOption {
 const PUBLISHABLE_CONTENT_OPTIONS = CONTENT_PLATFORM_OPTIONS.filter(
 	(opt) => opt.id !== 'whatsapp'
 );
-const PUBLISHABLE_SET = new Set<ContentPlatform>(PUBLISHABLE_CONTENT_OPTIONS.map((o) => o.id));
+const PUBLISHABLE_SET = ORGANIC_PUBLISH_PLATFORMS;
 
 export function getComposerPlatformOptions(params: {
 	connectedChannels: ConnectedChannel[];

@@ -1,4 +1,5 @@
-import { isMockExternalAccountId } from '$lib/server/channels/config';
+import { isLiveAdsChannel } from '$lib/utils/channel-capabilities';
+export { isLiveAdsChannel } from '$lib/utils/channel-capabilities';
 import type { ChannelProvider, ExternalAdCampaignSummary } from '$lib/server/channels/provider';
 import { getChannelProvider, isZernioConfigured } from '$lib/server/channels/zernio';
 import { pgUpsertSyncedAdCampaigns } from '$lib/server/crm/postgres';
@@ -43,18 +44,6 @@ export interface AdsMetricsSyncDeps {
 
 const DEFAULT_MAX_ORGS = 25;
 const DEFAULT_CONCURRENCY = 3;
-
-export function isLiveAdsChannel(channel: LiveMetaChannelRef): boolean {
-	return (
-		channel.status === 'active' &&
-		(channel.platform === 'instagram' ||
-			channel.platform === 'facebook' ||
-			channel.platform === 'metaads' ||
-			channel.platform === 'googleads' ||
-			channel.platform === 'tiktokads') &&
-		!isMockExternalAccountId(channel.external_account_id)
-	);
-}
 
 /**
  * Sincroniza campañas y métricas de Ads desde Zernio para los canales de Ads activos de un workspace.

@@ -1,4 +1,5 @@
 import { redirect } from '@sveltejs/kit';
+import { WORKSPACE_REVISION_COOKIE } from '$lib/server/workspace-revision';
 import type { LayoutServerLoad } from './$types';
 import { reconcileCheckoutSessionForOrg } from '$lib/server/billing/lifecycle';
 import {
@@ -10,7 +11,7 @@ import { extractOrgPublicId } from '$lib/server/crm/org-slug';
 import { getLayoutWorkspaceData, listUserOrganizations } from '$lib/server/crm/repository';
 import { hasMinRole } from '$lib/types/domain';
 
-export const load: LayoutServerLoad = async ({ params, locals, url }) => {
+export const load: LayoutServerLoad = async ({ params, locals, url, cookies }) => {
 	const auth = await locals.safeGetAuth();
 	if (auth.authMode !== 'supabase' || !auth.userId) {
 		const nextPath = `${url.pathname}${url.search}`;
@@ -100,7 +101,7 @@ export const load: LayoutServerLoad = async ({ params, locals, url }) => {
 
 	return {
 		accessDenied: false as const,
-		loadNonce: crypto.randomUUID(),
+		loadNonce: `${user.id}:${org.id}:${effectiveRole}:${cookies.get(WORKSPACE_REVISION_COOKIE) || 'initial'}`,
 		user,
 		organizations,
 		org,

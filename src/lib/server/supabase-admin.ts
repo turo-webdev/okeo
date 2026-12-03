@@ -3,6 +3,8 @@ import { env as privateEnv } from '$env/dynamic/private';
 import { env as publicEnv } from '$env/dynamic/public';
 import type { Database } from '$lib/types/database.types';
 
+let cachedAdmin: { url: string; key: string; client: SupabaseClient<Database> } | null = null;
+
 export function isSupabaseConfigured(): boolean {
 	return Boolean(
 		publicEnv.PUBLIC_SUPABASE_URL?.trim() &&
@@ -21,12 +23,19 @@ export function isSupabaseAdminConfigured(): boolean {
 export function getSupabaseAdminClient(): SupabaseClient<Database> | null {
 	const url = publicEnv.PUBLIC_SUPABASE_URL?.trim();
 	const serviceKey = privateEnv.SUPABASE_SERVICE_ROLE_KEY?.trim();
-	if (!url || !serviceKey) return null;
+	if (!url || !serviceKey) {
+		cachedAdmin = null;
+		return null;
+	}
+	if (cachedAdmin?.url === url && cachedAdmin.key === serviceKey) return cachedAdmin.client;
 
-	return createClient<Database>(url, serviceKey, {
+	const client = createClient<Database>(url, serviceKey, {
 		auth: {
 			persistSession: false,
-			autoRefreshToken: false
+			autoRefreshToken: false,
+			detectSessionInUrl: false
 		}
 	});
+	cachedAdmin = { url, key: serviceKey, client };
+	return client;
 }

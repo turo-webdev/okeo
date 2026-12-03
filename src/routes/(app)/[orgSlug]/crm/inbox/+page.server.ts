@@ -538,6 +538,9 @@ export const actions: Actions = {
 		if (!parsed.success || parsed.data.organizationId !== org.id) {
 			return fail(400, { error: 'Solicitud inválida' });
 		}
+		if (locals.authMode === 'supabase') {
+			return fail(501, { action: 'requestAccess', error: 'Pide a un administrador que cambie tu rol en Ajustes → Equipo. Las solicitudes todavía no están disponibles.' });
+		}
 		await createRoleChangeRequest(
 			{
 				organizationId: org.id,

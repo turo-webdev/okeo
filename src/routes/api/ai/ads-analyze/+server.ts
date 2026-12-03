@@ -2,15 +2,14 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { z } from 'zod';
 import {
-	assertApiOrgMember,
 	NO_STORE_HEADERS,
-	parseValidatedBody,
-	requireApiSession
+	requireOrgApiRequest
 } from '$lib/server/auth';
 import { analyzeAdCampaignWithReach } from '$lib/server/ai/client';
 import { isStageWonOutcome } from '$lib/server/ai/qualification';
 import { consumeAiQuota, recordAiUsageLedger } from '$lib/server/ai/usage';
-import { getAdsPageData, getAiPageData } from '$lib/server/crm/repository';
+import { getAdsPageData } from '$lib/server/crm/repository';
+import { getAiGenerationContext } from '$lib/server/crm/ai-context';
 
 const adsAnalyzeSchema = z.object({
 	organizationId: z.string().min(1),
@@ -18,13 +17,11 @@ const adsAnalyzeSchema = z.object({
 });
 
 export const POST: RequestHandler = async (event) => {
-	const user = await requireApiSession(event);
-	const body = await parseValidatedBody(event.request, adsAnalyzeSchema);
-	const { org } = await assertApiOrgMember(event, body.organizationId, user.id, 'agent');
+	const { body, membership: { org } } = await requireOrgApiRequest(event, adsAnalyzeSchema, 'agent');
 
 	const [adsData, aiData] = await Promise.all([
-		getAdsPageData(org.id, event.locals),
-		getAiPageData(org.id, event.locals)
+		getAdsPageData(org.id, event.locals, 'campaigns'),
+		getAiGenerationContext(org.id, event.locals)
 	]);
 
 	const campaign = adsData.campaigns.find((c) => c.id === body.campaignId);

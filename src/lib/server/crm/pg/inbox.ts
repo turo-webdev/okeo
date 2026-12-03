@@ -311,21 +311,26 @@ export async function pgSendManualMessage(
 		status?: 'delivered' | 'failed';
 		errorCode?: string | null;
 		errorDetail?: string | null;
-	}
+		preparedConversation?: Pick<Conversation, 'id' | 'organization_id' | 'channel_id'>;
+	},
+	verifiedSenderName?: string
 ): Promise<Message> {
-	const { data: conv } = await supabase
+	if (params.preparedConversation && (params.preparedConversation.id !== params.conversationId || params.preparedConversation.organization_id !== params.organizationId)) {
+		throw new Error('Contexto de envío inválido para esta organización');
+	}
+	const conv = params.preparedConversation ?? (await supabase
 		.from('conversations')
-		.select('*')
+		.select('id, channel_id')
 		.eq('id', params.conversationId)
 		.eq('organization_id', params.organizationId)
-		.maybeSingle();
+		.maybeSingle()).data;
 	if (!conv) throw new Error('Conversación no encontrada en esta organización');
 
-	const { data: profileRow } = await supabase
+	const profileRow = verifiedSenderName ? { full_name: verifiedSenderName } : (await supabase
 		.from('profiles')
 		.select('full_name')
 		.eq('id', params.userId)
-		.maybeSingle();
+		.maybeSingle()).data;
 	const senderLabel = `Tú · ${profileRow?.full_name || 'Equipo'}`;
 	const nowIso = new Date().toISOString();
 	const finalStatus = params.status ?? 'delivered';

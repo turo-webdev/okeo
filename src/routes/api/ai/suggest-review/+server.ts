@@ -2,15 +2,13 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { z } from 'zod';
 import {
-	assertApiOrgMember,
 	NO_STORE_HEADERS,
-	parseValidatedBody,
-	requireApiSession
+	requireOrgApiRequest
 } from '$lib/server/auth';
 import { generateReviewReplyTurn } from '$lib/server/ai/client';
 import { searchWorkspaceKnowledge } from '$lib/server/ai/rag';
 import { consumeAiQuota, recordAiUsageLedger } from '$lib/server/ai/usage';
-import { getAiPageData, getInboxPageData } from '$lib/server/crm/repository';
+import { getAiGenerationContext, getReviewGenerationTarget } from '$lib/server/crm/ai-context';
 import { isUuid } from '$lib/server/ids';
 import { getSupabaseAdminClient } from '$lib/server/supabase-admin';
 
@@ -20,15 +18,9 @@ const suggestReviewSchema = z.object({
 });
 
 export const POST: RequestHandler = async (event) => {
-	const user = await requireApiSession(event);
-	const body = await parseValidatedBody(event.request, suggestReviewSchema);
-	const { org } = await assertApiOrgMember(event, body.organizationId, user.id, 'agent');
+	const { body, membership: { org } } = await requireOrgApiRequest(event, suggestReviewSchema, 'agent');
 
-	const [inboxData, aiData] = await Promise.all([
-		getInboxPageData(org.id, event.locals),
-		getAiPageData(org.id, event.locals)
-	]);
-	const review = inboxData?.reviews.find((r) => r.id === body.reviewId);
+	const [review, aiData] = await Promise.all([getReviewGenerationTarget(org.id, body.reviewId, event.locals), getAiGenerationContext(org.id, event.locals)]);
 	if (!review) {
 		return json({ error: 'Reseña no encontrada' }, { status: 404, headers: NO_STORE_HEADERS });
 	}
