@@ -1,6 +1,6 @@
 # Walkthrough autenticado y rendimiento
 
-Validación iniciada el 3 de diciembre de 2026 sobre `ec78bd8`; recorrido retomado después de publicar la corrección `5590b03`. Los percentiles anteriores siguen correspondiendo a `ec78bd8`.
+Validación iniciada el 3 de diciembre de 2026 sobre `ec78bd8`; recorrido retomado con `5590b03` y estabilizado con `2877e63`. Los percentiles anteriores siguen correspondiendo a `ec78bd8`.
 
 ## Acceso comprobado
 
@@ -26,7 +26,7 @@ El script [authenticated-read-benchmark.js](/Users/turom1/Developer/okeo/scripts
 | Comunidad | Comentarios/reseñas, estados y vacíos | Pendiente | Revisar filtros y límites del dataset |
 | Contactos/Pipeline | Buscar y abrir ficha / visualizar etapas | ✅ lectura | Búsqueda reduce cuatro contactos a uno; ficha y oportunidad enlazada cargan; Pipeline muestra tres oportunidades |
 | Ajustes | Abrir perfil autenticado | ✅ lectura | Mi perfil visible; sin guardar cambios |
-| Content | Calendario, rango, medios y borradores | Parcial | Mes, semana y cambio de periodo verificados; borradores vacíos y un medio mediante apertura directa. La transición Borradores→Medios agotó la espera; falta confirmar su causa y guardado QA |
+| Content | Calendario, rango, medios y borradores | Parcial | Mes, semana y cambio de periodo verificados; borradores vacíos. Borradores→Medios verificado por navegación normal en `2877e63`, con cinco medios visibles. Falta guardado QA |
 | Ads | Campañas, Resultados, configuración y detalle | Parcial | Campañas y Resultados vacíos visibles; CAPI, mapeo y fuentes de venta cargados. Cero campañas para validar detalle; sin lanzamientos |
 | IA | Ajustes, conocimiento y ROI | Parcial | Equipo IA, modo, fuente de conocimiento, eventos y automatizaciones visibles. Falta ROI y persistencia QA |
 | Permisos | Owner/admin frente a agent/viewer | Parcial | Owner confirmado en UI; SQL automatizado previo cubre roles. Faltan sesiones de agent/viewer |
@@ -68,6 +68,12 @@ También se mostró Google en la pantalla beta mediante un renderer compartido. 
 
 ## Pendientes y límites del recorrido
 
-El acceso ya no está bloqueado por login. Algunas esperas de navegación del navegador integrado agotaron su plazo: Borradores→Medios y salidas posteriores desde Content/Ads. La apertura directa sí mostró Medios e IA; la configuración CAPI terminó apareciendo en accesibilidad. No se ha atribuido ese comportamiento al servidor ni al controlador sin una traza adicional. Estas transiciones no se marcan como aprobadas por abrir después la URL directamente.
+El acceso ya no está bloqueado por login. Las esperas Borradores→Medios y salidas desde Content/Ads se reprodujeron en `5590b03`. Después de cortar el ciclo de resuscripción/invalidación en `2877e63`, se completaron por navegación normal: Resultados→Content→Borradores→Medios→Ads→Resultados→Asistente IA. No se usó apertura directa para acreditar estas transiciones. Esto verifica esta sesión/dataset; no representa una distribución de latencias ni todos los roles.
 
 La repetición de latencia debe controlar visibilidad y registrar errores por muestra. El volumen representativo y las variantes agent/viewer siguen requiriendo datos/sesiones de prueba adecuados. Faltan persistencia QA, búsqueda/filtros de comunidad y ROI en UI. No se crearon registros QA, guardaron notas, enviaron mensajes ni publicaron contenidos/anuncios.
+
+## Estabilidad de la UI — corte posterior
+
+`2877e63`, Cloudflare `abd3aa9b-3eea-417e-b227-108bae58d962`, al 100 % desde las 17:51:51 Ciudad de México. 286 pruebas / 47 archivos, check y build aprobados; health200/9checks y landing200.
+
+Antes: el panel CAPI perdía una etiqueta QA sin guardar. Después: mantuvo ese mismo texto entre observaciones; se limpió sin guardar. El panel ya no reinicia su carga por reemplazar los datos del padre. Suscripciones de Ads/Content/Pipeline dependen de una identidad estable, con cleanup al cambiar o perder acceso al workspace. Inbox conserva el hilo durante refresh y muestra errores de actualización sin sustituir todo el chat. Pruebas de runtime cliente cubren 30 reemplazos de datos sin resuscripción, cleanup y aislamiento del payload. No se envió un mensaje real para comprobar este comportamiento.

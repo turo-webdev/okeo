@@ -40,3 +40,13 @@ PostgreSQL temporal local: socket `/private/tmp/okeo-optimization-pg`, puerto554
 Código actual `5590b03`, origin/main respaldado. Cloudflare `1a170082-d988-4951-b77b-4c3749eb5d35` al 100 %, 3 de diciembre 17:24 Ciudad de México. Identificadores de vistas usan `okeo:` para evitar la colisión con el protocolo `app:` del navegador integrado. Google visible en beta, autorización posterior al proveedor conservada en ID-token/callback. 282 pruebas / 46 archivos, check sin errores/advertencias, build y health200/9flags aprobados; landing/login200.
 
 Sesión Owner del navegador integrado activa, perfil abierto. Se completaron lecturas de Inbox/Pipeline/Contactos (búsqueda y ficha), calendario/rango/borradores, Medios por URL directa, Ads/Resultados/CAPI, IA y Ajustes. Algunas transiciones Content/Ads agotaron la espera: investigar con traza antes de aprobarlas; no confundir apertura directa con navegación aprobada. Falta p50/p95 controlado, ROI UI, comunidad, persistencia QA y roles agent/viewer. No hubo mutaciones de datos de clientes. La corrida de 330 muestras sigue siendo evidencia provisional del código anterior `ec78bd8`; no representa el nuevo despliegue.
+
+## Checkpoint actual: corrección del parpadeo publicada
+
+Código `2877e63` en origin/main, Cloudflare `abd3aa9b-3eea-417e-b227-108bae58d962` al 100 %, 3 de diciembre 17:51:51 Ciudad de México. 286 pruebas / 47 archivos, check sin errores/advertencias y build aprobado; health200/9checks y landing200. El commit de documentación posterior no cambia el runtime.
+
+Se cortó el ciclo Realtime que resuscribía Ads/Content/Pipeline al reemplazar datos y volvía a invalidarlos por catch-up. Helper DRY `org-realtime.svelte.ts`; CAPI mantiene sus campos con slug estable; Inbox conserva historial/editor al refrescar la misma identidad. Otro workspace limpia el payload aunque coincida el ID de prueba. Regresiones ejercitan runtime cliente real de Svelte.
+
+Comprobado antes/después: etiqueta QA sin guardar se perdía en CAPI con `5590b03`, se conserva con `2877e63`. Texto de prueba limpiado sin guardar. Transiciones normales Resultados→Content→Borradores→Medios→Ads→Resultados→Asistente IA ahora comprobadas sin aperturas directas; cero errores nuevos en consola. La pestaña temporal de prueba se cerró. No se enviaron mensajes reales ni se mutó configuración/BD.
+
+Siguen pendientes p50/p95 controlado/volumen representativo, ROI UI, comunidad, persistencia QA y sesiones agent/viewer; ya no dejar las transiciones anteriores como bloqueadas. La corrida histórica de 330 muestras sigue provisional sobre `ec78bd8`.
