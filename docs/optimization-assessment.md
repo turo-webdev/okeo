@@ -304,10 +304,14 @@ Health200 con nueve checks en true y landing200, verificados a las 17:52:49 Ciud
 
 | Cambio | Estado | Beneficio / cambio para el usuario |
 | --- | --- | --- |
-| Caché local de hasta ocho hilos visitados, frescura de 15 s y revalidación de entradas antiguas | Implementado, pendiente de publicación | Volver a un chat muestra el historial de inmediato; no repite la misma lectura reciente |
-| Precarga por intención: mouse/teclado con espera de 120 ms, máximo dos lecturas concurrentes | Implementado, pendiente de publicación | Anticipa el siguiente chat sin descargar todas las conversaciones; selección comparte la lectura en curso |
-| Encabezado/editor visibles durante primera carga; carga/error limitados al historial | Implementado, pendiente de publicación | La interfaz del contacto ya no desaparece al cambiar de conversación |
-| Selección local independiente de la URL anterior y lecturas fuera del seguimiento reactivo incidental | Implementado, pendiente de publicación | Evita volver brevemente al chat anterior o releer por cambiar el propio payload |
-| Borradores de texto/notas por conversación y restauración de envío fallido en su chat original | Implementado, pendiente de publicación | Cambiar de contacto no arrastra el texto del anterior ni pierde el borrador al volver |
+| Caché local de hasta ocho hilos visitados, frescura de 15 s y revalidación de entradas antiguas | ✅ Publicado y comprobado | Volver a un chat muestra el historial de inmediato; no repite la misma lectura reciente |
+| Precarga por intención: mouse/teclado con espera de 120 ms, máximo dos lecturas concurrentes | ✅ Publicado y comprobado | Anticipa el siguiente chat sin descargar todas las conversaciones; selección comparte la lectura en curso |
+| Encabezado/editor visibles durante primera carga; carga/error limitados al historial | ✅ Publicado y comprobado | La interfaz del contacto ya no desaparece al cambiar de conversación |
+| Selección local independiente de la URL anterior y lecturas fuera del seguimiento reactivo incidental | ✅ Publicado y comprobado | Evita volver brevemente al chat anterior o releer por cambiar el propio payload |
+| Borradores de texto/notas por conversación y restauración de envío fallido en su chat original | ✅ Publicado y comprobado | Cambiar de contacto no arrastra el texto del anterior ni pierde el borrador al volver |
 
 La memoria es de la instancia de Inbox, sin localStorage/IndexedDB para historiales o borradores. Cambiar usuario/workspace/rol limpia el estado; salir del Inbox aborta lecturas pendientes. Realtime marca entradas afectadas como antiguas sin borrar lo visible. Respuestas tardías no cambian el hilo seleccionado ni repueblan cachés limpiadas. La primera conversación sin datos puede esperar a la red; se conserva el encabezado y el editor durante esa espera. No se promete que todo chat nunca abierto tenga el historial descargado.
+
+**Publicación y validación:** código `4308c83`, Cloudflare `195065e7-033a-44f1-8374-95179dee3b45` al 100 %, 3 de diciembre de 2026 a las 22:05:20 Ciudad de México. 294 pruebas / 48 archivos, check sin errores/advertencias y build aprobado. Pruebas nuevas: caché fresca sin otra lectura, caché antigua visible mientras refresca, refresh explícito, precarga compartida, respuesta tardía tras clear, límite de ocho entradas, invalidación por eventos y restauración de borradores sin mezclarlos.
+
+**Recorrido real:** primera carga mostró nombre/editor mientras solo el historial indicaba «Cargando mensajes». Rebe→Fer: editor visible y borrador vacío para Fer. Fer→Rebe: historial sin indicador de carga y borrador QA de Rebe restaurado. Otra vuelta Rebe→Fer→Rebe mostró ambos historiales sin carga; se limpió el borrador QA y se cerró la pestaña temporal. Cero errores de consola. No se enviaron mensajes ni se guardaron notas. La prueba demuestra el flujo visible, no una distribución p50/p95.

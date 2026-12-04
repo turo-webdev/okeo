@@ -77,3 +77,11 @@ La repetición de latencia debe controlar visibilidad y registrar errores por mu
 `2877e63`, Cloudflare `abd3aa9b-3eea-417e-b227-108bae58d962`, al 100 % desde las 17:51:51 Ciudad de México. 286 pruebas / 47 archivos, check y build aprobados; health200/9checks y landing200.
 
 Antes: el panel CAPI perdía una etiqueta QA sin guardar. Después: mantuvo ese mismo texto entre observaciones; se limpió sin guardar. El panel ya no reinicia su carga por reemplazar los datos del padre. Suscripciones de Ads/Content/Pipeline dependen de una identidad estable, con cleanup al cambiar o perder acceso al workspace. Inbox conserva el hilo durante refresh y muestra errores de actualización sin sustituir todo el chat. Pruebas de runtime cliente cubren 30 reemplazos de datos sin resuscripción, cleanup y aislamiento del payload. No se envió un mensaje real para comprobar este comportamiento.
+
+## Cambio entre conversaciones — corte posterior
+
+`4308c83`, Cloudflare `195065e7-033a-44f1-8374-95179dee3b45`, 100 % desde el 3 de diciembre 22:05:20 Ciudad de México. 294 pruebas / 48 archivos, check y build aprobados.
+
+En una pestaña temporal autenticada se comprobó Rebe→Fer→Rebe. En el primer hilo sin datos, encabezado y editor quedaron visibles mientras solo los mensajes mostraban carga. Al volver a un hilo visitado no apareció el indicador de carga; el texto QA de Rebe se restauró únicamente en Rebe, nunca en Fer. Segunda vuelta sin carga en ambos hilos y cero errores de consola. Borrador QA limpiado sin enviar, pestaña cerrada. Caché local de ocho hilos / frescura 15 s, precarga por intención y actualizaciones en segundo plano; salida del módulo o cambio de identidad limpia el estado.
+
+Esto comprueba el comportamiento solicitado; no mide p50/p95 ni sustituye la entrega real de mensajes. Se mantienen las validaciones pendientes de rendimiento controlado, roles alternos y proveedores.

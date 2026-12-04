@@ -50,3 +50,9 @@ Se cortó el ciclo Realtime que resuscribía Ads/Content/Pipeline al reemplazar 
 Comprobado antes/después: etiqueta QA sin guardar se perdía en CAPI con `5590b03`, se conserva con `2877e63`. Texto de prueba limpiado sin guardar. Transiciones normales Resultados→Content→Borradores→Medios→Ads→Resultados→Asistente IA ahora comprobadas sin aperturas directas; cero errores nuevos en consola. La pestaña temporal de prueba se cerró. No se enviaron mensajes reales ni se mutó configuración/BD.
 
 Siguen pendientes p50/p95 controlado/volumen representativo, ROI UI, comunidad, persistencia QA y sesiones agent/viewer; ya no dejar las transiciones anteriores como bloqueadas. La corrida histórica de 330 muestras sigue provisional sobre `ec78bd8`.
+
+## Checkpoint actual: cambio inmediato entre conversaciones
+
+Código `4308c83`, origin/main respaldado. Cloudflare `195065e7-033a-44f1-8374-95179dee3b45` al 100 %, 3 de diciembre 22:05:20 Ciudad de México. 294 pruebas / 48 archivos, check sin errores/advertencias y build aprobado. Caché por instancia de Inbox: ocho hilos, frescura 15 s; precarga por intención de 120 ms, dos lecturas concurrentes con prioridad de selección; respuestas tardías y clear protegidos. Realtime marca entradas afectadas como antiguas sin ocultarlas. Encabezado/editor se conservan en carga inicial, el historial muestra su propio indicador. Borradores de texto/notas por conversación; envío fallido devuelve el texto a su chat original. Identidad usuario/workspace/rol y unmount limpian memoria.
+
+Recorrido autenticado Rebe→Fer→Rebe aprobado: editor presente en primera carga, retorno a caché sin indicador, borrador QA separado y restaurado correctamente. Otra vuelta sin carga y cero errores de consola. Texto QA limpiado; no hubo envíos ni notas guardadas; pestaña temporal cerrada. No confundir esta verificación funcional con p50/p95; continúan las validaciones de rendimiento/volumen y roles alternos.
