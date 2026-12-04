@@ -30,6 +30,7 @@
 		searchQuery?: string;
 		headerSwitcher: Snippet;
 		onSelectConversation: (id: string) => void;
+		onPrefetchConversation?: (id: string) => void;
 		onClearAdFilter: () => void;
 		onRefreshInbox: () => void;
 	}
@@ -54,11 +55,19 @@
 		searchQuery = $bindable(''),
 		headerSwitcher,
 		onSelectConversation,
+		onPrefetchConversation,
 		onClearAdFilter,
 		onRefreshInbox
 	}: Props = $props();
 
 	let searchOpen = $state(false);
+	let prefetchTimer: ReturnType<typeof setTimeout> | undefined;
+	function cancelPrefetch() { clearTimeout(prefetchTimer); }
+	function schedulePrefetch(id: string) {
+		cancelPrefetch();
+		prefetchTimer = setTimeout(() => onPrefetchConversation?.(id), 120);
+	}
+	$effect(() => () => cancelPrefetch());
 
 	let viewFilterLabel = $derived.by(() => {
 		switch (viewFilter) {
@@ -242,7 +251,11 @@
 					<li class="min-w-0">
 						<button
 							type="button"
-							onclick={() => onSelectConversation(conv.id)}
+							onclick={() => { cancelPrefetch(); onSelectConversation(conv.id); }}
+							onpointerenter={(event) => { if (event.pointerType === 'mouse') schedulePrefetch(conv.id); }}
+							onpointerleave={cancelPrefetch}
+							onfocus={() => schedulePrefetch(conv.id)}
+							onblur={cancelPrefetch}
 							class="flex w-full min-w-0 flex-col rounded-2xl px-3.5 py-3 text-left transition-colors {selected
 								? 'bg-accent-soft/75'
 								: 'hover:bg-surface'}"

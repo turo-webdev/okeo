@@ -299,3 +299,15 @@ Publicación: código `2877e63`, Cloudflare `abd3aa9b-3eea-417e-b227-108bae58d96
 **Comprobación posterior en producción:** el campo «Etiqueta (opcional)» conservó el texto QA entre observaciones tras la actualización; antes lo perdía. Se limpió el texto sin guardar. Navegación normal comprobada: Resultados→Content→Borradores→Medios→Ads→Resultados→Asistente IA, sin usar aperturas directas entre esas pantallas y sin errores nuevos de consola. La biblioteca mostró cinco medios en este corte. Las transiciones pendientes del checkpoint anterior quedan verificadas para esta sesión; no se extrapola a todos los roles/volúmenes. El comportamiento de Inbox durante refresh/error está cubierto por pruebas sin enviar mensajes a clientes.
 
 Health200 con nueve checks en true y landing200, verificados a las 17:52:49 Ciudad de México. Sin cambios en BD, permisos o proveedores en esta corrección. Continúan pendientes p50/p95 controlado y el resto de validaciones QA indicadas en `authenticated-validation.md`.
+
+## Cambio inmediato entre conversaciones
+
+| Cambio | Estado | Beneficio / cambio para el usuario |
+| --- | --- | --- |
+| Caché local de hasta ocho hilos visitados, frescura de 15 s y revalidación de entradas antiguas | Implementado, pendiente de publicación | Volver a un chat muestra el historial de inmediato; no repite la misma lectura reciente |
+| Precarga por intención: mouse/teclado con espera de 120 ms, máximo dos lecturas concurrentes | Implementado, pendiente de publicación | Anticipa el siguiente chat sin descargar todas las conversaciones; selección comparte la lectura en curso |
+| Encabezado/editor visibles durante primera carga; carga/error limitados al historial | Implementado, pendiente de publicación | La interfaz del contacto ya no desaparece al cambiar de conversación |
+| Selección local independiente de la URL anterior y lecturas fuera del seguimiento reactivo incidental | Implementado, pendiente de publicación | Evita volver brevemente al chat anterior o releer por cambiar el propio payload |
+| Borradores de texto/notas por conversación y restauración de envío fallido en su chat original | Implementado, pendiente de publicación | Cambiar de contacto no arrastra el texto del anterior ni pierde el borrador al volver |
+
+La memoria es de la instancia de Inbox, sin localStorage/IndexedDB para historiales o borradores. Cambiar usuario/workspace/rol limpia el estado; salir del Inbox aborta lecturas pendientes. Realtime marca entradas afectadas como antiguas sin borrar lo visible. Respuestas tardías no cambian el hilo seleccionado ni repueblan cachés limpiadas. La primera conversación sin datos puede esperar a la red; se conserva el encabezado y el editor durante esa espera. No se promete que todo chat nunca abierto tenga el historial descargado.

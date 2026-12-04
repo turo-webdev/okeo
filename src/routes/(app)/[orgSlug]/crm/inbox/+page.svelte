@@ -3,6 +3,7 @@
 	import { untrack } from 'svelte';
 	import { goto, invalidate } from '$app/navigation';
 	import { clearInboxListCache, revalidateInboxPage } from '$lib/client/inbox-data';
+	import { createInboxDrafts } from '$lib/client/inbox-drafts';
 	import { createInboxThreadState } from '$lib/client/inbox-thread-state.svelte';
 	import { postFormAction } from '$lib/client/form-action';
 	import { markWorkspaceViewsStale, patchWorkspaceConversation } from '$lib/client/workspace-cache';
@@ -53,12 +54,14 @@
 	let inboxActionError = $state('');
 	let extraMessagesByConv = $state.raw<Record<string, Message[]>>({});
 	let historyMetaByConv = $state<Record<string, InboxHistoryMeta>>({});
-	let activeInboxOrgId = '';
+	let activeInboxIdentity = '';
+	let lastRouteSelection: string | null = null;
 	const convSeqById: Record<string, number> = {};
 
 	let composerTab = $state<'reply' | 'note'>('reply');
 	let replyText = $state('');
 	let noteText = $state('');
+	const composerDrafts = createInboxDrafts();
 	let noteSavedFeedback = $state(false);
 	let retryingMessageId = $state<number | null>(null);
 
@@ -95,6 +98,7 @@
 	let threadError = $derived(threadState.error);
 	let threadRetry = $state(0);
 	const refreshThread = threadState.load;
+	$effect(() => () => { threadState.clear(); composerDrafts.clear(); });
 	let inboxOrgId = $derived(data.denied ? '' : data.org.id);
 	let inboxOrgSlug = $derived(data.denied ? '' : data.org.slug);
 	let inboxRevision = $derived(data.denied ? '' : data.loadNonce);
@@ -108,17 +112,36 @@
 		timelineEvents: thread?.timelineEvents ?? data.timelineEvents ?? []
 	});
 
+	let openedRevision = '';
+	let openedRetry = 0;
 	$effect(() => {
-		if (!inboxOrgSlug) {
-			threadState.clear();
-			return;
-		}
-		if (activeStream !== 'messages' || !selectedConvId) return;
-		threadRetry;
-		inboxRevision;
+		const slug = inboxOrgSlug;
+		const id = selectedConvId;
+		if (!slug) { untrack(() => threadState.clear()); return; }
+		if (activeStream !== 'messages' || !id) return;
+		const revision = inboxRevision;
+		const retry = threadRetry;
+		const force = Boolean(openedRevision && revision !== openedRevision) || retry !== openedRetry;
+		openedRevision = revision;
+		openedRetry = retry;
 		const controller = new AbortController();
-		void refreshThread(inboxOrgSlug, selectedConvId, controller.signal);
+		// Only explicit identity/revision inputs retrigger this effect, never payload writes.
+		untrack(() => void threadState.select(slug, id, controller.signal, force));
 		return () => controller.abort();
+	});
+
+	$effect(() => {
+		const id = selectedConvId;
+		if (!id) return;
+		untrack(() => {
+			const draft = composerDrafts.select(id, { reply: replyText, note: noteText });
+			if (!draft) return;
+			replyText = draft.reply;
+			noteText = draft.note;
+			pendingAttachment = null;
+			pendingAttachmentPreview = null;
+			inboxActionError = '';
+		});
 	});
 
 	async function revalidateWorkspaceViewNow(
@@ -196,40 +219,47 @@
 	}
 
 	$effect(() => {
-		if (data.denied) return;
-		activeStream = data.viewMode;
-		adFilterId = data.adFilterId ?? null;
-		if (data.org.id !== activeInboxOrgId) {
-			activeInboxOrgId = data.org.id;
-			threadState.clear();
-			optimisticConvPatches = {};
-			optimisticMessages = [];
-			optimisticNotes = [];
-			inboxActionError = '';
-			extraMessagesByConv = {};
-			historyMetaByConv = {};
-			pendingAttachment = null;
-			pendingAttachmentPreview = null;
-			localAttachmentUrls = {};
-			if (typeof window !== 'undefined') {
-				try {
-					checklistDismissed =
-						window.localStorage.getItem(`okeo:onboarding-dismissed:${data.org.id}`) === '1';
-				} catch {
-					checklistDismissed = false;
+		const next = data;
+		if (next.denied) return;
+		untrack(() => {
+			activeStream = next.viewMode;
+			adFilterId = next.adFilterId ?? null;
+			const identity = `${next.user.id}:${next.org.id}:${next.effectiveRole}`;
+			const identityChanged = identity !== activeInboxIdentity;
+			if (identityChanged) {
+				activeInboxIdentity = identity;
+				composerDrafts.clear();
+				replyText = '';
+				noteText = '';
+				threadState.clear();
+				optimisticConvPatches = {};
+				optimisticMessages = [];
+				optimisticNotes = [];
+				inboxActionError = '';
+				extraMessagesByConv = {};
+				historyMetaByConv = {};
+				pendingAttachment = null;
+				pendingAttachmentPreview = null;
+				localAttachmentUrls = {};
+				if (typeof window !== 'undefined') {
+					try {
+						checklistDismissed =
+							window.localStorage.getItem(`okeo:onboarding-dismissed:${next.org.id}`) === '1';
+					} catch {
+						checklistDismissed = false;
+					}
 				}
 			}
-		}
-		if (
-			data.hasExplicitChatParam ||
-			!selectedConvId ||
-			!data.conversations.some((c) => c.id === selectedConvId)
-		) {
-			selectedConvId = data.activeConversationId;
-		}
-		if (data.hasExplicitChatParam) {
-			mobileThreadOpen = true;
-		}
+			const routeSelection = next.hasExplicitChatParam ? next.activeConversationId : null;
+			if (
+				identityChanged || routeSelection !== lastRouteSelection || !selectedConvId ||
+				(!routeSelection && !next.conversations.some((c) => c.id === selectedConvId))
+			) selectedConvId = next.activeConversationId;
+			lastRouteSelection = routeSelection;
+			if (next.hasExplicitChatParam) {
+				mobileThreadOpen = true;
+			}
+		});
 	});
 
 	let canAct = $derived(!data.denied && hasMinRole(data.effectiveRole, 'agent'));
@@ -257,6 +287,7 @@
 			},
 			onChange: (change) => {
 				if (data.denied) return;
+				threadState.invalidate(change.rows);
 				markWorkspaceViewsStale(data.org.slug, ['contacts', 'pipeline', 'ai']);
 				if (change.tables.includes('connected_channels')) void invalidate('okeo:workspace-layout');
 				const catchup = change.tables.length === 0;
@@ -860,12 +891,15 @@
 			}
 		} catch (err) {
 			optimisticMessages = optimisticMessages.filter((m) => m.id !== tempId);
-			if (!replyText.trim() && body) replyText = body;
-			if (!pendingAttachment && attachment) {
-				pendingAttachment = attachment;
-				pendingAttachmentPreview = previewUrlSnapshot;
-			}
-			inboxActionError = err instanceof Error ? err.message : 'No se pudo enviar el mensaje.';
+			if (selectedConvId === convId) {
+				if (!replyText.trim() && body) replyText = body;
+				if (!pendingAttachment && attachment) {
+					pendingAttachment = attachment;
+					pendingAttachmentPreview = previewUrlSnapshot;
+				}
+				inboxActionError = err instanceof Error ? err.message : 'No se pudo enviar el mensaje.';
+			} else if (body) composerDrafts.restoreReply(convId, body);
+			threadState.invalidate([{ table: 'messages', conversationId: convId }]);
 			revalidateWorkspaceViewNow(userId, orgSlug, 'inbox', nonce);
 		}
 	}
@@ -1068,6 +1102,9 @@
 					bind:searchQuery
 					headerSwitcher={streamSwitcher}
 					onSelectConversation={selectConversation}
+						onPrefetchConversation={(id) => {
+							if (!data.denied) void threadState.prefetch(data.org.slug, id);
+						}}
 					onClearAdFilter={clearAdFilter}
 					onRefreshInbox={() => void refreshInboxNow()}
 				/>
@@ -1078,16 +1115,7 @@
 						? 'flex'
 						: 'hidden lg:flex'}"
 				>
-					{#if threadError}
-						<p role="alert" class="p-6 text-sm text-ink-secondary">
-							{threadError}
-							<button type="button" class="underline" onclick={() => (threadRetry += 1)}
-								>Reintentar</button
-							>
-						</p>
-					{:else if threadLoading}
-						<p role="status" class="p-6 text-sm text-ink-muted">Cargando conversación…</p>
-					{:else if activeConv && activeContact}
+					{#if activeConv && activeContact}
 						<InboxThreadHeader
 							{activeConv}
 							{activeContact}
@@ -1110,31 +1138,44 @@
 							</div>
 						{/if}
 
-						<InboxMessageList
-							orgId={data.org.id}
-							orgSlug={data.org.slug}
-							{activeConv}
-							origin={activeConvOrigin}
-							historyMeta={activeHistoryMeta}
-							{olderBeforeId}
-							messages={activeMessages}
-							notes={activeNotes}
-							{localAttachmentUrls}
-							{canAct}
-							canCorrectAi={canManage}
-							onLoadOlder={(convId, beforeId) => void loadConversationMessages(convId, beforeId)}
-							onEditFailedMessage={editFailedMessage}
-							onCorrectAiReply={(payload) => {
-								aiFeedbackSavedBanner = false;
-								correctAiModal = {
-									open: true,
-									conversationId: activeConv.id,
-									messageId: payload.messageId,
-									customerQuestion: payload.customerQuestion,
-									originalReply: payload.originalReply
-								};
-							}}
-						/>
+						{#if threadError && !thread}
+							<div role="alert" class="flex-1 p-6 text-sm text-ink-secondary">
+								{threadError}
+								<button type="button" class="underline" onclick={() => (threadRetry += 1)}>Reintentar</button>
+							</div>
+						{:else if threadLoading && !thread}
+							<div role="status" aria-label="Cargando mensajes" class="flex-1 space-y-4 px-7 py-5">
+								<span class="sr-only">Cargando mensajes…</span>
+								<div aria-hidden="true" class="h-12 w-2/3 rounded-2xl bg-surface"></div>
+								<div aria-hidden="true" class="ml-auto h-12 w-1/2 rounded-2xl bg-accent-soft/50"></div>
+							</div>
+						{:else}
+							<InboxMessageList
+								orgId={data.org.id}
+								orgSlug={data.org.slug}
+								{activeConv}
+								origin={activeConvOrigin}
+								historyMeta={activeHistoryMeta}
+								{olderBeforeId}
+								messages={activeMessages}
+								notes={activeNotes}
+								{localAttachmentUrls}
+								{canAct}
+								canCorrectAi={canManage}
+								onLoadOlder={(convId, beforeId) => void loadConversationMessages(convId, beforeId)}
+								onEditFailedMessage={editFailedMessage}
+								onCorrectAiReply={(payload) => {
+									aiFeedbackSavedBanner = false;
+									correctAiModal = {
+										open: true,
+										conversationId: activeConv.id,
+										messageId: payload.messageId,
+										customerQuestion: payload.customerQuestion,
+										originalReply: payload.originalReply
+									};
+								}}
+							/>
+						{/if}
 
 						<InboxComposer
 							orgId={data.org.id}
